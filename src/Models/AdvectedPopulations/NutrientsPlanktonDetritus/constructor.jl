@@ -164,6 +164,7 @@ Keyword Arguments
 NPZD(grid::AbstractGrid{FT};
      limiting_nutrients = (:nitrate, ),
      open_bottom = true,
+     dissolution_length = nothing,
      nutrients = Nutrients(:ammonia in limiting_nutrients ? NitrateAmmonia{FT}() : N,
                            :phosphate in limiting_nutrients ? PO₄ : nothing,
                            :iron in limiting_nutrients ? Fe : nothing,
@@ -187,7 +188,7 @@ NPZD(grid::AbstractGrid{FT};
                          maximum_grazing_rate = 2.1522 / day,
                          light_limitation = PlanktonModels.AnalyticalLightLimitation(),
                          light_half_saturation = (0.6989/day)/(0.1953/day)),
-     detritus = Detritus(grid; open_bottom),
+     detritus = Detritus(grid; open_bottom, dissolution_length),
      surface_PAR = default_surface_PAR,
      light_attenuation = default_light(grid, surface_PAR),
      kwargs...) where FT =
@@ -217,6 +218,7 @@ Keyword Arguments
 LOBSTER(grid::AbstractGrid{FT};
         limiting_nutrients = (:nitrate, :ammonia),
         open_bottom = true,
+        dissolution_lengths = nothing,
         nutrients = Nutrients(:ammonia in limiting_nutrients ? NitrateAmmonia{FT}() : N,
                               :phosphate in limiting_nutrients ? PO₄ : nothing,
                               :iron in limiting_nutrients ? Fe : nothing,
@@ -225,7 +227,7 @@ LOBSTER(grid::AbstractGrid{FT};
                             nutrient_half_saturations = (nitrate = 0.7,                     # mmol N/m³
                                                          ammonia = 0.001,                   # mmol N/m³
                                                          iron = 2e-4)[limiting_nutrients]), # mmol Fe / m³
-        detritus = DissolvedParticulate(grid; open_bottom),
+        detritus = DissolvedParticulate(grid; open_bottom, dissolution_lengths),
         surface_PAR = default_surface_PAR,
         light_attenuation = default_light(grid, surface_PAR),
         kwargs...) where FT =
