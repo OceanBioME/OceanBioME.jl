@@ -1,4 +1,5 @@
 import OceanBioME: conserved_tracers
+using OceanBioME: ImplicitSinking
 
 using .InorganicCarbonModels: AbstractInorganicCarbon
 
