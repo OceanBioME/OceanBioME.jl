@@ -21,7 +21,8 @@ using ..NutrientsPlanktonDetritusModels:
     inorganic_silicon_waste,
     sinking_particle_mass_flux,
     stores_sinking_flux,
-    sinks_implicitly
+    sinks_implicitly,
+    particulate_iron_production
 
 using OceanBioME: ImplicitSinking, compute_implicit_sinking!
 
