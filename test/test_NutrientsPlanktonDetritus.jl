@@ -461,6 +461,61 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels: SingleTracerNutrient
     @test lobster.underlying_biogeochemistry.oxygen |> ((::Oxygen{FT}) where FT) -> FT == Float32
 end
 
+using OceanBioME.Models.NutrientsPlanktonDetritusModels.OxygenModels: oxygen_consumption_fraction
+
+@testset "Oxygen's low oxygen limit" begin
+    @test oxygen_consumption_fraction(nothing, 1.0) == 1
+    @test oxygen_consumption_fraction(5.0, 2.0) == 0
+    @test oxygen_consumption_fraction(5.0, 5.0) == 0
+    @test oxygen_consumption_fraction(5.0, 7.5) == 0.5
+    @test oxygen_consumption_fraction(5.0, 12.0) == 1
+    @test oxygen_consumption_fraction(5f0, 7.5f0) === 0.5f0
+
+    @test Oxygen(Float32; low_oxygen_limit = 5).low_oxygen_limit === 5f0
+    @test_throws ArgumentError Oxygen(; low_oxygen_limit = 0)
+    @test_throws ArgumentError Oxygen(; low_oxygen_limit = -1)
+
+    # in the dark there is only remineralisation: it takes O₂ unless the O₂ is at or below the limit
+    grid = RectilinearGrid(architecture; size = (1, 1, 1), extent = (1, 1, 2))
+    dark = PrescribedPhotosyntheticallyActiveRadiation(ConstantField(0))
+
+    function oxygen_change(biogeochemistry, O₂; initial_conditions...)
+        model = NonhydrostaticModel(grid; biogeochemistry, advection = nothing)
+
+        set!(model; O₂, initial_conditions...)
+        time_step!(model, 60)
+
+        return CUDA.@allowscalar model.tracers.O₂[1, 1, 1] - O₂
+    end
+
+    # one nutrient, without nitrification
+    function phosphate_oxygen_change(limit, O₂)
+        oxygen = Oxygen(; production_oxygen_carbon_ratio = 170 / 117, nitrification_oxygen_carbon_ratio = 0, low_oxygen_limit = limit)
+        biogeochemistry = MITgcmDIC(grid; oxygen, light_attenuation = dark)
+
+        return oxygen_change(biogeochemistry, O₂; Fe = 1e-4, PO₄ = 1.0, DOP = 0.1, POP = 0.1, DIC = 2000.0, Alk = 2300.0)
+    end
+
+    # one nutrient and detritus with carbon and nitrogen, whose nitrogen is nitrified
+    function carbon_nitrogen_oxygen_change(limit, O₂)
+        biogeochemistry = LOBSTER(grid;
+                                  limiting_nutrients = (:nitrate, ),
+                                  detritus = CarbonNitrogenDissolvedParticulate(grid),
+                                  oxygen = Oxygen(; low_oxygen_limit = limit),
+                                  light_attenuation = dark)
+
+        return oxygen_change(biogeochemistry, O₂; N = 5.0, P = 0.1, Z = 0.1,
+                             DON = 0.1, sPON = 0.1, bPON = 0.1, DOC = 0.7, sPOC = 0.7, bPOC = 0.7)
+    end
+
+    for change in (phosphate_oxygen_change, carbon_nitrogen_oxygen_change)
+        @test change(nothing, 3.0) < 0
+        @test change(5.0, 3.0) == 0
+        @test change(5.0, 7.5) ≈ change(nothing, 7.5) / 2 rtol = 1e-3
+        @test change(5.0, 200.0) == change(nothing, 200.0)
+    end
+end
+
 using OceanBioME.Models.NutrientsPlanktonDetritusModels.NutrientsModels: free_and_bound_iron
 using OceanBioME.Models.NutrientsPlanktonDetritusModels: carbon_ratio, iron_ratio
 using Oceananigans.Biogeochemistry: biogeochemical_auxiliary_fields, required_biogeochemical_tracers
