@@ -57,6 +57,13 @@ serve(dir="docs/build")
   `@autodocs` block in `docs/src/appendix/library.md`
 - In example code, don't explicitly import names already exported by `using OceanBioME, Oceananigans`
 
+## Documentation Pages (`docs/src/**.md`)
+
+- **ALWAYS `@example <label>` blocks, NEVER plain `julia` code fences** — `@example` blocks
+  are executed by Documenter and their output is rendered into the page; plain `julia` blocks
+  are dead text (no execution, no output) and silently rot
+- Reuse the same `@example <label>` across blocks on one page to share state (imports, variables)
+
 ## Docstrings
 
 - See `.claude/rules/docstring-rules.md`
