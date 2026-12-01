@@ -33,6 +33,8 @@ using OceanBioME: ImplicitSinking, compute_implicit_sinking!
 
 import OceanBioME: implicit_sinking_production
 
+import ..NutrientsPlanktonDetritusModels: implicit_floor_fluxes
+
 import Oceananigans.Biogeochemistry:
     required_biogeochemical_tracers,
     required_biogeochemical_auxiliary_fields,

@@ -45,6 +45,7 @@ import ..NutrientsPlanktonDetritusModels:
     component_drift_velocity,
     hard_organic_production,
     hard_organic_remineralisation,
+    implicit_floor_fluxes,
     sinking_particle_mass_flux,
     stores_sinking_flux,
     sinks_implicitly

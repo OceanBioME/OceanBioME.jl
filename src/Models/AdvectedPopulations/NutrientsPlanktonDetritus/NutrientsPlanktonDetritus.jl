@@ -23,6 +23,8 @@ import Oceananigans.Biogeochemistry:
     update_biogeochemical_state!,
     biogeochemical_drift_velocity
 
+import OceanBioME.Sediments: implicit_floor_fluxes
+
 # Consider all biogeochemical models to abstract to "Nutrients" (inorganics which can limit)
 # growth, "Plankton" which is all the planktonic biology (typically phyto and zoo, but 
 # could be mixotrophs), and "detritus" which is all inorganic waste. You then also have 
