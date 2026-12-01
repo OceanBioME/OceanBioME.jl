@@ -13,17 +13,14 @@ import OceanBioME: implicit_sinking_production
                              store_flux = false)
 
 The inorganic carbon component for the `inorganic_carbon` slot of a [`NutrientsPlanktonDetritus`](@ref) model
-whose calcium carbonate sinks **implicitly** (see [`ImplicitSinking`](@ref)), alongside dissolved inorganic
-carbon (`DIC`) and alkalinity (`Alk`).
+whose calcium carbonate sinks implicitly (see [`ImplicitSinking`](@ref)), alongside dissolved inorganic
+carbon (`DIC`) and alkalinity (`Alk`). There is no calcium carbonate tracer.
 
-Like [`CarbonateSystem`](@ref) there is no calcium carbonate tracer, but rather than dissolving with the
-organic detritus the calcium carbonate has its own dissolution length scale: every step, the fraction
-`particulate_fraction` of the calcium carbonate the plankton release (`particulate_calcium_carbonate_production`
-plus `biological_calcium_carbonate_dissolution`, which for plankton with no standing biomass, such as
-`ImplicitProductivity`, is the rain ratio × primary production) is sunk down each column and dissolves
-over `dissolution_lengths`, returning `DIC` and `2×` that to `Alk`. The rest is returned where it is released,
-whatever the split of the organic waste. The default is MARBL's, where `f_graze_CaCO3_remin = 0.33` of the
-calcium carbonate dissolves where it is grazed.
+The fraction `particulate_fraction` of the calcium carbonate the plankton release (for
+`ImplicitProductivity`, the rain ratio × primary production) is sunk down each column and dissolves
+over `dissolution_lengths`, returning `DIC` and `2×` that to `Alk`. The rest dissolves where it is released.
+The default is 1 - MARBL's `f_graze_CaCO3_remin` (0.33), which MARBL applies only to the calcium carbonate of
+grazed phytoplankton.
 
 Like MARBL's hard particulate organic carbon, the sinking calcium carbonate carries organic matter with it:
 `hard_organic_carbon_ratio` (mol C / mol CaCO₃, default MARBL's `parm_hPOC_CaCO3_ratio` of 0.01 g C / g CaCO₃)
@@ -37,10 +34,8 @@ detritus' particulate classes, whether they sink implicitly or as tracers. With 
 organic matter.
 
 The production is split between the classes of `production_partitioning`, which sink independently with the
-`dissolution_lengths` of the same names (m, numbers or functions `(i, j, k, grid, clock, fields)` as for
-`ImplicitSinking`). The defaults follow MARBL's base `parm_CaCO3_diss = 500 m` with the fraction
-`parm_CaCO3_gamma = 0.02` of the production in a hard subclass which dissolves over 40 000 m, but not MARBL's
-lengthening with depth and at low O₂.
+`dissolution_lengths` of the same names. The defaults are MARBL's `parm_CaCO3_diss` (500 m), with the fraction
+`parm_CaCO3_gamma` (0.02) of the production in a hard class which dissolves over 40 000 m.
 
 With `open_bottom = true` the calcium carbonate reaching the floor leaves the domain, and its flux (the sum of
 the `sinking.floor_flux` of the classes) is left for a sediment; otherwise it dissolves in the floor cell.
@@ -50,6 +45,19 @@ The production does not depend on the carbonate tracers, so the sinking is solve
 replicate: passing `replicates > 1` adds `replicates` copies of the carbonate tracers (`DIC1`, `Alk1`, `DIC2`, …)
 which evolve with the same tendency as the base `DIC`/`Alk`, and differ only through what a sediment does with
 the floor flux.
+
+Keyword Arguments
+=================
+
+- `replicates`: the number of copies of the carbonate tracers
+- `particulate_fraction`: the fraction of the released calcium carbonate which sinks
+- `dissolution_lengths`: a `NamedTuple` of the dissolution length of each class (m), numbers or functions of
+  `(i, j, k, grid, clock, fields)`
+- `production_partitioning`: a `NamedTuple` with the same names of the fraction of the sinking calcium
+  carbonate produced in each class, which must sum to 1
+- `hard_organic_carbon_ratio`: the organic carbon carried per calcium carbonate (mol C / mol CaCO₃)
+- `open_bottom`: whether calcium carbonate can sink out of the bottom of the domain
+- `store_flux`: whether the sinking flux through the bottom face of every cell is stored
 """
 struct ImplicitCalciumCarbonate{N, FT, PP, SK} <: AbstractInorganicCarbon{N}
          particulate_fraction :: FT # –
@@ -65,7 +73,7 @@ end
 function ImplicitCalciumCarbonate(grid::AbstractGrid{FT};
                                   replicates = 1,
                                   particulate_fraction = 0.67,
-                                  dissolution_lengths = (soft_CaCO₃ = 500, hard_CaCO₃ = 40000),
+                                  dissolution_lengths = (soft_CaCO₃ = 500, hard_CaCO₃ = 40000), # m
                                   production_partitioning = (soft_CaCO₃ = 0.98, hard_CaCO₃ = 0.02),
                                   hard_organic_carbon_ratio = 0.01 * 100.09 / 12.01, # mol C / mol CaCO₃
                                   open_bottom = true,
@@ -93,13 +101,10 @@ required_biogeochemical_tracers(::DICAlkCarbonates{1}) = (:DIC, :Alk)
 required_biogeochemical_tracers(::DICAlkCarbonates{N}) where N = (map(n->Symbol(:DIC, n), 1:N)..., map(n->Symbol(:Alk, n), 1:N)...)
 required_biogeochemical_auxiliary_fields(::ImplicitCalciumCarbonate) = tuple()
 
-# the calcium carbonate the plankton release, which for plankton with no standing biomass (e.g. `ImplicitProductivity`)
-# is all that they form
 @inline released_calcium_carbonate(i, j, k, grid, plankton, bgc, fields, auxiliary_fields) =
     particulate_calcium_carbonate_production(i, j, k, grid, plankton, bgc, fields, auxiliary_fields) +
     biological_calcium_carbonate_dissolution(i, j, k, grid, plankton, bgc, fields, auxiliary_fields)
 
-# `particulate_fraction` of it sinks and the rest dissolves where it is released
 @inline sinking_calcium_carbonate_production(i, j, k, grid, ic::ImplicitCalciumCarbonate, bgc, fields, auxiliary_fields) =
     ic.particulate_fraction * released_calcium_carbonate(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields)
 
@@ -119,8 +124,7 @@ required_biogeochemical_auxiliary_fields(::ImplicitCalciumCarbonate) = tuple()
     (1 - bgc.inorganic_carbon.particulate_fraction) * released_calcium_carbonate(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields) -
     sinking_calcium_carbonate_dissolution(i, j, k, values(bgc.inorganic_carbon.sinking.remineralisation))
 
-# the hard organic matter carried per calcium carbonate, in the plankton's units (e.g. mol P / mol CaCO₃), so that
-# its flux through each face is this times the calcium carbonate flux there
+# in the plankton's units (e.g. mol P) / mol CaCO₃
 @inline hard_organic_ratio(i, j, k, grid, ic::ImplicitCalciumCarbonate, bgc, fields) =
     ic.hard_organic_carbon_ratio / carbon_ratio(i, j, k, grid, bgc.plankton, bgc, fields)
 
@@ -137,22 +141,18 @@ update_biogeochemical_state!(model, ic::ImplicitCalciumCarbonate, npd::NPD) =
 
 implicit_floor_fluxes(ic::ImplicitCalciumCarbonate, bgc::NPD) = ic.sinking.floor_flux
 
-# The sinking mass for `SimpleIron`'s `ParticleScavenging`: the calcium carbonate of every class and the hard organic
-# matter it carries (`hard_organic_carbon_ratio` mol C / mol CaCO₃), as MARBL counts both
 const FluxStoringImplicitCalciumCarbonate = ImplicitCalciumCarbonate{<:Any, <:Any, <:Any, <:ImplicitSinking{<:Any, <:Any, <:Any, <:Any, <:NamedTuple}}
 
 stores_sinking_flux(::FluxStoringImplicitCalciumCarbonate) = true
 sinks_implicitly(::ImplicitCalciumCarbonate) = true
 
+# ng cm⁻² s⁻¹: the calcium carbonate of every class and the hard organic matter it carries
 @inline sinking_particle_mass_flux(i, j, k, grid, ic::FluxStoringImplicitCalciumCarbonate, bgc::NPD{FT}) where FT =
     sinking_flux_into(i, j, k, ic.sinking.flux) * convert(FT, nmol_per_cm²_per_mmol_per_m²) *
     (convert(FT, calcium_carbonate_molar_mass) +
      hard_organic_carbon_ratio(ic, bgc.detritus) * convert(FT, organic_matter_mass_per_carbon))
 
-# With `replicates > 1` the tracers are `DIC1`, `Alk1`, `DIC2`, … rather than `DIC` and `Alk`, and
-# each replicate evolves with the tendency of the base tracer. Which replicate names exist is only
-# fixed when the component is constructed, so they are matched against `N` here at compile time
-# rather than having one method per name (see `component_tendency` in nutrients_plankton_detritus.jl).
+# with `replicates > 1` the tracers `DIC1`, `Alk1`, `DIC2`, … each have the tendency of `DIC` or `Alk`
 @inline @generated function component_tendency(i, j, k, grid, ::DICAlkCarbonates{N}, ::Val{name},
                                                bgc::NPD{FT}, clock, fields, auxiliary_fields) where {N, name, FT}
     N > 1 || return :(zero($FT))

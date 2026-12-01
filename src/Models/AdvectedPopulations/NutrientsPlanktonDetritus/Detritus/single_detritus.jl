@@ -3,24 +3,35 @@ using Oceananigans.Fields: ZeroField, ConstantField
 
 # Kuhn 2015 "detritus"
 """
-    Detritus(grid; sinking_speed = 2.7489/day, dissolution_length = nothing, open_bottom = true,
-                   remineralisation_rate = 0.1213/day)
+    Detritus(grid; sinking_speed = 2.7489/day,
+                   remineralisation_rate = 0.1213/day,
+                   dissolution_length = sinking_speed / remineralisation_rate,
+                   implicit_sinking = false,
+                   store_flux = false,
+                   open_bottom = true)
 
 A single-class detritus component (after Kuhn et al., 2015) for the `detritus` slot of a
 [`NutrientsPlanktonDetritus`](@ref) model. It adds one sinking detritus tracer `D` which accumulates
 plankton waste and grazing residue and is remineralised back to the nutrient pool.
 
+With `implicit_sinking = true` there is no `D` tracer: the plankton waste is sunk and remineralised down
+each column by an [`ImplicitSinking`](@ref), and zooplankton do not graze on the detritus.
+
 Keyword Arguments
 =================
 
-- `grid`: (required) the geometry, needed to configure the sinking-speed field
-- `sinking_speed`: the downward sinking speed of detritus (m/s), used unless `dissolution_length`
-  is given
+- `grid`: (required) the geometry, needed to configure the sinking
+- `sinking_speed`: the downward sinking speed of detritus (m/s); with `implicit_sinking` it only sets
+  the default `dissolution_length`
+- `remineralisation_rate`: the rate at which detritus is remineralised to inorganic nutrients (1/s);
+  with `implicit_sinking` it only sets the default `dissolution_length`
 - `dissolution_length`: the dissolution length scale of detritus (m), a number or a function of
-  `(i, j, k, grid, clock, fields)` such as `DepthDependentDissolutionLength`, enabling
-  implicit sinking in place of `sinking_speed` (`D` is then not a tracer)
+  `(i, j, k, grid, clock, fields)` such as a [`DepthDependentDissolutionLength`](@ref); only used with
+  `implicit_sinking`
+- `implicit_sinking`: whether the detritus sinks implicitly
+- `store_flux`: with `implicit_sinking`, whether the sinking flux through the bottom face of every cell
+  is stored
 - `open_bottom`: whether detritus can sink out of the bottom of the domain
-- `remineralisation_rate`: the rate at which detritus is remineralised to inorganic nutrients (1/s)
 """
 struct Detritus{FT, SK} <: AbstractSinkingDetritus{SK}
       remineralisation_rate :: FT
@@ -29,16 +40,16 @@ end
 
 Detritus(FT = Float64;
          remineralisation_rate = 0.1213/day,
-         sinking = ExplicitSinking((u = ZeroField(), v = ZeroField(), w = ConstantField(-2.7489/day)))) =
+         sinking = ExplicitSinking((u = ZeroField(), v = ZeroField(), w = ConstantField(-2.7489/day)))) = # m/s
     Detritus{typeof(convert(FT, remineralisation_rate)), typeof(sinking)}(
         convert(FT, remineralisation_rate), sinking)
 
 const NPSingleD{FT} = NutrientsPlanktonDetritus{FT, <:Any, <:Any, <:Detritus}
 
 function Detritus(grid::AbstractGrid{FT};
-                  sinking_speed = 2.7489/day,
-                  remineralisation_rate = 0.1213/day,
-                  dissolution_length = sinking_speed / remineralisation_rate,
+                  sinking_speed = 2.7489/day,                                 # m/s
+                  remineralisation_rate = 0.1213/day,                         # 1/s
+                  dissolution_length = sinking_speed / remineralisation_rate, # m
                   implicit_sinking = false,
                   store_flux = false,
                   open_bottom = true) where FT

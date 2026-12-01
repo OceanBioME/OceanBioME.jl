@@ -20,12 +20,20 @@ an [`ImplicitSinking`](@ref) with the one class `PFe`, it is carried down and re
 class's dissolution length; with an open bottom what reaches the floor leaves through `sinking.floor_flux.PFe`, for a
 sediment to bury or return. E.g., with the dissolution length of the sinking organic matter `ℓ`:
 
-```julia
-SimpleIron(; scavenging = ParticleScavenging(), sinking = ImplicitSinking(grid, (; PFe = ℓ)))
-```
+```jldoctest
+julia> using OceanBioME, Oceananigans
 
-Free iron is not capped (as MITgcm DIC without its `MINFE` option), so iron above the total ligand
-is scavenged in proportion to the excess.
+julia> grid = RectilinearGrid(size = (1, 1, 10), extent = (1, 1, 1000));
+
+julia> ℓ = 300; # m
+
+julia> SimpleIron(; scavenging = ParticleScavenging(), sinking = ImplicitSinking(grid, (; PFe = ℓ)))
+SimpleIron (:Fe)
+├── Scavenging: MARBL-like, free iron 22.0 and bound iron 1.2 yr⁻¹ (ng cm⁻² s⁻¹)⁻¹ of sinking particles
+├── Ligand stability: 100000.0 m³/mmol
+├── Total ligand: 0.001 mmol/m³
+└── Particulate iron: sinks with ImplicitSinking(ℓ=(PFe = 300.0,) m)
+```
 
 External iron sources (aeolian dust deposition, sediment flux, etc.) should be applied through
 Oceananigans `Forcing` on the `Fe` tracer.
@@ -34,7 +42,8 @@ Keyword Arguments
 =================
 
 - `scavenging`: the first-order scavenging rate of free iron (1/s), or a [`ParticleScavenging`](@ref)
-- `ligand_stability`: ligand–free-iron stability constant (m³/mmol; MITgcm's `ligand_stab = 1e8` m³/mol)
+- `ligand_stability`: ligand–free-iron stability constant (m³/mmol; the default is MITgcm's
+  `ligand_stab = 1e8` m³/mol)
 - `total_ligand`: uniform total ligand concentration (mmol/m³), or a [`PrognosticLigand`](@ref) for a ligand tracer `Lig`
 - `sinking`: `nothing`, or the `ImplicitSinking` of the particulate iron (class `PFe`)
 """
@@ -48,26 +57,39 @@ end
 """
     ParticleScavenging(FT = Float64; free_rate = 22, bound_rate = 1.2)
 
-MARBL's iron scavenging for [`SimpleIron`](@ref) (`compute_scavenging` in `marbl_interior_tendency_mod.F90`): free
-and ligand-bound iron are removed at
+Iron scavenging for the `scavenging` of [`SimpleIron`](@ref) which scales with the mass flux of sinking
+particles, after MARBL (cesm2.2, `compute_scavenging` in `marbl_interior_tendency_mod.F90`). Free (`Fe′`) and
+ligand-bound (`FeL`) iron are removed at
 
-    (free_rate × Fe′ + bound_rate × FeL) × M  per year,
+    (free_rate × Fe′ + bound_rate × FeL) × M  per year of 365 days,
 
-where `M` is the mass flux of sinking particles into the top of the cell in ng cm⁻² s⁻¹, so that the rates are per
-year per ng cm⁻² s⁻¹ (MARBL's `parm_Fe_scavenge_rate0` and `parm_FeLig_scavenge_rate0`). As in MARBL, `M` counts the
-organic matter as 3 × its carbon mass and calcium carbonate at 100.09 g mol⁻¹ with the organic matter it carries,
-taken from the stored implicit sinking fluxes of the detritus and inorganic carbon (`store_flux = true`): the
-detritus must store its flux, and inorganic carbon without sinking calcium carbonate adds nothing. No particles
-sink into the top cell, so nothing is scavenged there (MARBL adds the surface dust flux). Unlike MARBL, biogenic
-silica and dust are not counted, and unless `SimpleIron` is given a `sinking` the scavenged iron is lost rather than
-carried down by the particles.
+where `M` (ng cm⁻² s⁻¹) is the mass flux of sinking particles into the top of the cell, which is zero in the
+top cell. As in MARBL it counts the organic matter as 3 × 12.01 g per mol C and calcium carbonate as
+100.09 g mol⁻¹, with the organic matter it carries.
+
+`M` is taken from the implicit sinking fluxes stored with `store_flux = true`: the detritus must be a
+[`Detritus`](@ref) or [`DissolvedParticulate`](@ref) which sinks implicitly and stores its flux, and an
+[`ImplicitCalciumCarbonate`](@ref) must store its flux too.
+
+Unlike MARBL, biogenic silica and dust are not counted in `M`, and the default `ligand_stability` of `SimpleIron`
+is 1e5 m³/mmol where MARBL's (`KFeLig1`) is 1e8 m³/mmol.
+
+Keyword Arguments
+=================
+
+- `free_rate`: the scavenging rate of free iron per particle mass flux, yr⁻¹ (ng cm⁻² s⁻¹)⁻¹ (MARBL's
+  `parm_Fe_scavenge_rate0`)
+- `bound_rate`: the scavenging rate of ligand-bound iron per particle mass flux, yr⁻¹ (ng cm⁻² s⁻¹)⁻¹ (MARBL's
+  `parm_FeLig_scavenge_rate0`)
 """
 struct ParticleScavenging{FT}
      free_rate :: FT # yr⁻¹ (ng cm⁻² s⁻¹)⁻¹
     bound_rate :: FT # yr⁻¹ (ng cm⁻² s⁻¹)⁻¹
 end
 
-ParticleScavenging(FT = Float64; free_rate = 22, bound_rate = 1.2) =
+ParticleScavenging(FT = Float64;
+                   free_rate = 22,     # yr⁻¹ (ng cm⁻² s⁻¹)⁻¹
+                   bound_rate = 1.2) = # yr⁻¹ (ng cm⁻² s⁻¹)⁻¹
     ParticleScavenging(convert(FT, free_rate), convert(FT, bound_rate))
 
 convert_scavenging(FT, rate::Number) = convert(FT, rate)
@@ -155,12 +177,10 @@ function validate_iron_scavenging(::SimpleIron{<:Any, <:ParticleScavenging}, det
     return nothing
 end
 
-# the particulate iron sinks implicitly: it is made where it is scavenged or produced, and the column kernel releases it below
 @inline implicit_sinking_production(i, j, k, grid, iron::SimpleIron, bgc, fields, auxiliary_fields, ::Val{:PFe}) =
     iron_scavenging(i, j, k, grid, iron.scavenging, bgc, fields) +
     particulate_iron_production(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields)
 
-# run after the detritus and inorganic carbon, whose stored fluxes `ParticleScavenging` reads
 update_biogeochemical_state!(model, iron::SimpleIron{<:Any, <:Any, <:ImplicitSinking}, npd::NutrientsPlanktonDetritus) =
     compute_implicit_sinking!(model, iron.sinking, iron, npd)
 
