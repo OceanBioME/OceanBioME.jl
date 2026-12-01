@@ -1649,3 +1649,100 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels.InorganicCarbonModels: p
         @test Array(interior(model.tracers.Alk2) .- interior(model.tracers.Alk1)) ≈ fill(50, 1, 1, Nz) rtol = 1e-12
     end
 end
+
+using Oceananigans.Architectures: on_architecture
+
+@testset "Sinking fluxes into a sediment" begin
+    Nz = 20
+    grid = RectilinearGrid(architecture; size = (1, 1, Nz), extent = (1, 1, 2000))
+    Δz = 2000 / Nz
+
+    PAR = CenterField(grid)
+    set!(PAR, (x, y, z) -> z > -300 ? 100 * exp(z / 50) : 0)
+    light_attenuation = PrescribedPhotosyntheticallyActiveRadiation(PAR)
+
+    floor_value(field) = first(on_architecture(CPU(), interior(field)))
+    inventory(field) = sum(on_architecture(CPU(), interior(field))) * Δz
+
+    @testset "hard organic matter" begin
+        partitioning = (0.3, 0.7)
+
+        detritus = DissolvedParticulate(grid, :DOP, (:sPOP, :bPOP);
+                                        particulate_waste_partitioning = partitioning,
+                                        dissolution_lengths = (sPOP = 500, bPOP = 3000),
+                                        implicit_sinking = true)
+
+        sediment = InstantRemineralisationSediment(grid; sinking_tracers = (:sPOP, :bPOP), remineralisation_reciever = :PO₄)
+
+        biogeochemistry = MITgcmDIC(grid; detritus, inorganic_carbon = ImplicitCalciumCarbonate(grid), light_attenuation, sediment)
+
+        model = NonhydrostaticModel(grid; biogeochemistry, advection = nothing)
+        set!(model, Fe = 1e-3, PO₄ = 2, DOP = 0.1, DIC = 2000, Alk = 2300, O₂ = 200)
+
+        phosphorus() = inventory(model.tracers.PO₄) + inventory(model.tracers.DOP) + floor_value(sediment.fields.storage)
+
+        P₀ = phosphorus()
+
+        for _ in 1:5
+            time_step!(model, 1day)
+        end
+
+        @test phosphorus() ≈ P₀ rtol = 1e-12
+
+        bgc = biogeochemistry.underlying_biogeochemistry
+        ic = bgc.inorganic_carbon
+
+        # mol P / mol CaCO₃ × the calcium carbonate leaving
+        hard_organic_flux = ic.hard_organic_carbon_ratio / bgc.plankton.carbon_ratio * sum(floor_value, ic.sinking.floor_flux)
+
+        @test hard_organic_flux > 0
+
+        for (name, share) in zip((:sPOP, :bPOP), partitioning)
+            @test floor_value(sediment.tracked_fields[name]) ≈
+                    floor_value(detritus.sinking.floor_flux[name]) + share * hard_organic_flux rtol = 1e-12
+        end
+    end
+
+    @testset "calcium carbonate and particulate iron" begin
+        iron = SimpleIron(; sinking = ImplicitSinking(grid, (; PFe = 1000)))
+
+        # tracked by a sediment for organic matter, as none takes these classes
+        sediment = InstantRemineralisationSediment(grid;
+                                                   sinking_tracers = (:soft_CaCO₃, :hard_CaCO₃, :PFe),
+                                                   remineralisation_reciever = :PO₄)
+
+        biogeochemistry = MITgcmDIC(grid;
+                                    nutrients = Nutrients(; phosphate = OceanBioME.PO₄, iron),
+                                    inorganic_carbon = ImplicitCalciumCarbonate(grid),
+                                    implicit_sinking = true,
+                                    light_attenuation,
+                                    sediment)
+
+        model = NonhydrostaticModel(grid; biogeochemistry, advection = nothing)
+        set!(model, Fe = 1e-3, PO₄ = 2, DOP = 0.1, DIC = 2000, Alk = 2300, O₂ = 200)
+
+        time_step!(model, 1day)
+
+        bgc = biogeochemistry.underlying_biogeochemistry
+        floor_fluxes = merge(bgc.inorganic_carbon.sinking.floor_flux, bgc.nutrients.iron.sinking.floor_flux)
+
+        for name in (:soft_CaCO₃, :hard_CaCO₃, :PFe)
+            @test floor_value(floor_fluxes[name]) > 0
+            @test floor_value(sediment.tracked_fields[name]) == floor_value(floor_fluxes[name])
+        end
+    end
+
+    @testset "explicit sinking" begin
+        sinking_speed = 2 / day
+
+        sediment = InstantRemineralisationSediment(grid)
+        biogeochemistry = NPZD(grid; detritus = Detritus(grid; sinking_speed), light_attenuation, sediment)
+
+        model = NonhydrostaticModel(grid; biogeochemistry)
+        set!(model, N = 1, P = 1, Z = 1, D = 3)
+
+        time_step!(model, 60)
+
+        @test floor_value(sediment.tracked_fields.D) ≈ sinking_speed * floor_value(model.tracers.D) rtol = 1e-12
+    end
+end

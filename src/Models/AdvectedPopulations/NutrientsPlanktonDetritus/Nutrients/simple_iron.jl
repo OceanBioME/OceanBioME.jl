@@ -164,6 +164,8 @@ end
 update_biogeochemical_state!(model, iron::SimpleIron{<:Any, <:Any, <:ImplicitSinking}, npd::NutrientsPlanktonDetritus) =
     compute_implicit_sinking!(model, iron.sinking, iron, npd)
 
+implicit_floor_fluxes(iron::SimpleIron{<:Any, <:Any, <:ImplicitSinking}, bgc::NutrientsPlanktonDetritus) = iron.sinking.floor_flux
+
 @inline particulate_iron_release(i, j, k, ::Nothing, Fe) = zero(Fe)
 @inline particulate_iron_release(i, j, k, sinking::ImplicitSinking, Fe) = @inbounds sinking.remineralisation.PFe[i, j, k]
 

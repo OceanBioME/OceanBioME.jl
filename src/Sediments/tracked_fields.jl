@@ -5,38 +5,13 @@ using Oceananigans.Models: total_velocities, AbstractModel
 using Oceananigans.Operators: Azᶜᶜᶠ
 using Oceananigans.Utils: launch!
 
-_search_floor_flux(::Nothing, name) = nothing
+"""
+    implicit_floor_fluxes(biogeochemistry)
 
-function _search_floor_flux(m, name)
-    hasproperty(m, :floor_flux) || return nothing
-    ff = getproperty(m, :floor_flux)
-    hasproperty(ff, name) || return nothing
-    return getproperty(ff, name)
-end
-
-function _search_floor_flux(mods::Tuple, name)
-    for m in mods
-        ff = _search_floor_flux(m, name)
-        ff !== nothing && return ff
-    end
-    return nothing
-end
-
-function _implicit_floor_flux(model, name)
-    bgc = model.biogeochemistry
-    if hasproperty(bgc, :modifiers)
-        ff = _search_floor_flux(bgc.modifiers, name)
-        ff !== nothing && return ff
-    end
-    if hasproperty(bgc, :underlying_biogeochemistry)
-        det = bgc.underlying_biogeochemistry
-        if hasproperty(det, :detritus) && hasproperty(det.detritus, :sinking)
-            ff = _search_floor_flux(det.detritus.sinking, name)
-            ff !== nothing && return ff
-        end
-    end
-    return nothing
-end
+Return a `NamedTuple` of the fluxes of the implicitly sinking classes of `biogeochemistry` out of the bottom of each
+column (positive downward, per m² per s).
+"""
+implicit_floor_fluxes(biogeochemistry) = NamedTuple()
 
 function update_tracked_fields!(sediment, model)
     grid = model.grid
@@ -57,14 +32,15 @@ function update_tracked_fields!(sediment, model)
 
     # tracked fluxes
     field_names = sinking_fluxes(sediment)
+    floor_fluxes = implicit_floor_fluxes(model.biogeochemistry.underlying_biogeochemistry)
 
     for field_name in field_names
         destination = sediment.tracked_fields[field_name]
 
-        ff = _implicit_floor_flux(model, field_name)
+        floor_flux = get(floor_fluxes, field_name, nothing)
 
-        if ff !== nothing
-            launch!(arch, grid, :xy, _copy_floor_flux!, destination, ff)
+        if !isnothing(floor_flux)
+            destination .= floor_flux
         else
             source = model_fields[field_name]
             advection = vertical_advection_scheme(model, field_name)
@@ -106,9 +82,4 @@ end
 
         destination[i, j, 1] = sinking_flux(i, j, k, grid, advection, w, source)
     end
-end
-
-@kernel function _copy_floor_flux!(destination, source)
-    i, j = @index(Global, NTuple)
-    @inbounds destination[i, j, 1] = source[i, j, 1]
 end
