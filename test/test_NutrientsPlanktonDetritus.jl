@@ -819,8 +819,7 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels: solid_waste, particulat
     time_step!(model, 1.0)
     @test CUDA.@allowscalar all(isfinite, interior(model.tracers.Lig))
 
-    # with an `IronQuota` the ligand is lost with the plankton's gross iron uptake, the quota times all of their
-    # production (MARBL's `photoFe`)
+    # with an `IronQuota` the plankton's gross iron uptake is the quota times all of their production
     plankton = ImplicitProductivity(; iron_ratio = IronQuota(), nutrient_half_saturations = (phosphate = 0.5, iron = 1e-4))
 
     function quota_model(Lₜ; plankton = plankton)
