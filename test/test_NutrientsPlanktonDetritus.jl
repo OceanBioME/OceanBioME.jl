@@ -1758,4 +1758,40 @@ using Oceananigans.Architectures: on_architecture
 
         @test floor_value(sediment.tracked_fields.D) ≈ sinking_speed * floor_value(model.tracers.D) rtol = 1e-12
     end
+
+    @testset "immersed bottom" begin
+        underlying_grid = RectilinearGrid(architecture; size = (3, 3, 8), extent = (3, 3, 800))
+        grid = ImmersedBoundaryGrid(underlying_grid, GridFittedBottom((x, y) -> -500 - 50x))
+
+        PAR = CenterField(grid)
+        set!(PAR, (x, y, z) -> 100 * exp(z / 50))
+
+        sediment = InstantRemineralisationSediment(grid; sinking_tracers = (:POP,), remineralisation_reciever = :PO₄)
+
+        biogeochemistry = MITgcmDIC(grid;
+                                    implicit_sinking = true,
+                                    light_attenuation = PrescribedPhotosyntheticallyActiveRadiation(PAR),
+                                    sediment)
+
+        # no free surface: the cells are too narrow for the barotropic substeps of the default
+        model = HydrostaticFreeSurfaceModel(grid; biogeochemistry, tracers = (:T, :S), buoyancy = nothing, free_surface = nothing)
+        set!(model, Fe = 1e-3, PO₄ = 2, DOP = 0.1, DIC = 2000, Alk = 2300, O₂ = 200)
+
+        on_cpu(field) = on_architecture(CPU(), interior(field))
+
+        phosphorus() = sum(on_cpu(Field(Integral(model.tracers.PO₄ + model.tracers.DOP, dims = 3)))) +
+                       sum(on_cpu(sediment.fields.storage))
+
+        P₀ = phosphorus()
+
+        for _ in 1:20
+            time_step!(model, 600)
+        end
+
+        floor_flux = on_cpu(biogeochemistry.underlying_biogeochemistry.detritus.sinking.floor_flux.POP)
+
+        @test all(floor_flux .> 0)
+        @test on_cpu(sediment.tracked_fields.POP) == floor_flux
+        @test phosphorus() ≈ P₀ rtol = 1e-12
+    end
 end
