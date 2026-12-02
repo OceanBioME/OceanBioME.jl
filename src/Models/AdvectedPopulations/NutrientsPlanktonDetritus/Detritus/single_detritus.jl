@@ -46,8 +46,8 @@ function Detritus(grid::AbstractGrid{FT};
     if implicit_sinking
         sinking = ImplicitSinking(grid, dissolution_length; tracer_names = (:D,), open_bottom, store_flux)
     else
-        sv = setup_velocity_fields((; D = sinking_speed), grid, open_bottom; three_D = true).D
-        sinking = ExplicitSinking(sv)
+        sinking_velocity = setup_velocity_fields((; D = sinking_speed), grid, open_bottom; three_D = true).D
+        sinking = ExplicitSinking(sinking_velocity)
     end
 
     return Detritus{FT, typeof(sinking)}(convert(FT, remineralisation_rate), sinking)
@@ -96,10 +96,13 @@ Adapt.adapt_structure(to, detritus::Detritus) =
 Base.summary(::Detritus{<:Any, <:ExplicitSinking}) = "Detritus (:D)"
 Base.summary(::Detritus{<:Any, <:ImplicitSinking}) = "Detritus (implicit sinking)"
 
+sinking_description(sinking::ExplicitSinking) = "Sinking speed: $(summary(sinking.sinking_speeds.w))"
+sinking_description(sinking::ImplicitSinking) = "Sinking: $(summary(sinking))"
+
 function Base.show(io::IO, d::Detritus)
     msg = "Detritus\n"
     msg *= "├── Remineralisation rate: $(d.remineralisation_rate)/s\n"
-    msg *= "└── Sinking: $(summary(d.sinking))"
+    msg *= "└── $(sinking_description(d.sinking))"
     print(io, msg)
     return nothing
 end

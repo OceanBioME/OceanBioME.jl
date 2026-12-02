@@ -91,7 +91,7 @@ function DissolvedParticulate(grid::AbstractGrid{FT}, dissolved_names = :DOM, pa
                               particulate_waste_partitioning = default_partitioning(particulate_names),
                               dissolved_fraction_of_remineralisation = repeat_property(particulate_names, one(FT)),
                               sinking_speeds = default_sinking_speeds(particulate_names),
-                              dissolution_lengths = 
+                              dissolution_lengths =
                                 NamedTuple{possibly_tuple(particulate_names)}(possibly_tuple(values(sinking_speeds) ./ values(particulate_remineralisation_rate))),
                               implicit_sinking = false,
                               store_flux = false,

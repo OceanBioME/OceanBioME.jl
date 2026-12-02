@@ -52,8 +52,8 @@ export CarbonChemistry
 export Sediments, FlatSediment
 
 # Utilities
-export column_advection_timescale, sinking_advection_timescale, Budget, floor_index_field, ExplicitSinking, ImplicitSinking,
-       implicit_sinking_production, DepthDependentDissolutionLength
+export column_advection_timescale, sinking_advection_timescale, Budget, ExplicitSinking, ImplicitSinking,
+       DepthDependentDissolutionLength
 
 # Positivity preservation utilities
 export ScaleNegativeTracers, ZeroNegativeTracers

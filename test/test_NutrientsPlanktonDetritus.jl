@@ -257,186 +257,146 @@ end
 using Oceananigans.Biogeochemistry: update_biogeochemical_state!, required_biogeochemical_tracers
 
 @testset "Implicit particle sinking" begin
-    @testset "Construction and tracer exclusion" begin
+    on_cpu(field) = Array(interior(field))
+    column(field) = vec(on_cpu(field))
+
+    @testset "The sinking classes are not tracers" begin
         grid = RectilinearGrid(architecture; size=(1, 1, 10), extent=(1, 1, 100))
 
-        det_npzd = Detritus(grid; implicit_sinking = true)
-        @test det_npzd.sinking isa ImplicitSinking
-        @test required_biogeochemical_tracers(det_npzd) == ()
+        @test required_biogeochemical_tracers(Detritus(grid; implicit_sinking = true)) == ()
+        @test required_biogeochemical_tracers(DissolvedParticulate(grid; implicit_sinking = true)) == (:DOM, )
+        @test required_biogeochemical_tracers(CarbonNitrogenDissolvedParticulate(grid; implicit_sinking = true)) == (:DON, :DOC)
 
-        det_lob = DissolvedParticulate(grid; implicit_sinking = true)
-        @test det_lob.sinking isa ImplicitSinking
-        tracers_lob = required_biogeochemical_tracers(det_lob)
-        @test :sPOM ∉ tracers_lob
-        @test :bPOM ∉ tracers_lob
-        @test :DOM in tracers_lob
-
-        det_cn = CarbonNitrogenDissolvedParticulate(grid; implicit_sinking = true)
-        @test det_cn.sinking isa ImplicitSinking
-        tracers_cn = required_biogeochemical_tracers(det_cn)
-        @test :sPON ∉ tracers_cn
-        @test :bPOC ∉ tracers_cn
-        @test :DON in tracers_cn
-        @test :DOC in tracers_cn
+        @test :D ∉ keys(NonhydrostaticModel(grid; biogeochemistry = NPZD(grid; implicit_sinking = true)).tracers)
+        @test :D ∈ keys(NonhydrostaticModel(grid; biogeochemistry = NPZD(grid)).tracers)
     end
 
-    @testset "implicit_sinking flag controls sinking type" begin
-        grid = RectilinearGrid(architecture; size=(1, 1, 10), extent=(1, 1, 100))
-        @test Detritus(grid; implicit_sinking = true).sinking isa ImplicitSinking
-        @test Detritus(grid; implicit_sinking = false).sinking isa ExplicitSinking
-        @test DissolvedParticulate(grid; implicit_sinking = true).sinking isa ImplicitSinking
-        @test DissolvedParticulate(grid; implicit_sinking = false).sinking isa ExplicitSinking
-        @test CarbonNitrogenDissolvedParticulate(grid; implicit_sinking = true).sinking isa ImplicitSinking
-        @test CarbonNitrogenDissolvedParticulate(grid; implicit_sinking = false).sinking isa ExplicitSinking
-    end
+    @testset "Nitrogen is conserved with a closed bottom ($name, $FT)" for FT in (Float64, Float32),
+        (name, biogeochemistry, initial_conditions, nitrogen) in
+            (("NPZD", grid -> NPZD(grid; implicit_sinking = true, open_bottom = false),
+              (N = 10, P = 1, Z = 0.5), (:N, :P, :Z)),
+             ("NPZD scaling negatives", grid -> NPZD(grid; implicit_sinking = true, open_bottom = false, scale_negatives = true),
+              (N = 10, P = 1, Z = 0.5), (:N, :P, :Z)),
+             ("LOBSTER", grid -> LOBSTER(grid; implicit_sinking = true, open_bottom = false),
+              (NO₃ = 10, NH₄ = 0.1, P = 1, Z = 0.5, DOM = 0.5), (:NO₃, :NH₄, :P, :Z, :DOM)),
+             ("CarbonNitrogenDissolvedParticulate",
+              grid -> NutrientsPlanktonDetritus(grid;
+                                                nutrients = Nutrients(NitrateAmmonia{FT}(), nothing, nothing, nothing),
+                                                plankton = PhytoZoo(grid),
+                                                detritus = CarbonNitrogenDissolvedParticulate(grid; implicit_sinking = true, open_bottom = false),
+                                                light_attenuation = TwoBandPhotosyntheticallyActiveRadiation(grid, 100)),
+              (NO₃ = 10, NH₄ = 0.1, P = 1, Z = 0.5, DON = 0.5, DOC = 5), (:NO₃, :NH₄, :P, :Z, :DON)))
 
-    @testset "NPZD implicit integration" begin
-        grid = RectilinearGrid(architecture; size=(1, 1, 50), extent=(1, 1, 200))
-        bgc = NPZD(grid; implicit_sinking = true)
-        model = NonhydrostaticModel(grid; biogeochemistry = bgc)
-        @test !haskey(model.tracers, :D)
+        grid = RectilinearGrid(architecture, FT; size=(1, 1, 20), extent=(1, 1, 200))
 
-        set!(model, N = 10.0, P = 0.1, Z = 0.01)
-        for _ in 1:3; time_step!(model, 60.0); end
+        # without advection, as the phytoplankton of NPZD sink through the bottom whether or not it is open
+        model = NonhydrostaticModel(grid; biogeochemistry = biogeochemistry(grid), advection = nothing)
+        set!(model; initial_conditions...)
 
-        det = bgc.underlying_biogeochemistry.detritus
-        CUDA.@allowscalar begin
-            @test !isnan(model.tracers.N[1, 1, 25])
-            @test !isnan(model.tracers.P[1, 1, 25])
-            @test any(det.sinking.remineralisation.D[1, 1, k] > 0 for k in 1:50)
-            @test det.sinking.floor_flux.D[1, 1, 1] >= 0
+        total_nitrogen() = sum(sum(column(model.tracers[tracer])) for tracer in nitrogen)
+
+        initial_nitrogen = total_nitrogen()
+        initial_surface_phytoplankton = last(column(model.tracers.P))
+
+        for _ in 1:10
+            time_step!(model, 600)
         end
+
+        @test eltype(model.tracers.P) == FT
+        @test last(column(model.tracers.P)) != initial_surface_phytoplankton
+        @test total_nitrogen() ≈ initial_nitrogen rtol = (FT == Float64 ? 1e-12 : 1e-5)
     end
 
-    @testset "LOBSTER implicit integration" begin
-        grid = RectilinearGrid(architecture; size=(1, 1, 50), extent=(1, 1, 200))
-        bgc = LOBSTER(grid; implicit_sinking = true)
-        model = NonhydrostaticModel(grid; biogeochemistry = bgc)
-        @test !haskey(model.tracers, :sPOM)
-        @test !haskey(model.tracers, :bPOM)
-        @test haskey(model.tracers, :DOM)
+    # the detritus of an NPZD model with plankton in the top 10 m only, so that is where all of it is produced
+    function sinking_column(grid; kwargs...)
+        biogeochemistry = NPZD(grid; detritus = Detritus(grid; implicit_sinking = true, kwargs...))
+        model = NonhydrostaticModel(grid; biogeochemistry, advection = nothing)
 
-        set!(model, NO₃ = 10.0, NH₄ = 0.1, P = 0.1, Z = 0.01, DOM = 0.5)
-        for _ in 1:3; time_step!(model, 60.0); end
+        set!(model, N = 10, P = (x, y, z) -> z > -10 ? 1 : 0, Z = (x, y, z) -> z > -10 ? 0.5 : 0)
+        update_biogeochemical_state!(model.biogeochemistry, model)
 
-        det = bgc.underlying_biogeochemistry.detritus
-        CUDA.@allowscalar begin
-            @test !isnan(model.tracers.NO₃[1, 1, 25])
-            @test !isnan(model.tracers.DOM[1, 1, 25])
-            @test any(det.sinking.remineralisation.sPOM[1, 1, k] > 0 for k in 1:50)
-            @test any(det.sinking.remineralisation.bPOM[1, 1, k] > 0 for k in 1:50)
+        return biogeochemistry.underlying_biogeochemistry.detritus.sinking
+    end
+
+    uniform_faces = collect(-200:10:0)
+    stretched_faces = [-200, -160, -125, -95, -70, -50, -35, -20, -10, 0]
+
+    column_grid(faces) = RectilinearGrid(architecture; size = (1, 1, length(faces) - 1), x = (0, 1), y = (0, 1), z = faces)
+
+    # everything is remineralised in a closed column, which gives the production
+    production = sum(column(sinking_column(column_grid(uniform_faces); dissolution_length = 50, open_bottom = false).remineralisation.D) .* 10)
+
+    @testset "Remineralisation profile ($name)" for (name, faces, floor_depth, dissolution_length, ℓ) in
+        (("uniform grid",              uniform_faces,   nothing, 50, z -> 50),
+         ("stretched grid",            stretched_faces, nothing, 50, z -> 50),
+         ("immersed bottom",           uniform_faces,   -150,    50, z -> 50),
+         ("depth dependent length",    uniform_faces,   nothing, DepthDependentDissolutionLength(z -> 20 - z / 2), z -> 20 - z / 2))
+
+        underlying_grid = column_grid(faces)
+        grid = isnothing(floor_depth) ? underlying_grid : ImmersedBoundaryGrid(underlying_grid, GridFittedBottom(floor_depth))
+
+        Δz = diff(faces)
+        centres = (faces[1:end-1] .+ faces[2:end]) ./ 2
+        Nz = length(Δz)
+        floor_index = isnothing(floor_depth) ? 1 : findfirst(>(floor_depth), centres)
+
+        # the flux out of the bottom of each cell is what entered and was produced, less what is remineralised over ℓ
+        expected_remineralisation = zeros(Nz)
+        F = 0.0
+
+        for k in Nz:-1:floor_index
+            Π = k == Nz ? production / Δz[k] : 0.0
+
+            Fᵢₙ = F
+            F = (Fᵢₙ + Π * Δz[k]) / (1 + Δz[k] / ℓ(centres[k]))
+
+            expected_remineralisation[k] = Π + (Fᵢₙ - F) / Δz[k]
         end
+
+        sinking = sinking_column(grid; dissolution_length, store_flux = true)
+
+        remineralisation = column(sinking.remineralisation.D)
+        floor_flux = first(on_cpu(sinking.floor_flux.D))
+
+        @test floor_flux > 0
+        @test remineralisation ≈ expected_remineralisation rtol = 1e-12
+        @test floor_flux ≈ F rtol = 1e-12
+
+        # what is produced is remineralised or leaves through the floor
+        @test sum(remineralisation .* Δz) + floor_flux ≈ production rtol = 1e-12
+
+        # the flux through the bottom face of the floor cell is the floor flux
+        @test column(sinking.flux.D)[floor_index] == floor_flux
+
+        closed_sinking = sinking_column(grid; dissolution_length, open_bottom = false)
+
+        @test first(on_cpu(closed_sinking.floor_flux.D)) == 0
+        @test sum(column(closed_sinking.remineralisation.D) .* Δz) ≈ production rtol = 1e-12
     end
 
-    @testset "CNDP implicit integration" begin
-        grid = RectilinearGrid(architecture; size=(1, 1, 50), extent=(1, 1, 200))
-        bgc = NutrientsPlanktonDetritus(grid;
-            nutrients = Nutrients(NitrateAmmonia{Float64}(), nothing, nothing, nothing),
-            plankton = PhytoZoo(grid),
-            detritus = CarbonNitrogenDissolvedParticulate(grid; implicit_sinking = true),
-            light_attenuation = TwoBandPhotosyntheticallyActiveRadiation(grid, 100))
-        model = NonhydrostaticModel(grid; biogeochemistry = bgc)
-        @test !haskey(model.tracers, :sPON)
-        @test !haskey(model.tracers, :bPOC)
-        @test haskey(model.tracers, :DON)
-        @test haskey(model.tracers, :DOC)
-
-        set!(model, NO₃ = 10.0, NH₄ = 0.1, P = 0.1, Z = 0.01, DON = 0.5, DOC = 5.0)
-        for _ in 1:3; time_step!(model, 60.0); end
-
-        det = bgc.underlying_biogeochemistry.detritus
-        CUDA.@allowscalar begin
-            @test !isnan(model.tracers.DON[1, 1, 25])
-            @test !isnan(model.tracers.DOC[1, 1, 25])
-            @test any(det.sinking.remineralisation.sPON[1, 1, k] > 0 for k in 1:50)
-        end
-    end
-
-    @testset "Column sweep mass balance" begin
-        grid = RectilinearGrid(architecture; size=(1, 1, 10), extent=(1, 1, 100))
-
-        bgc_closed = NPZD(grid; detritus = Detritus(grid; implicit_sinking = true, dissolution_length = 50.0, open_bottom = false))
-        model_closed = NonhydrostaticModel(grid; biogeochemistry = bgc_closed, advection = nothing)
-        set!(model_closed, N = 10.0, P = 1.0, Z = 0.5)
-
-        bgc_open = NPZD(grid; detritus = Detritus(grid; implicit_sinking = true, dissolution_length = 50.0, open_bottom = true))
-        model_open = NonhydrostaticModel(grid; biogeochemistry = bgc_open, advection = nothing)
-        set!(model_open, N = 10.0, P = 1.0, Z = 0.5)
-
-        update_biogeochemical_state!(model_closed.biogeochemistry, model_closed)
-        update_biogeochemical_state!(model_open.biogeochemistry, model_open)
-
-        det_closed = bgc_closed.underlying_biogeochemistry.detritus
-        det_open = bgc_open.underlying_biogeochemistry.detritus
-
-        Δz = 10.0
-        CUDA.@allowscalar begin
-            @test det_closed.sinking.floor_flux.D[1, 1, 1] == 0
-            @test det_open.sinking.floor_flux.D[1, 1, 1] > 0
-
-            total_remin_closed = sum(det_closed.sinking.remineralisation.D[1, 1, k] * Δz for k in 1:10)
-            total_remin_open = sum(det_open.sinking.remineralisation.D[1, 1, k] * Δz for k in 1:10)
-            floor_flux_open = det_open.sinking.floor_flux.D[1, 1, 1]
-
-            @test total_remin_closed > 0
-            @test isapprox(total_remin_closed, total_remin_open + floor_flux_open, rtol = 1e-10)
-        end
-    end
-
-    @testset "Dissolution length shapes remineralisation profile" begin
+    @testset "A sediment receives the floor flux" begin
         grid = RectilinearGrid(architecture; size=(1, 1, 20), extent=(1, 1, 200))
 
-        bgc_short = NPZD(grid; detritus = Detritus(grid; implicit_sinking = true, dissolution_length = 20.0, open_bottom = true))
-        bgc_long  = NPZD(grid; detritus = Detritus(grid; implicit_sinking = true, dissolution_length = 500.0, open_bottom = true))
+        sediment = InstantRemineralisationSediment(grid)
+        biogeochemistry = NPZD(grid; implicit_sinking = true, sediment)
 
-        model_short = NonhydrostaticModel(grid; biogeochemistry = bgc_short, advection = nothing)
-        model_long  = NonhydrostaticModel(grid; biogeochemistry = bgc_long, advection = nothing)
+        model = NonhydrostaticModel(grid; biogeochemistry)
+        set!(model, N = 10, P = 1, Z = 0.5)
 
-        set!(model_short, N = 10.0, P = 1.0, Z = 0.5)
-        set!(model_long,  N = 10.0, P = 1.0, Z = 0.5)
+        total_nitrogen() = sum(sum(column(model.tracers[tracer])) for tracer in (:N, :P, :Z)) * 10 +
+                           first(on_cpu(sediment.fields.storage))
 
-        update_biogeochemical_state!(model_short.biogeochemistry, model_short)
-        update_biogeochemical_state!(model_long.biogeochemistry, model_long)
+        initial_nitrogen = total_nitrogen()
 
-        det_short = bgc_short.underlying_biogeochemistry.detritus
-        det_long  = bgc_long.underlying_biogeochemistry.detritus
-
-        CUDA.@allowscalar begin
-            @test det_short.sinking.floor_flux.D[1, 1, 1] < det_long.sinking.floor_flux.D[1, 1, 1]
-            @test det_short.sinking.remineralisation.D[1, 1, 20] > det_long.sinking.remineralisation.D[1, 1, 20]
+        for _ in 1:10
+            time_step!(model, 600)
         end
-    end
 
-    @testset "Sediment coupling" begin
-        grid = RectilinearGrid(architecture; size=(1, 1, 50), extent=(1, 1, 200))
+        floor_flux = first(on_cpu(biogeochemistry.underlying_biogeochemistry.detritus.sinking.floor_flux.D))
 
-        bgc = NPZD(grid; implicit_sinking = true, sediment = InstantRemineralisationSediment(grid))
-        model = NonhydrostaticModel(grid; biogeochemistry = bgc)
-        set!(model, N = 10.0, P = 0.1, Z = 0.01)
-        for _ in 1:3; time_step!(model, 60.0); end
-        CUDA.@allowscalar @test bgc.sediment.tracked_fields.D[1, 1, 1] > 0
-
-        bgc_lob = LOBSTER(grid; implicit_sinking = true,
-                          sediment = InstantRemineralisationSediment(grid;
-                              sinking_tracers = (:sPOM, :bPOM),
-                              remineralisation_reciever = :NH₄))
-        model_lob = NonhydrostaticModel(grid; biogeochemistry = bgc_lob)
-        set!(model_lob, NO₃ = 10.0, NH₄ = 0.1, P = 0.1, Z = 0.01, DOM = 0.5)
-        for _ in 1:3; time_step!(model_lob, 60.0); end
-        CUDA.@allowscalar @test !isnan(bgc_lob.sediment.tracked_fields.sPOM[1, 1, 1])
-    end
-
-    @testset "Preset constructors pass through" begin
-        grid = RectilinearGrid(architecture; size=(1, 1, 10), extent=(1, 1, 100))
-
-        npzd = NPZD(grid; implicit_sinking = true)
-        @test npzd.underlying_biogeochemistry.detritus.sinking isa ImplicitSinking
-
-        lobster = LOBSTER(grid; implicit_sinking = true)
-        @test lobster.underlying_biogeochemistry.detritus.sinking isa ImplicitSinking
-
-        npzd_sn = NPZD(grid; implicit_sinking = true, scale_negatives = true)
-        @test npzd_sn.underlying_biogeochemistry.detritus.sinking isa ImplicitSinking
+        @test floor_flux > 0
+        @test first(on_cpu(sediment.tracked_fields.D)) == floor_flux
+        @test total_nitrogen() ≈ initial_nitrogen rtol = 1e-12
     end
 end
 

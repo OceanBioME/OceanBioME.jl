@@ -1,31 +1,9 @@
-using Oceananigans.Fields: Field, OneField, CenterField
+using Oceananigans.Fields: Field, CenterField
 using Oceananigans.Grids: Center, Face, znode, AbstractGrid
 using Oceananigans.Operators: Δzᶜᶜᶜ
-using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid, immersed_cell
-using Oceananigans.Architectures: architecture
-using Oceananigans.Utils: launch!
 using KernelAbstractions: @kernel, @index
 
 using Adapt
-
-floor_index_field(grid) = OneField(Int)
-
-function floor_index_field(grid::ImmersedBoundaryGrid)
-    floor_indices = Field{Center, Center, Nothing}(grid, Int)
-    launch!(architecture(grid), grid, :xy, compute_floor_indices!, grid, floor_indices, size(grid, 3))
-    return floor_indices
-end
-
-@kernel function compute_floor_indices!(grid, floor_indices, Nz)
-    i, j = @index(Global, NTuple)
-
-    k = 1
-    while immersed_cell(i, j, k, grid.underlying_grid, grid.immersed_boundary) && k < Nz
-        k += 1
-    end
-
-    @inbounds floor_indices[i, j, 1] = k
-end
 
 """
     ExplicitSinking(sinking_speeds)
@@ -48,8 +26,8 @@ by `dissolution_length` (in metres). This avoids the CFL restriction of explicit
 fast-sinking particles. When `open_bottom = true` material reaching the bottom cell leaves the
 domain; otherwise it accumulates.
 """
-struct ImplicitSinking{FT, RM, FL, FI, FX}
-    dissolution_length :: FT
+struct ImplicitSinking{DL, RM, FL, FI, FX}
+    dissolution_length :: DL
       remineralisation :: RM
             floor_flux :: FL
          floor_indices :: FI
@@ -70,7 +48,7 @@ function ImplicitSinking(grid::AbstractGrid{FT}, dissolution_length; tracer_name
     return ImplicitSinking(convert_dissolution_length(eltype(grid), dissolution_length),
                            remineralisation,
                            floor_flux,
-                           floor_index_field(grid),
+                           Sediments.calculate_bottom_indices(grid),
                            flux,
                            open_bottom)
 end
@@ -131,21 +109,21 @@ dissolution_length(s::ImplicitSinking, name) = s.dissolution_length
     i, j = @index(Global, NTuple)
 
     FT = eltype(grid)
-    kf = @inbounds floor_indices[i, j, 1]
+    floor_index = @inbounds floor_indices[i, j, 1]
     F = zero(FT)
 
-    for k in Nz:-1:kf
+    for k in Nz:-1:floor_index
         Δz = Δzᶜᶜᶜ(i, j, k, grid)
 
         Π = implicit_sinking_production(i, j, k, grid, detritus, bgc, model_fields, aux, val_name)
 
         ℓₖ = dissolution_length(ℓ, i, j, k, grid, clock, model_fields)
 
-        F_in = F
-        F = (F_in + Π * Δz) / (one(FT) + Δz / ℓₖ)
+        Fᵢₙ = F
+        F = (Fᵢₙ + Π * Δz) / (one(FT) + Δz / ℓₖ)
 
-        at_closed_floor = (k == kf) & !open_bottom
-        R = ifelse(at_closed_floor, Π + F_in / Δz, Π + (F_in - F) / Δz)
+        at_closed_floor = (k == floor_index) & !open_bottom
+        R = ifelse(at_closed_floor, Π + Fᵢₙ / Δz, Π + (Fᵢₙ - F) / Δz)
         F = ifelse(at_closed_floor, zero(FT), F)
 
         @inbounds remineralisation[i, j, k] = R

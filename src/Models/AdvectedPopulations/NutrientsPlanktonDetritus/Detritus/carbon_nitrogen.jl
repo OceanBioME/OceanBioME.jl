@@ -73,11 +73,11 @@ function CarbonNitrogenDissolvedParticulate(grid::AbstractGrid{FT};
                                             open_bottom = true) where FT
 
     if implicit_sinking
-        dl = (sPON = dissolution_lengths.sPO,
-              sPOC = dissolution_lengths.sPO,
-              bPON = dissolution_lengths.bPO,
-              bPOC = dissolution_lengths.bPO)
-        sinking = ImplicitSinking(grid, dl; open_bottom, store_flux)
+        class_dissolution_lengths = (sPON = dissolution_lengths.sPO,
+                                     sPOC = dissolution_lengths.sPO,
+                                     bPON = dissolution_lengths.bPO,
+                                     bPOC = dissolution_lengths.bPO)
+        sinking = ImplicitSinking(grid, class_dissolution_lengths; open_bottom, store_flux)
     else
         sinking_velocities = setup_velocity_fields(sinking_speeds, grid, open_bottom; three_D = true)
         sinking = ExplicitSinking(sinking_velocities)
