@@ -37,6 +37,9 @@ function nutrient_uptake end
 # `SimpleIron`'s `ParticleScavenging` scales the scavenging with. Only components that sink implicitly and store their
 # flux (`store_flux = true`) contribute; `stores_sinking_flux` says whether one does.
 @inline sinking_particle_mass_flux(i, j, k, grid, component, ::NutrientsPlanktonDetritus{FT}) where FT = zero(FT)
+
+# mol C / mol CaCO₃ of hard organic matter in the sinking particle mass: none unless the detritus gives it up
+@inline hard_organic_carbon_ratio(inorganic_carbon, detritus) = 0
 stores_sinking_flux(component) = false
 
 # MARBL's mass of sinking organic matter, 3 × its carbon (g / mol C), and of calcium carbonate (g / mol), and the
