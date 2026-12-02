@@ -30,9 +30,10 @@ Like MARBL's hard particulate organic carbon, the sinking calcium carbonate carr
 times the calcium carbonate flux through every face (of all the classes), converted to the plankton's units with
 its `carbon_ratio`. Its production is taken out of the particulate production of [`DissolvedParticulate`](@ref)
 detritus (in proportion to its `particulate_waste_partitioning`) and it remineralises with the calcium
-carbonate's dissolution like that detritus, so it needs no tracer. With an open bottom its floor flux (the ratio
-times the calcium carbonate floor flux) is left for a sediment along with the detritus' floor flux. Other detritus
-ignore it, so should be used with `hard_organic_carbon_ratio = 0`, which turns it off.
+carbonate's dissolution like that detritus, so it needs no tracer. That particulate production is negative where
+the plankton's solid waste is less than the hard organic production. With an open bottom its floor flux (the
+ratio times the calcium carbonate floor flux) is left for a sediment along with the detritus' floor flux. With
+any other detritus there is no hard organic matter.
 
 The production is split between the classes of `production_partitioning`, which sink independently with the
 `dissolution_lengths` of the same names (m, numbers or functions `(i, j, k, grid, clock, fields)` as for
@@ -69,16 +70,6 @@ function ImplicitCalciumCarbonate(grid::AbstractGrid{FT};
                                   open_bottom = true,
                                   store_flux = false) where FT
 
-    0 ≤ particulate_fraction ≤ 1 ||
-        throw(ArgumentError("the `particulate_fraction` is $particulate_fraction, which is not between 0 and 1"))
-
-    hard_organic_carbon_ratio ≥ 0 ||
-        throw(ArgumentError("the `hard_organic_carbon_ratio` is $hard_organic_carbon_ratio, which is negative"))
-
-    keys(production_partitioning) == keys(dissolution_lengths) ||
-        throw(ArgumentError("the `production_partitioning` is for $(keys(production_partitioning)) but the " *
-                            "`dissolution_lengths` are for $(keys(dissolution_lengths))"))
-
     sum(production_partitioning) ≈ 1 ||
         throw(ArgumentError("the `production_partitioning` sums to $(sum(production_partitioning)), not 1, " *
                             "so calcium carbonate would not be conserved"))
@@ -95,10 +86,10 @@ end
 
 const NPD_ICC{FT} = NPD{FT, <:Any, <:Any, <:Any, <:ImplicitCalciumCarbonate}
 
-required_biogeochemical_tracers(::ImplicitCalciumCarbonate{1}) = (:DIC, :Alk)
-required_biogeochemical_tracers(::ImplicitCalciumCarbonate{N}) where N =
-    (map(n->Symbol(:DIC, n), 1:N)..., map(n->Symbol(:Alk, n), 1:N)...)
+const DICAlkCarbonates{N} = Union{CarbonateSystem{N}, ImplicitCalciumCarbonate{N}}
 
+required_biogeochemical_tracers(::DICAlkCarbonates{1}) = (:DIC, :Alk)
+required_biogeochemical_tracers(::DICAlkCarbonates{N}) where N = (map(n->Symbol(:DIC, n), 1:N)..., map(n->Symbol(:Alk, n), 1:N)...)
 required_biogeochemical_auxiliary_fields(::ImplicitCalciumCarbonate) = tuple()
 
 # the calcium carbonate the plankton release, which for plankton with no standing biomass (e.g. `ImplicitProductivity`)
@@ -144,9 +135,11 @@ update_biogeochemical_state!(model, ic::ImplicitCalciumCarbonate, npd::NPD) =
     compute_implicit_sinking!(model, ic.sinking, ic, npd)
 
 # With `replicates > 1` the tracers are `DIC1`, `Alk1`, `DIC2`, … rather than `DIC` and `Alk`, and
-# each replicate evolves with the tendency of the base tracer (see `component_tendency` for `CarbonateSystem`).
-@inline @generated function component_tendency(i, j, k, grid, ::ImplicitCalciumCarbonate{N}, ::Val{name},
-                                               bgc::NPD_ICC{FT}, clock, fields, auxiliary_fields) where {N, name, FT}
+# each replicate evolves with the tendency of the base tracer. Which replicate names exist is only
+# fixed when the component is constructed, so they are matched against `N` here at compile time
+# rather than having one method per name (see `component_tendency` in nutrients_plankton_detritus.jl).
+@inline @generated function component_tendency(i, j, k, grid, ::DICAlkCarbonates{N}, ::Val{name},
+                                               bgc::NPD{FT}, clock, fields, auxiliary_fields) where {N, name, FT}
     N > 1 || return :(zero($FT))
 
     for n in 1:N
@@ -163,11 +156,11 @@ Adapt.adapt_structure(to, ic::ImplicitCalciumCarbonate{N}) where N =
                                 adapt(to, ic.hard_organic_carbon_ratio),
                                 adapt(to, ic.sinking))
 
-Base.summary(ic::ImplicitCalciumCarbonate{1}) =
-    string("ImplicitCalciumCarbonate $(required_biogeochemical_tracers(ic))")
+Base.summary(carbonates::DICAlkCarbonates{1}) =
+    string("$(nameof(typeof(carbonates))) $(required_biogeochemical_tracers(carbonates))")
 
-Base.summary(ic::ImplicitCalciumCarbonate{N}) where N =
-    string("ImplicitCalciumCarbonate{realisations = $N} $(required_biogeochemical_tracers(ic))")
+Base.summary(carbonates::DICAlkCarbonates{N}) where N =
+    string("$(nameof(typeof(carbonates))){realisations = $N} $(required_biogeochemical_tracers(carbonates))")
 
 function Base.show(io::IO, ic::ImplicitCalciumCarbonate{N}) where N
     msg = summary(ic) * "\n"

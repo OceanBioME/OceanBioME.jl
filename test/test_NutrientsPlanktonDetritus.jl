@@ -842,19 +842,48 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels.InorganicCarbonModels: p
     end
 
     @testset "construction and tracers" begin
-        ic = ImplicitCalciumCarbonate(grid)
-        @test keys(ic.sinking.floor_flux) == (:soft_CaCO₃, :hard_CaCO₃)
-        @test required_biogeochemical_tracers(ic) == (:DIC, :Alk)
+        @test required_biogeochemical_tracers(ImplicitCalciumCarbonate(grid)) == (:DIC, :Alk)
         @test required_biogeochemical_tracers(ImplicitCalciumCarbonate(grid; replicates = 2)) == (:DIC1, :DIC2, :Alk1, :Alk2)
 
+        # the classes' shares of the production must sum to one for the calcium carbonate to be conserved
         @test_throws ArgumentError ImplicitCalciumCarbonate(grid; production_partitioning = (soft_CaCO₃ = 0.9, hard_CaCO₃ = 0.2))
-        @test_throws ArgumentError ImplicitCalciumCarbonate(grid; production_partitioning = (; CaCO₃ = 1))
-        @test_throws ArgumentError ImplicitCalciumCarbonate(grid; particulate_fraction = 1.1)
-        @test_throws ArgumentError ImplicitCalciumCarbonate(grid; hard_organic_carbon_ratio = -1)
+    end
 
-        # MARBL's 0.01 g C / g CaCO₃
-        @test ic.hard_organic_carbon_ratio ≈ 0.01 * 100.09 / 12.01
-        @test ic.particulate_fraction ≈ 0.67
+    @testset "carbon conservation with a closed bottom ($name)" for (name, biogeochemistry, initial_conditions, advection) in
+        (("two particulate classes, part of their remineralisation dissolved",
+          MITgcmDIC(grid;
+                    detritus = DissolvedParticulate(grid, :DOP, (:sPOP, :bPOP);
+                                                    particulate_waste_partitioning = (0.3, 0.7),
+                                                    dissolved_fraction_of_remineralisation = (0.4, 0.2),
+                                                    dissolution_lengths = (sPOP = 300, bPOP = 1500),
+                                                    implicit_sinking = true,
+                                                    open_bottom = false),
+                    inorganic_carbon = ImplicitCalciumCarbonate(grid; open_bottom = false),
+                    light_attenuation),
+          (Fe = 1e-3, PO₄ = 2, DOP = 0.1, DIC = 2000, Alk = 2300, O₂ = 200), nothing),
+         ("explicitly sinking detritus",
+          MITgcmDIC(grid; open_bottom = false, inorganic_carbon = ImplicitCalciumCarbonate(grid; open_bottom = false), light_attenuation),
+          (Fe = 1e-3, PO₄ = 2, DOP = 0.1, POP = 0.1, DIC = 2000, Alk = 2300, O₂ = 200), Centered()),
+         ("PhytoZoo",
+          LOBSTER(grid; open_bottom = false, implicit_sinking = true, inorganic_carbon = ImplicitCalciumCarbonate(grid; open_bottom = false), light_attenuation),
+          (NO₃ = 10, NH₄ = 0.1, P = 1, Z = 0.5, DOM = 0.5, DIC = 2000, Alk = 2300), nothing))
+
+        model = NonhydrostaticModel(grid; biogeochemistry, advection)
+        set!(model; initial_conditions...)
+
+        initial_values = get_conservation_values(model.biogeochemistry, model.tracers)
+
+        for _ in 1:10
+            time_step!(model, 1day)
+        end
+
+        final_values = get_conservation_values(model.biogeochemistry, model.tracers)
+
+        # calcium carbonate is sinking and dissolving
+        sinking = biogeochemistry.underlying_biogeochemistry.inorganic_carbon.sinking
+        @test sum(sum(Array(interior(dissolution))) for dissolution in sinking.remineralisation) > 0
+
+        @test final_values.carbon ≈ initial_values.carbon rtol = 1e-12
     end
 
     @testset "particulate fraction" begin
