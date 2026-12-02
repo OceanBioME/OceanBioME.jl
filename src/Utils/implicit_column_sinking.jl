@@ -32,10 +32,11 @@ Sinking of particle classes which are not tracers: the production `Π` of each c
 column and remineralised over the dissolution length `ℓ`. The flux leaving the bottom of a cell of
 thickness `Δz` is
 
-    F = (Fᵢₙ + Π Δz) / (1 + Δz / ℓ),
+    F = Fᵢₙ exp(-Δz / ℓ) + Π ℓ (1 - exp(-Δz / ℓ)),
 
-where `Fᵢₙ` is the flux entering through its top, and the cell's remineralisation, `Π + (Fᵢₙ - F) / Δz`,
-is stored in the `remineralisation` field of the class.
+where `Fᵢₙ` is the flux entering through its top: the solution of `dF/dz = Π - F / ℓ` down a cell in which
+`Π` and `ℓ` are uniform. The cell's remineralisation, `Π + (Fᵢₙ - F) / Δz`, is stored in the
+`remineralisation` field of the class.
 
 `dissolution_length` (m) is a number or a function called as `ℓ(i, j, k, grid, clock, fields)`, such as a
 [`DepthDependentDissolutionLength`](@ref), for all of the classes, or a `NamedTuple` of these by class name.
@@ -152,7 +153,10 @@ dissolution_length(s::ImplicitSinking, name) = s.dissolution_length
         ℓₖ = dissolution_length(ℓ, i, j, k, grid, clock, model_fields)
 
         Fᵢₙ = F
-        F = (Fᵢₙ + Π * Δz) / (one(FT) + Δz / ℓₖ)
+        x = Δz / ℓₖ
+        transmitted = exp(-x)
+        retained = ifelse(x == 0, one(x), -expm1(-x) / x)
+        F = Fᵢₙ * transmitted + Π * Δz * retained
 
         at_closed_floor = (k == floor_index) & !open_bottom
         R = ifelse(at_closed_floor, Π + Fᵢₙ / Δz, Π + (Fᵢₙ - F) / Δz)

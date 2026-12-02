@@ -339,7 +339,8 @@ using Oceananigans.Biogeochemistry: update_biogeochemical_state!, required_bioge
         Nz = length(Δz)
         floor_index = isnothing(floor_depth) ? 1 : findfirst(>(floor_depth), centres)
 
-        # the flux out of the bottom of each cell is what entered and was produced, less what is remineralised over ℓ
+        # the flux out of the bottom of each cell is what is left of that which entered and was produced, after
+        # remineralisation over ℓ on the way down the cell
         expected_remineralisation = zeros(Nz)
         F = 0.0
 
@@ -347,7 +348,8 @@ using Oceananigans.Biogeochemistry: update_biogeochemical_state!, required_bioge
             Π = k == Nz ? production / Δz[k] : 0.0
 
             Fᵢₙ = F
-            F = (Fᵢₙ + Π * Δz[k]) / (1 + Δz[k] / ℓ(centres[k]))
+            transmitted = exp(-Δz[k] / ℓ(centres[k]))
+            F = Fᵢₙ * transmitted + Π * ℓ(centres[k]) * (1 - transmitted)
 
             expected_remineralisation[k] = Π + (Fᵢₙ - F) / Δz[k]
         end
@@ -371,6 +373,17 @@ using Oceananigans.Biogeochemistry: update_biogeochemical_state!, required_bioge
 
         @test first(on_cpu(closed_sinking.floor_flux.D)) == 0
         @test sum(column(closed_sinking.remineralisation.D) .* Δz) ≈ production rtol = 1e-12
+    end
+
+    @testset "Infinite dissolution length" begin
+        faces = uniform_faces
+        Δz = diff(faces)
+
+        sinking = sinking_column(column_grid(faces); dissolution_length = Inf)
+
+        # nothing is remineralised on the way down, so all that is produced leaves through the floor
+        @test all(isapprox.(column(sinking.remineralisation.D), 0, atol = 1e-12 * production / first(Δz)))
+        @test first(on_cpu(sinking.floor_flux.D)) ≈ production rtol = 1e-12
     end
 
     @testset "A sediment receives the floor flux" begin
@@ -1604,18 +1617,16 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels.InorganicCarbonModels: p
                 Π = OceanBioME.implicit_sinking_production(1, 1, k, grid, bgc.inorganic_carbon, bgc,
                                                            model.tracers, aux, Val(:CaCO₃))
                 F_in = F
-                F = (F_in + Π * Δz) / (1 + Δz / ℓ)
+                F = F_in * exp(-Δz / ℓ) + Π * ℓ * (1 - exp(-Δz / ℓ))
 
                 @test sinking.remineralisation.CaCO₃[1, 1, k] ≈ Π + (F_in - F) / Δz rtol = 1e-12
             end
 
             @test sinking.floor_flux.CaCO₃[1, 1, 1] ≈ F rtol = 1e-12
 
-            # well below the production the flux decays by 1 / (1 + Δz / ℓ) a cell, which is exp(-Δz / ℓ) to
-            # second order in Δz / ℓ
+            # well below the production the flux decays by exp(-Δz / ℓ) a cell
             R = [sinking.remineralisation.CaCO₃[1, 1, k] for k in 1:Nz]
-            @test R[5] / R[6] ≈ 1 / (1 + Δz / ℓ) rtol = 1e-12
-            @test isapprox(R[5] / R[6], exp(-Δz / ℓ), atol = (Δz / ℓ)^2 / 2)
+            @test R[5] / R[6] ≈ exp(-Δz / ℓ) rtol = 1e-12
         end
     end
 
