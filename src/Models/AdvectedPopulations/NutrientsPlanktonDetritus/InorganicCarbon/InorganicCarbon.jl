@@ -27,6 +27,7 @@ using ..NutrientsPlanktonDetritusModels:
     inorganic_carbon_waste,
     solid_carbon_waste,
     dissolved_carbon_waste,
+    hard_organic_carbon_ratio,
     sinking_flux_into,
     organic_matter_mass_per_carbon,
     calcium_carbonate_molar_mass,

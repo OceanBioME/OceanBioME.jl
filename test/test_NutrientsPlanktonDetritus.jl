@@ -577,6 +577,39 @@ end
 using OceanBioME: ImplicitSinking, compute_implicit_sinking!, implicit_sinking_production
 using Oceananigans: fields
 
+@testset "Hard organic matter in the scavenging particle mass" begin
+    grid = RectilinearGrid(architecture; size=(1, 1, 4), extent=(1, 1, 400))
+
+    function scavenged_iron(detritus, hard_organic_carbon_ratio)
+        iron = SimpleIron(scavenging = ParticleScavenging())
+
+        biogeochemistry = MITgcmDIC(grid;
+                                    detritus,
+                                    nutrients = Nutrients(; phosphate = OceanBioME.PO₄, iron),
+                                    inorganic_carbon = ImplicitCalciumCarbonate(grid; store_flux = true, hard_organic_carbon_ratio),
+                                    light_attenuation)
+
+        model = NonhydrostaticModel(grid; advection = nothing, biogeochemistry)
+        set!(model, Fe = 1e-3, PO₄ = 2, DIC = 2000, Alk = 2300, O₂ = 200)
+
+        for _ in 1:3
+            time_step!(model, 3600)
+        end
+
+        return Array(interior(model.tracers.Fe))
+    end
+
+    dissolved_particulate() = DissolvedParticulate(grid, :DOP, :POP; implicit_sinking = true, store_flux = true)
+    single_class() = Detritus(grid; implicit_sinking = true, store_flux = true)
+
+    # `DissolvedParticulate` gives up production to the hard organic matter, so it adds to the mass which scavenges
+    @test all(scavenged_iron(dissolved_particulate(), 0.1) .<= scavenged_iron(dissolved_particulate(), 0))
+    @test scavenged_iron(dissolved_particulate(), 0.1) != scavenged_iron(dissolved_particulate(), 0)
+
+    # other detritus do not, so there is none
+    @test scavenged_iron(single_class(), 0.1) == scavenged_iron(single_class(), 0)
+end
+
 @testset "SimpleIron with sinking scavenged iron" begin
     grid = RectilinearGrid(architecture; size=(1, 1, 4), extent=(1, 1, 400))
     Δz = 100

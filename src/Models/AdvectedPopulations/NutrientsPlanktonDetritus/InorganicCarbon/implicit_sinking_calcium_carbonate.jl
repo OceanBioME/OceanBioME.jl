@@ -140,9 +140,10 @@ const FluxStoringImplicitCalciumCarbonate = ImplicitCalciumCarbonate{<:Any, <:An
 
 stores_sinking_flux(::FluxStoringImplicitCalciumCarbonate) = true
 
-@inline sinking_particle_mass_flux(i, j, k, grid, ic::FluxStoringImplicitCalciumCarbonate, ::NPD{FT}) where FT =
+@inline sinking_particle_mass_flux(i, j, k, grid, ic::FluxStoringImplicitCalciumCarbonate, bgc::NPD{FT}) where FT =
     sinking_flux_into(i, j, k, grid, ic.sinking.flux) * convert(FT, mmol_m⁻²_to_nmol_cm⁻²) *
-    (convert(FT, calcium_carbonate_molar_mass) + ic.hard_organic_carbon_ratio * convert(FT, organic_matter_mass_per_carbon))
+    (convert(FT, calcium_carbonate_molar_mass) +
+     hard_organic_carbon_ratio(ic, bgc.detritus) * convert(FT, organic_matter_mass_per_carbon))
 
 # With `replicates > 1` the tracers are `DIC1`, `Alk1`, `DIC2`, … rather than `DIC` and `Alk`, and
 # each replicate evolves with the tendency of the base tracer. Which replicate names exist is only
