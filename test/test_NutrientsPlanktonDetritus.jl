@@ -289,8 +289,7 @@ using Oceananigans.Biogeochemistry: update_biogeochemical_state!, required_bioge
 
         grid = RectilinearGrid(architecture, FT; size=(1, 1, 20), extent=(1, 1, 200))
 
-        # without advection, as the phytoplankton of NPZD sink through the bottom whether or not it is open
-        model = NonhydrostaticModel(grid; biogeochemistry = biogeochemistry(grid), advection = nothing)
+        model = NonhydrostaticModel(grid; biogeochemistry = biogeochemistry(grid))
         set!(model; initial_conditions...)
 
         total_nitrogen() = sum(sum(column(model.tracers[tracer])) for tracer in nitrogen)

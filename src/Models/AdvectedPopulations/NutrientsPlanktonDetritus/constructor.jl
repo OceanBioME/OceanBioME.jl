@@ -157,7 +157,7 @@ Keyword Arguments
 - `grid`: (required) the geometry to build the model on
 - `limiting_nutrients`: a tuple of the nutrients that limit growth, drawn from `:nitrate` (or
   `:ammonia` to split nitrogen into `NO₃`/`NH₄`), `:phosphate`, and `:iron`
-- `open_bottom`: whether detritus can sink out of the bottom of the domain
+- `open_bottom`: whether detritus and phytoplankton can sink out of the bottom of the domain
 - `surface_PAR`: the surface photosynthetically active radiation passed to the default light model
 - any other keyword argument is forwarded to [`NutrientsPlanktonDetritus`](@ref)
 """
@@ -171,6 +171,7 @@ NPZD(grid::AbstractGrid{FT};
                            :iron in limiting_nutrients ? Fe : nothing,
                            nothing),
      plankton = PhytoZoo(grid;
+                         open_bottom,
                          nutrient_half_saturations = (nitrate = 2.3868,                     # mmol N/m³
                                                       ammonia = 0.001,                   # mmol N/m³
                                                       iron = 2e-4)[limiting_nutrients], # mmol Fe / m³
