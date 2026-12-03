@@ -182,6 +182,8 @@ end
     end
 end
 
+@inline hard_organic_carbon_ratio(inorganic_carbon, ::DissolvedParticulate) = inorganic_carbon.hard_organic_carbon_ratio
+
 # The particulate classes are produced from the plankton's solid waste, less the hard organic matter carried by
 # the inorganic carbon's particles (see `ImplicitCalciumCarbonate`), which is taken from each class in proportion
 # to its `particulate_waste_partitioning`. Each class takes back the same share of its remineralisation, which is

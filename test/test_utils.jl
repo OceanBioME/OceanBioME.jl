@@ -270,7 +270,7 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels: InstantRemineralisation
     biogeochemistry = NutrientsPlanktonDetritus(grid;
                                                 plankton = Abiotic(),
                                                 nutrients = Nutrients(; phosphate = OceanBioME.PO₄,
-                                                                        iron = SimpleIron(scavenging_rate = 0.0)),
+                                                                        iron = SimpleIron(scavenging = 0.0)),
                                                 detritus = InstantRemineralisationDetritus(),
                                                 light_attenuation)
 
