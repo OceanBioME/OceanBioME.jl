@@ -14,7 +14,8 @@ iron tracer (`Fe`, in mmol Fe/m³) with two processes beyond the standard biolog
    ligand-bound iron are removed at rates proportional to the sinking particle mass, as MARBL does.
 
 The scavenged iron, and the iron of `ImplicitProductivity`'s solid waste when its `iron_ratio` is an
-[`IronQuota`](@ref), make up the particulate iron, as MARBL's `P_iron`. Without `sinking` it is lost. With `sinking`,
+[`IronQuota`](@ref), make up the particulate iron, as MARBL's `P_iron`. Without `sinking` the scavenged iron is lost,
+and an `IronQuota` is not allowed. With `sinking`,
 an [`ImplicitSinking`](@ref) with the one class `PFe`, it is carried down and released as dissolved iron over that
 class's dissolution length; with an open bottom what reaches the floor leaves through `sinking.floor_flux.PFe`, for a
 sediment to bury or return. E.g., with the dissolution length of the sinking organic matter `ℓ`:
