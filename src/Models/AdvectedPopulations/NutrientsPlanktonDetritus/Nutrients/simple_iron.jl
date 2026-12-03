@@ -131,13 +131,19 @@ end
     return M * (s.free_rate * Fe′ + s.bound_rate * FeL) / convert(FT, 365 * 86400) # MARBL's year
 end
 
-# `ParticleScavenging` needs the detritus' sinking flux
-validate_iron_scavenging(iron, detritus) = nothing
+# `ParticleScavenging` needs the sinking flux of the detritus, and of the calcium carbonate if that sinks implicitly
+validate_iron_scavenging(iron, detritus, inorganic_carbon) = nothing
 
-validate_iron_scavenging(::SimpleIron{<:Any, <:ParticleScavenging}, detritus) =
+function validate_iron_scavenging(::SimpleIron{<:Any, <:ParticleScavenging}, detritus, inorganic_carbon)
     stores_sinking_flux(detritus) ||
         throw(ArgumentError("`ParticleScavenging` needs detritus that sinks implicitly and stores its flux " *
                             "(e.g. `DissolvedParticulate(grid; implicit_sinking = true, store_flux = true)`), got $(summary(detritus))"))
+
+    sinks_implicitly(inorganic_carbon) && !stores_sinking_flux(inorganic_carbon) &&
+        throw(ArgumentError("`ParticleScavenging` needs the $(summary(inorganic_carbon)) to store its flux (`store_flux = true`)"))
+
+    return nothing
+end
 
 # the scavenged iron sinks implicitly: it is made where it is scavenged, and the column kernel releases it below
 @inline implicit_sinking_production(i, j, k, grid, iron::SimpleIron, bgc, fields, auxiliary_fields, ::Val{:scavenged_Fe}) =
