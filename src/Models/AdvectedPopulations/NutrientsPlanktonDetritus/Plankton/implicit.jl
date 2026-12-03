@@ -99,7 +99,7 @@ required_biogeochemical_auxiliary_fields(::ImplicitProductivity) = (:PAR, )
     return Q * solid_waste(i, j, k, grid, plankton, bgc, fields, auxiliary_fields)
 end
 
-@inline limiting_nutrients(::ImplicitProductivity{<:Any, <:NamedTuple{LN}}) where LN = LN
+@inline limiting_nutrients(::ImplicitProductivity{<:Any, LN}) where LN = LN
 
 @inline nutrient_half_saturations(implicit::ImplicitProductivity, ::Val{:N})   = implicit.nutrient_half_saturations.nitrate
 @inline nutrient_half_saturations(implicit::ImplicitProductivity, ::Val{:NO₃}) = implicit.nutrient_half_saturations.nitrate
@@ -167,10 +167,13 @@ Adapt.adapt_structure(to, ip::ImplicitProductivity) =
 
 Base.summary(::ImplicitProductivity) = string("ImplicitProductivity")
 
+iron_ratio_summary(ratio::Number) = string(ratio)
+iron_ratio_summary(q::IronQuota) = string("(", q.minimum_ratio, " to ", q.maximum_ratio, ", varying with the dissolved iron)")
+
 function Base.show(io::IO, ip::ImplicitProductivity)
     msg = summary(ip) * "\n"
     msg *= "├── Community productivity (≤ $(round(ip.maximum_community_productivity*365*day, digits = 1)) mmol P/year) straight to detritus\n"
-    msg *= "├── C:N:P:Fe = $(ip.carbon_ratio):$(ip.nitrogen_ratio):1:$(ip.iron_ratio)\n"
+    msg *= "├── C:N:P:Fe = $(ip.carbon_ratio):$(ip.nitrogen_ratio):1:$(iron_ratio_summary(ip.iron_ratio))\n"
     msg *= "└── Limiting nutrients: $(limiting_nutrients(ip))"
 
     print(io, msg)

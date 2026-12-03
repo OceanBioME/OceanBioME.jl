@@ -665,25 +665,35 @@ end
     end
 end
 
-using OceanBioME: compute_implicit_sinking!, implicit_sinking_production
 using Oceananigans: fields
-using OceanBioME.Models.NutrientsPlanktonDetritusModels: solid_waste
+using OceanBioME.Models.NutrientsPlanktonDetritusModels: solid_waste, particulate_iron_production
 
 @testset "ImplicitProductivity with IronQuota" begin
     grid = RectilinearGrid(architecture; size=(1, 1, 4), extent=(1, 1, 400))
-    Δz = 100
 
     plankton = ImplicitProductivity(; iron_ratio = IronQuota(; maximum_ratio = 4e-3, minimum_ratio = 3e-4, saturating_iron = 3e-4),
                                       nutrient_half_saturations = (phosphate = 0.5, iron = 1e-4))
 
-    iron = SimpleIron(scavenging = 0.0, sinking = ImplicitSinking(grid, (; PFe = 100.0)))
+    @test occursin("Fe = 106.0:16.0:1:(0.0003 to 0.004, varying with the dissolved iron)", sprint(show, plankton))
+
+    # without a sinking class the iron of the solid waste would be lost
+    @test_throws ArgumentError NutrientsPlanktonDetritus(grid;
+                                                         plankton,
+                                                         nutrients = Nutrients(; phosphate = OceanBioME.PO₄, iron = SimpleIron()),
+                                                         detritus = DissolvedParticulate(grid, :DOP, :POP),
+                                                         light_attenuation)
+
+    iron = SimpleIron(scavenging = ParticleScavenging(),
+                      sinking = ImplicitSinking(grid, (; PFe = 100); open_bottom = false))
 
     biogeochemistry = NutrientsPlanktonDetritus(grid;
                                                 plankton,
                                                 nutrients = Nutrients(; phosphate = OceanBioME.PO₄, iron),
                                                 detritus = DissolvedParticulate(grid, :DOP, :POP;
-                                                                                dissolution_lengths = (; POP = 100.0),
-                                                                                implicit_sinking = true),
+                                                                                dissolution_lengths = (; POP = 100),
+                                                                                implicit_sinking = true,
+                                                                                store_flux = true,
+                                                                                open_bottom = false),
                                                 light_attenuation)
 
     model = NonhydrostaticModel(grid; advection = nothing, biogeochemistry)
@@ -691,34 +701,58 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels: solid_waste
     # from the bottom: the quota at its minimum, on its ramp, saturated, and above saturation
     Fe = [1e-5, 1.5e-4, 3e-4, 1e-3]
     Q  = [3e-4, 2e-3,   4e-3, 4e-3]
-    set!(model, Fe = reshape(Fe, 1, 1, 4), PO₄ = 1.0, DOP = 0.1)
+    set!(model, Fe = reshape(Fe, 1, 1, 4), PO₄ = 1, DOP = 0.1)
 
     bgc = model.biogeochemistry.underlying_biogeochemistry
     aux = biogeochemical_auxiliary_fields(model.biogeochemistry)
-    sinking = bgc.nutrients.iron.sinking
 
-    compute_implicit_sinking!(model, sinking, bgc.nutrients.iron, bgc)
-
-    produced = CUDA.@allowscalar [implicit_sinking_production(1, 1, k, grid, bgc.nutrients.iron, bgc, fields(model), aux,
-                                                              Val(:PFe)) for k in 1:4]
+    produced = CUDA.@allowscalar [particulate_iron_production(1, 1, k, grid, bgc.plankton, bgc, fields(model), aux) for k in 1:4]
     waste    = CUDA.@allowscalar [solid_waste(1, 1, k, grid, bgc.plankton, bgc, fields(model), aux) for k in 1:4]
-    released = CUDA.@allowscalar [sinking.remineralisation.PFe[1, 1, k] for k in 1:4]
-    floor    = CUDA.@allowscalar sinking.floor_flux.PFe[1, 1, 1]
 
     @test all(waste .> 0)
     @test produced ≈ Q .* waste
 
-    # the particulate iron made in the column is released in it or leaves through the floor
-    @test sum(produced .- released) * Δz ≈ floor atol = 1e-12 * sum(produced) * Δz
-
-    # the organic matter carries no iron, so the dissolved iron loses only the particulate iron and gains its release
-    for k in 1:4
-        tendency = CUDA.@allowscalar bgc(1, 1, k, grid, Val(:Fe), model.clock, model.tracers, aux)
-        @test tendency ≈ released[k] - produced[k] atol = 1e-12 * produced[4]
+    for _ in 1:10
+        time_step!(model, 3600)
     end
 
-    time_step!(model, 1.0)
-    @test CUDA.@allowscalar all(isfinite, interior(model.tracers.Fe))
+    final_Fe = Array(interior(model.tracers.Fe, 1, 1, :))
+
+    # the organic matter carries no iron, so with a closed bottom the dissolved iron is conserved: what the solid waste
+    # takes and what is scavenged is released below
+    @test sum(final_Fe) ≈ sum(Fe) rtol = 1e-12
+
+    # and it is carried from the top to the bottom
+    @test final_Fe[4] < Fe[4]
+    @test final_Fe[1] > Fe[1]
+end
+
+@testset "IronQuota without iron" begin
+    grid = RectilinearGrid(architecture; size=(1, 1, 4), extent=(1, 1, 400))
+
+    biogeochemistry = NutrientsPlanktonDetritus(grid;
+                                                plankton = ImplicitProductivity(; iron_ratio = IronQuota(),
+                                                                                  nutrient_half_saturations = (; phosphate = 0.5)),
+                                                nutrients = Nutrients(; phosphate = OceanBioME.PO₄),
+                                                detritus = DissolvedParticulate(grid, :DOP, :POP;
+                                                                                implicit_sinking = true,
+                                                                                open_bottom = false),
+                                                light_attenuation)
+
+    model = NonhydrostaticModel(grid; advection = nothing, biogeochemistry)
+    set!(model, PO₄ = 1, DOP = 0.1)
+
+    total_phosphorus() = sum(Array(interior(model.tracers.PO₄))) + sum(Array(interior(model.tracers.DOP)))
+
+    initial_phosphorus = total_phosphorus()
+
+    for _ in 1:10
+        time_step!(model, 3600)
+    end
+
+    # the quota has nothing to act on, and the model runs as it does with a fixed ratio
+    @test CUDA.@allowscalar model.tracers.PO₄[1, 1, 4] < 1
+    @test total_phosphorus() ≈ initial_phosphorus rtol = 1e-12
 end
 
 @testset "MITgcmDIC stepping" begin
