@@ -68,6 +68,7 @@ function NutrientsPlanktonDetritus(grid::AbstractGrid{FT};
                                    modifiers = nothing) where FT
 
     NutrientsModels.validate_iron_scavenging(nutrients.iron, detritus, inorganic_carbon)
+    validate_particulate_iron_sinking(nutrients.iron, plankton)
 
     underlying_biogeochemistry =
         NutrientsPlanktonDetritus{eltype(grid)}(nutrients,
@@ -92,6 +93,16 @@ function NutrientsPlanktonDetritus(grid::AbstractGrid{FT};
                            sediment,
                            particles,
                            modifiers)
+end
+
+# without a sinking class the iron an `IronQuota` puts in the solid waste would be lost
+validate_particulate_iron_sinking(iron, plankton) = nothing
+
+function validate_particulate_iron_sinking(iron::SimpleIron, ::ImplicitProductivity{<:Any, <:Any, <:Any, <:IronQuota})
+    isnothing(iron.sinking) &&
+        throw(ArgumentError("An `IronQuota` needs `SimpleIron` to have a `sinking` for the particulate iron (class `PFe`)"))
+
+    return nothing
 end
 
 const default_light = TwoBandPhotosyntheticallyActiveRadiation
