@@ -46,7 +46,8 @@ import ..NutrientsPlanktonDetritusModels:
     hard_organic_production,
     hard_organic_remineralisation,
     sinking_particle_mass_flux,
-    stores_sinking_flux
+    stores_sinking_flux,
+    sinks_implicitly
 
 include("abstract_inorganic_carbon.jl")
 include("defaults.jl")

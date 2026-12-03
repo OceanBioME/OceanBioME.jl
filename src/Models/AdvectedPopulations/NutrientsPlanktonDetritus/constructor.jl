@@ -67,7 +67,7 @@ function NutrientsPlanktonDetritus(grid::AbstractGrid{FT};
                                    particles = nothing,
                                    modifiers = nothing) where FT
 
-    NutrientsModels.validate_iron_scavenging(nutrients.iron, detritus)
+    NutrientsModels.validate_iron_scavenging(nutrients.iron, detritus, inorganic_carbon)
 
     underlying_biogeochemistry =
         NutrientsPlanktonDetritus{eltype(grid)}(nutrients,

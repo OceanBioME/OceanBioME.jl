@@ -139,6 +139,7 @@ update_biogeochemical_state!(model, ic::ImplicitCalciumCarbonate, npd::NPD) =
 const FluxStoringImplicitCalciumCarbonate = ImplicitCalciumCarbonate{<:Any, <:Any, <:Any, <:ImplicitSinking{<:Any, <:Any, <:Any, <:Any, <:NamedTuple}}
 
 stores_sinking_flux(::FluxStoringImplicitCalciumCarbonate) = true
+sinks_implicitly(::ImplicitCalciumCarbonate) = true
 
 @inline sinking_particle_mass_flux(i, j, k, grid, ic::FluxStoringImplicitCalciumCarbonate, bgc::NPD{FT}) where FT =
     sinking_flux_into(i, j, k, ic.sinking.flux) * convert(FT, nmol_per_cm²_per_mmol_per_m²) *

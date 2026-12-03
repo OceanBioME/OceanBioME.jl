@@ -41,6 +41,7 @@ function nutrient_uptake end
 # mol C / mol CaCO₃ of hard organic matter in the sinking particle mass: none unless the detritus gives it up
 @inline hard_organic_carbon_ratio(inorganic_carbon, detritus) = 0
 stores_sinking_flux(component) = false
+sinks_implicitly(component) = false
 
 # MARBL's mass of sinking organic matter, 3 × its carbon (g / mol C), and of calcium carbonate (g / mol), and the
 # conversion of a flux from mmol m⁻² s⁻¹ to nmol cm⁻² s⁻¹ (so that mol × g mol⁻¹ gives ng cm⁻² s⁻¹)

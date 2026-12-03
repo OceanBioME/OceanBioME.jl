@@ -518,6 +518,15 @@ end
                                                          detritus = InstantRemineralisationDetritus(),
                                                          light_attenuation)
 
+    # and so does implicitly sinking calcium carbonate
+    @test_throws ArgumentError NutrientsPlanktonDetritus(grid;
+                                                         nutrients = Nutrients(; phosphate = OceanBioME.PO₄, iron),
+                                                         detritus = DissolvedParticulate(grid, :DOP, :POP;
+                                                                                         implicit_sinking = true,
+                                                                                         store_flux = true),
+                                                         inorganic_carbon = ImplicitCalciumCarbonate(grid),
+                                                         light_attenuation)
+
     biogeochemistry = NutrientsPlanktonDetritus(grid;
                                                 plankton = Abiotic(),
                                                 nutrients = Nutrients(; phosphate = OceanBioME.PO₄, iron),
