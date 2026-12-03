@@ -31,7 +31,7 @@ using ..NutrientsPlanktonDetritusModels:
     sinking_flux_into,
     organic_matter_mass_per_carbon,
     calcium_carbonate_molar_mass,
-    mmol_m⁻²_to_nmol_cm⁻²
+    nmol_per_cm²_per_mmol_per_m²
 
 import Base: summary, show
 

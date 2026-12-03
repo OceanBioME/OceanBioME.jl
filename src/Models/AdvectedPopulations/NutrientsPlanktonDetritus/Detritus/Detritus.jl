@@ -21,7 +21,7 @@ using ..NutrientsPlanktonDetritusModels:
     hard_organic_remineralisation,
     sinking_flux_into,
     organic_matter_mass_per_carbon,
-    mmol_m⁻²_to_nmol_cm⁻²
+    nmol_per_cm²_per_mmol_per_m²
 
 import ..NutrientsPlanktonDetritusModels: dissolved_waste, solid_waste, calcium_carbonate_dissolution, inorganic_waste, nutrient_uptake,
                                           sinking_particle_mass_flux, stores_sinking_flux, hard_organic_carbon_ratio
@@ -77,7 +77,7 @@ const FluxStoringSingleElementDetritus = Union{Detritus{<:Any, <:FluxStoringImpl
 stores_sinking_flux(::FluxStoringSingleElementDetritus) = true
 
 @inline sinking_particle_mass_flux(i, j, k, grid, detritus::FluxStoringSingleElementDetritus, bgc::NPD{FT}) where FT =
-    sinking_flux_into(i, j, k, grid, detritus.sinking.flux) * carbon_ratio(bgc.plankton, bgc) *
-    convert(FT, mmol_m⁻²_to_nmol_cm⁻² * organic_matter_mass_per_carbon)
+    sinking_flux_into(i, j, k, detritus.sinking.flux) * carbon_ratio(bgc.plankton, bgc) *
+    convert(FT, nmol_per_cm²_per_mmol_per_m² * organic_matter_mass_per_carbon)
 
 end # module
