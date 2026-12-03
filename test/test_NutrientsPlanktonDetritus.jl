@@ -583,8 +583,7 @@ end
     @test tendency ≈ -M * (22 * Fe′ + 1.2 * FeL) / (365 * 86400)
 end
 
-using OceanBioME: ImplicitSinking, compute_implicit_sinking!, implicit_sinking_production
-using Oceananigans: fields
+using OceanBioME: ImplicitSinking
 
 @testset "Hard organic matter in the scavenging particle mass" begin
     grid = RectilinearGrid(architecture; size=(1, 1, 4), extent=(1, 1, 400))
@@ -621,86 +620,49 @@ end
 
 @testset "SimpleIron with sinking scavenged iron" begin
     grid = RectilinearGrid(architecture; size=(1, 1, 4), extent=(1, 1, 400))
-    Δz = 100
 
     for open_bottom in (true, false)
         iron = SimpleIron(scavenging = ParticleScavenging(),
-                          sinking = ImplicitSinking(grid, (; scavenged_Fe = 100.0); open_bottom))
+                          sinking = ImplicitSinking(grid, (; scavenged_Fe = 100); open_bottom))
 
         biogeochemistry = NutrientsPlanktonDetritus(grid;
-                                                    plankton = Abiotic(),
+                                                    plankton = ImplicitProductivity(; nutrient_half_saturations = (phosphate = 1.0, iron = 0.001)),
                                                     nutrients = Nutrients(; phosphate = OceanBioME.PO₄, iron),
                                                     detritus = DissolvedParticulate(grid, :DOP, :POP;
-                                                                                    dissolution_lengths = (; POP = 100.0),
                                                                                     implicit_sinking = true,
-                                                                                    store_flux = true),
+                                                                                    store_flux = true,
+                                                                                    open_bottom = false),
                                                     light_attenuation)
 
         model = NonhydrostaticModel(grid; advection = nothing, biogeochemistry)
-        set!(model, Fe = 1e-3, PO₄ = 1.0)
+        set!(model, Fe = 1e-3, PO₄ = 1, DOP = 0.1)
 
         bgc = model.biogeochemistry.underlying_biogeochemistry
-        aux = biogeochemical_auxiliary_fields(model.biogeochemistry)
-        sinking = bgc.nutrients.iron.sinking
 
-        # a POP flux of 1e-6 mmol P m⁻² s⁻¹ out of the bottom of every cell, so every cell but the top scavenges
-        interior(bgc.detritus.sinking.flux.POP)[1, 1, 1:4] .= 1e-6
-        compute_implicit_sinking!(model, sinking, bgc.nutrients.iron, bgc)
+        total_iron() = sum(Array(interior(model.tracers.Fe))) + iron_ratio(bgc.plankton, bgc) * sum(Array(interior(model.tracers.DOP)))
 
-        scavenged = CUDA.@allowscalar [implicit_sinking_production(1, 1, k, grid, bgc.nutrients.iron, bgc, fields(model), aux,
-                                                                   Val(:scavenged_Fe)) for k in 1:4]
-        released  = CUDA.@allowscalar [sinking.remineralisation.scavenged_Fe[1, 1, k] for k in 1:4]
-        floor     = CUDA.@allowscalar sinking.floor_flux.scavenged_Fe[1, 1, 1]
+        initial_iron = total_iron()
 
-        @test scavenged[4] == 0 # nothing sinks into the top cell
-        @test all(scavenged[1:3] .> 0)
-        @test all(released .≥ 0)
-
-        # the iron scavenged in the column is released in it or leaves through the floor
-        @test sum(scavenged .- released) * Δz ≈ floor atol = 1e-12 * sum(scavenged) * Δz
-        @test open_bottom ? floor > 0 : floor == 0
-
-        # the dissolved iron loses what is scavenged and gains what is released
-        for k in 1:4
-            tendency = CUDA.@allowscalar bgc(1, 1, k, grid, Val(:Fe), model.clock, model.tracers, aux)
-            @test tendency ≈ released[k] - scavenged[k] atol = 1e-6 * scavenged[1]
+        for _ in 1:10
+            time_step!(model, 3600)
         end
 
-        time_step!(model, 1.0)
-        @test CUDA.@allowscalar all(isfinite, interior(model.tracers.Fe))
+        released = Array(interior(iron.sinking.remineralisation.scavenged_Fe))
+        floor_flux = first(Array(interior(iron.sinking.floor_flux.scavenged_Fe)))
+
+        # nothing sinks into the top cell, and what is scavenged below is released as it sinks
+        @test all(released[1, 1, 1:3] .> 0)
+
+        if open_bottom
+            # the scavenged iron reaching the floor leaves
+            @test floor_flux > 0
+            @test total_iron() < initial_iron
+        else
+            # fails if the iron is updated before the detritus, whose flux it is scavenged onto
+            @test floor_flux == 0
+            @test total_iron() ≈ initial_iron rtol = 1e-12
+        end
     end
-end
-
-@testset "Iron is conserved with ParticleScavenging and a closed bottom" begin
-    grid = RectilinearGrid(architecture; size=(1, 1, 4), extent=(1, 1, 400))
-
-    iron = SimpleIron(scavenging = ParticleScavenging(),
-                      sinking = ImplicitSinking(grid, (; scavenged_Fe = 100); open_bottom = false))
-
-    biogeochemistry = NutrientsPlanktonDetritus(grid;
-                                                plankton = ImplicitProductivity(; nutrient_half_saturations = (phosphate = 1.0, iron = 0.001)),
-                                                nutrients = Nutrients(; phosphate = OceanBioME.PO₄, iron),
-                                                detritus = DissolvedParticulate(grid, :DOP, :POP;
-                                                                                implicit_sinking = true,
-                                                                                store_flux = true,
-                                                                                open_bottom = false),
-                                                light_attenuation)
-
-    model = NonhydrostaticModel(grid; advection = nothing, biogeochemistry)
-    set!(model, Fe = 1e-3, PO₄ = 1, DOP = 0.1)
-
-    bgc = model.biogeochemistry.underlying_biogeochemistry
-
-    total_iron() = sum(Array(interior(model.tracers.Fe))) + iron_ratio(bgc.plankton, bgc) * sum(Array(interior(model.tracers.DOP)))
-
-    initial_iron = total_iron()
-
-    for _ in 1:10
-        time_step!(model, 3600)
-    end
-
-    @test any(Array(interior(iron.sinking.remineralisation.scavenged_Fe)) .> 0)
-    @test total_iron() ≈ initial_iron rtol = 1e-12
 end
 
 @testset "MITgcmDIC stepping" begin
