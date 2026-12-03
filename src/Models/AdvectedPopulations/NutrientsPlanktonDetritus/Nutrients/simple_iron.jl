@@ -136,8 +136,7 @@ validate_iron_scavenging(iron, detritus, inorganic_carbon) = nothing
 
 function validate_iron_scavenging(::SimpleIron{<:Any, <:ParticleScavenging}, detritus, inorganic_carbon)
     stores_sinking_flux(detritus) ||
-        throw(ArgumentError("`ParticleScavenging` needs detritus that sinks implicitly and stores its flux " *
-                            "(e.g. `DissolvedParticulate(grid; implicit_sinking = true, store_flux = true)`), got $(summary(detritus))"))
+        throw(ArgumentError("`ParticleScavenging` needs detritus that sinks implicitly and stores its flux, not $(summary(detritus))"))
 
     sinks_implicitly(inorganic_carbon) && !stores_sinking_flux(inorganic_carbon) &&
         throw(ArgumentError("`ParticleScavenging` needs the $(summary(inorganic_carbon)) to store its flux (`store_flux = true`)"))
