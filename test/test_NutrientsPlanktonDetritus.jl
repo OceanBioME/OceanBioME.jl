@@ -1703,6 +1703,41 @@ using Oceananigans.Architectures: on_architecture
         end
     end
 
+    @testset "hard organic matter with an explicitly sinking detritus" begin
+        sediment = InstantRemineralisationSediment(grid; sinking_tracers = (:POP, ), remineralisation_reciever = :PO₄)
+
+        biogeochemistry = MITgcmDIC(grid;
+                                    detritus = DissolvedParticulate(grid, :DOP, :POP; open_bottom = true),
+                                    inorganic_carbon = ImplicitCalciumCarbonate(grid),
+                                    light_attenuation, sediment)
+
+        model = NonhydrostaticModel(grid; biogeochemistry, advection = Centered())
+        set!(model, Fe = 1e-3, PO₄ = 2, DOP = 0.1, POP = 0.1, DIC = 2000, Alk = 2300, O₂ = 200)
+
+        phosphorus() = inventory(model.tracers.PO₄) + inventory(model.tracers.DOP) + inventory(model.tracers.POP) +
+                       floor_value(sediment.fields.storage)
+
+        P₀ = phosphorus()
+
+        for _ in 1:5
+            time_step!(model, 1day)
+        end
+
+        @test phosphorus() ≈ P₀ rtol = 1e-12
+
+        bgc = biogeochemistry.underlying_biogeochemistry
+        ic = bgc.inorganic_carbon
+
+        hard_organic_flux = ic.hard_organic_carbon_ratio / bgc.plankton.carbon_ratio * sum(floor_value, ic.sinking.floor_flux)
+
+        w = Oceananigans.Biogeochemistry.biogeochemical_drift_velocity(biogeochemistry, Val(:POP)).w
+        POP_flux = CUDA.@allowscalar OceanBioME.Sediments.sinking_flux(1, 1, 1, grid, Centered(), w, model.tracers.POP)
+
+        @test hard_organic_flux > 0
+        @test POP_flux > 0
+        @test floor_value(sediment.tracked_fields.POP) ≈ POP_flux + hard_organic_flux rtol = 1e-12
+    end
+
     @testset "calcium carbonate and particulate iron" begin
         iron = SimpleIron(; sinking = ImplicitSinking(grid, (; PFe = 1000)))
 

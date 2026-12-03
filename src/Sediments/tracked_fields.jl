@@ -9,7 +9,7 @@ using Oceananigans.Utils: launch!
     implicit_floor_fluxes(biogeochemistry)
 
 Return a `NamedTuple` of the fluxes of the implicitly sinking classes of `biogeochemistry` out of the bottom of each
-column (positive downward, per m² per s).
+column (positive downward, per m² per s). A sediment adds a flux named for a tracer to that tracer's sinking flux.
 """
 implicit_floor_fluxes(biogeochemistry) = NamedTuple()
 
@@ -37,15 +37,19 @@ function update_tracked_fields!(sediment, model)
     for field_name in field_names
         destination = sediment.tracked_fields[field_name]
 
-        floor_flux = get(floor_fluxes, field_name, nothing)
-
-        if !isnothing(floor_flux)
-            destination .= floor_flux
-        else
+        if haskey(model_fields, field_name)
             source = model_fields[field_name]
             advection = vertical_advection_scheme(model, field_name)
             w = biogeochemical_drift_velocity(model.biogeochemistry, Val(field_name)).w
             launch!(arch, grid, :xy, compute_sinking_flux!, destination, source, advection, w, bottom_indices, grid)
+        else
+            fill!(destination, 0)
+        end
+
+        floor_flux = get(floor_fluxes, field_name, nothing)
+
+        if !isnothing(floor_flux)
+            destination .= destination .+ floor_flux
         end
     end
 
