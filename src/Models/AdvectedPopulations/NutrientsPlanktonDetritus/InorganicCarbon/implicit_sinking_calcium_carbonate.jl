@@ -141,7 +141,7 @@ const FluxStoringImplicitCalciumCarbonate = ImplicitCalciumCarbonate{<:Any, <:An
 stores_sinking_flux(::FluxStoringImplicitCalciumCarbonate) = true
 
 @inline sinking_particle_mass_flux(i, j, k, grid, ic::FluxStoringImplicitCalciumCarbonate, bgc::NPD{FT}) where FT =
-    sinking_flux_into(i, j, k, grid, ic.sinking.flux) * convert(FT, mmol_m⁻²_to_nmol_cm⁻²) *
+    sinking_flux_into(i, j, k, ic.sinking.flux) * convert(FT, nmol_per_cm²_per_mmol_per_m²) *
     (convert(FT, calcium_carbonate_molar_mass) +
      hard_organic_carbon_ratio(ic, bgc.detritus) * convert(FT, organic_matter_mass_per_carbon))
 

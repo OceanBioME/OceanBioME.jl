@@ -1,6 +1,5 @@
 """
-    SimpleIron(; scavenging_rate = 0.19/(360*86400),
-                 scavenging = scavenging_rate,
+    SimpleIron(; scavenging = 0.19/(360*86400),
                  ligand_stability = 1e5,
                  total_ligand = 1e-3,
                  sinking = nothing)
@@ -10,7 +9,7 @@ iron tracer (`Fe`, in mmol Fe/m³) with two processes beyond the standard biolog
 
 1. **Ligand–iron equilibrium**: total iron is partitioned into ligand-bound and free iron via
    a stability-constant equilibrium (following Parekh et al., 2005 and MITgcm DIC `fe_chem.F`).
-2. **Scavenging**: iron adsorbed onto sinking particles. By default (a number, `scavenging_rate`) free iron
+2. **Scavenging**: iron adsorbed onto sinking particles. By default (a number) free iron
    is removed at that first-order rate, as MITgcm DIC does; with [`ParticleScavenging`](@ref) free and
    ligand-bound iron are removed at rates proportional to the sinking particle mass, as MARBL does.
    Without `sinking` the scavenged iron is lost. With `sinking`, an [`ImplicitSinking`](@ref) with the one class
@@ -32,8 +31,7 @@ Oceananigans `Forcing` on the `Fe` tracer.
 Keyword Arguments
 =================
 
-- `scavenging_rate`: first-order scavenging rate of free iron (1/s)
-- `scavenging`: the scavenging, either that rate or a [`ParticleScavenging`](@ref)
+- `scavenging`: the first-order scavenging rate of free iron (1/s), or a [`ParticleScavenging`](@ref)
 - `ligand_stability`: ligand–free-iron stability constant (m³/mmol; MITgcm's `ligand_stab = 1e8` m³/mol)
 - `total_ligand`: uniform total ligand concentration (mmol/m³)
 - `sinking`: `nothing`, or the `ImplicitSinking` of the scavenged iron (class `scavenged_Fe`)
@@ -57,9 +55,10 @@ where `M` is the mass flux of sinking particles into the top of the cell in ng c
 year per ng cm⁻² s⁻¹ (MARBL's `parm_Fe_scavenge_rate0` and `parm_FeLig_scavenge_rate0`). As in MARBL, `M` counts the
 organic matter as 3 × its carbon mass and calcium carbonate at 100.09 g mol⁻¹ with the organic matter it carries,
 taken from the stored implicit sinking fluxes of the detritus and inorganic carbon (`store_flux = true`): the
-detritus must store its flux, and inorganic carbon without sinking calcium carbonate adds nothing. Unlike MARBL,
-biogenic silica and dust are not counted, and unless `SimpleIron` is given a `sinking` the scavenged iron is lost
-rather than carried down by the particles.
+detritus must store its flux, and inorganic carbon without sinking calcium carbonate adds nothing. No particles
+sink into the top cell, so nothing is scavenged there (MARBL adds the surface dust flux). Unlike MARBL, biogenic
+silica and dust are not counted, and unless `SimpleIron` is given a `sinking` the scavenged iron is lost rather than
+carried down by the particles.
 """
 struct ParticleScavenging{FT}
      free_rate :: FT # yr⁻¹ (ng cm⁻² s⁻¹)⁻¹
@@ -72,28 +71,15 @@ ParticleScavenging(FT = Float64; free_rate = 22, bound_rate = 1.2) =
 convert_scavenging(FT, rate::Number) = convert(FT, rate)
 convert_scavenging(FT, s::ParticleScavenging) = ParticleScavenging(FT; free_rate = s.free_rate, bound_rate = s.bound_rate)
 
-function SimpleIron{FT}(; scavenging_rate = 0.19 / (360 * 86400), # 1/s
-                          scavenging = scavenging_rate,
-                          ligand_stability = 1e5,                 # m³/mmol
-                          total_ligand = 1e-3,                    # mmol/m³
+function SimpleIron{FT}(; scavenging = 0.19 / (360 * 86400), # 1/s
+                          ligand_stability = 1e5,           # m³/mmol
+                          total_ligand = 1e-3,              # mmol/m³
                           sinking = nothing) where FT
-
-    validate_scavenged_iron_sinking(sinking)
 
     return SimpleIron(convert_scavenging(FT, scavenging), convert(FT, ligand_stability), convert(FT, total_ligand), sinking)
 end
 
 SimpleIron(; kwargs...) = SimpleIron{Float64}(; kwargs...)
-
-validate_scavenged_iron_sinking(::Nothing) = nothing
-
-validate_scavenged_iron_sinking(sinking::ImplicitSinking) =
-    keys(sinking.remineralisation) == (:scavenged_Fe, ) ||
-        throw(ArgumentError("the `sinking` of `SimpleIron` must have the one class `scavenged_Fe`, e.g. " *
-                            "`ImplicitSinking(grid, (; scavenged_Fe = ℓ))`, not $(keys(sinking.remineralisation))"))
-
-validate_scavenged_iron_sinking(sinking) =
-    throw(ArgumentError("the `sinking` of `SimpleIron` must be `nothing` or an `ImplicitSinking`, not $(summary(sinking))"))
 
 Adapt.adapt_structure(to, si::SimpleIron) =
     SimpleIron(adapt(to, si.scavenging),

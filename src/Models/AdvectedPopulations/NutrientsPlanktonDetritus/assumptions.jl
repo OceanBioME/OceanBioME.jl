@@ -46,11 +46,10 @@ stores_sinking_flux(component) = false
 # conversion of a flux from mmol m⁻² s⁻¹ to nmol cm⁻² s⁻¹ (so that mol × g mol⁻¹ gives ng cm⁻² s⁻¹)
 const organic_matter_mass_per_carbon = 3 * 12.01
 const calcium_carbonate_molar_mass   = 100.09
-const mmol_m⁻²_to_nmol_cm⁻²          = 100
+const nmol_per_cm²_per_mmol_per_m²   = 100
 
 # the total of the stored implicit sinking fluxes (`F[i, j, k]` leaves the bottom of cell `k`) into the top of cell `k`
-@inline sinking_flux_into(i, j, k, grid, flux::NamedTuple) =
-    sum(map(F -> ifelse(k == size(grid, 3), zero(eltype(grid)), @inbounds(F[i, j, k + 1])), values(flux)))
+@inline sinking_flux_into(i, j, k, flux::NamedTuple) = sum(map(F -> @inbounds(F[i, j, k + 1]), values(flux)))
 
 for (element, symbol) in pairs((nitrogen = :N, phosphate = :PO₄, iron = :Fe, silicon = :Si, carbon = :C))
     inorganic_waste_name  = Symbol(:inorganic_, element, :_waste)

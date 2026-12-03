@@ -462,7 +462,7 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels: SingleTracerNutrient
 end
 
 using OceanBioME.Models.NutrientsPlanktonDetritusModels.NutrientsModels: free_iron, free_and_bound_iron
-using OceanBioME.Models.NutrientsPlanktonDetritusModels: carbon_ratio
+using OceanBioME.Models.NutrientsPlanktonDetritusModels: carbon_ratio, iron_ratio
 using Oceananigans.Biogeochemistry: biogeochemical_auxiliary_fields, required_biogeochemical_tracers
 using Oceananigans.Grids: znode, Center
 
@@ -476,7 +476,7 @@ using Oceananigans.Grids: znode, Center
     @test free_iron(-1e-4, iron) == 0.0
     @test 0 < free_iron(1e-3, iron) < 1e-3
     @test free_iron(1.0, iron) ≈ 1.0 - iron.total_ligand
-    @test free_iron(1e-6, iron) < 1e-6 * 0.01
+    @test free_iron(1e-6, iron) ≈ 1e-6 / 101 rtol = 2e-3 # with almost all the ligand free, Fe / (1 + 1e5 m³/mmol × 1e-3 mmol/m³)
 
     # scavenging tendency (Abiotic → only scavenging contributes)
     biogeochemistry = NutrientsPlanktonDetritus(grid;
@@ -614,8 +614,6 @@ end
     grid = RectilinearGrid(architecture; size=(1, 1, 4), extent=(1, 1, 400))
     Δz = 100
 
-    @test_throws ArgumentError SimpleIron(sinking = ImplicitSinking(grid, (; POP = 100.0)))
-
     for open_bottom in (true, false)
         iron = SimpleIron(scavenging = ParticleScavenging(),
                           sinking = ImplicitSinking(grid, (; scavenged_Fe = 100.0); open_bottom))
@@ -662,6 +660,38 @@ end
         time_step!(model, 1.0)
         @test CUDA.@allowscalar all(isfinite, interior(model.tracers.Fe))
     end
+end
+
+@testset "Iron is conserved with ParticleScavenging and a closed bottom" begin
+    grid = RectilinearGrid(architecture; size=(1, 1, 4), extent=(1, 1, 400))
+
+    iron = SimpleIron(scavenging = ParticleScavenging(),
+                      sinking = ImplicitSinking(grid, (; scavenged_Fe = 100); open_bottom = false))
+
+    biogeochemistry = NutrientsPlanktonDetritus(grid;
+                                                plankton = ImplicitProductivity(; nutrient_half_saturations = (phosphate = 1.0, iron = 0.001)),
+                                                nutrients = Nutrients(; phosphate = OceanBioME.PO₄, iron),
+                                                detritus = DissolvedParticulate(grid, :DOP, :POP;
+                                                                                implicit_sinking = true,
+                                                                                store_flux = true,
+                                                                                open_bottom = false),
+                                                light_attenuation)
+
+    model = NonhydrostaticModel(grid; advection = nothing, biogeochemistry)
+    set!(model, Fe = 1e-3, PO₄ = 1, DOP = 0.1)
+
+    bgc = model.biogeochemistry.underlying_biogeochemistry
+
+    total_iron() = sum(Array(interior(model.tracers.Fe))) + iron_ratio(bgc.plankton, bgc) * sum(Array(interior(model.tracers.DOP)))
+
+    initial_iron = total_iron()
+
+    for _ in 1:10
+        time_step!(model, 3600)
+    end
+
+    @test any(Array(interior(iron.sinking.remineralisation.scavenged_Fe)) .> 0)
+    @test total_iron() ≈ initial_iron rtol = 1e-12
 end
 
 @testset "MITgcmDIC stepping" begin
