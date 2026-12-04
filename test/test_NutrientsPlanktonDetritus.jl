@@ -461,11 +461,13 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels: SingleTracerNutrient
     @test lobster.underlying_biogeochemistry.oxygen |> ((::Oxygen{FT}) where FT) -> FT == Float32
 end
 
-using OceanBioME.Models.NutrientsPlanktonDetritusModels.NutrientsModels: free_iron, free_and_bound_iron
+using OceanBioME.Models.NutrientsPlanktonDetritusModels.NutrientsModels: free_and_bound_iron
 using OceanBioME.Models.NutrientsPlanktonDetritusModels: carbon_ratio, iron_ratio
 using Oceananigans.Biogeochemistry: biogeochemical_auxiliary_fields, required_biogeochemical_tracers
 using Oceananigans.Grids: znode, Center
 
+
+free_iron(Fe, iron) = first(free_and_bound_iron(Fe, iron.total_ligand, iron.ligand_stability))
 
 @testset "SimpleIron" begin
     grid = RectilinearGrid(architecture; size=(1, 1, 1), extent=(1, 1, 2))
@@ -547,7 +549,7 @@ end
     CUDA.@allowscalar bgc.detritus.sinking.flux.POP[1, 1, 2] = F
     tendency = CUDA.@allowscalar bgc(1, 1, 1, grid, Val(:Fe), model.clock, model.tracers, aux)
 
-    Fe′, FeL = free_and_bound_iron(1e-3, bgc.nutrients.iron)
+    Fe′, FeL = free_and_bound_iron(1e-3, iron.total_ligand, iron.ligand_stability)
     M = F * carbon_ratio(bgc.plankton, bgc) * 100 * 3 * 12.01 # ng cm⁻² s⁻¹
     @test tendency ≈ -M * (22 * Fe′ + 1.2 * FeL) / (365 * 86400)
 
@@ -666,7 +668,171 @@ end
 end
 
 using Oceananigans: fields
-using OceanBioME.Models.NutrientsPlanktonDetritusModels: solid_waste, particulate_iron_production
+using OceanBioME.Models.NutrientsPlanktonDetritusModels: solid_waste, particulate_iron_production, dissolved_waste
+
+@testset "SimpleIron with PrognosticLigand" begin
+    grid = RectilinearGrid(architecture; size=(1, 1, 2), extent=(1, 1, 2))
+    Δz = 1
+    PAR = 100 # `light_attenuation`'s
+
+    @test_throws ArgumentError SimpleIron(total_ligand = PrognosticLigand())
+
+    # explicitly sinking detritus is not supported
+    @test_throws ArgumentError NutrientsPlanktonDetritus(grid;
+                                                         nutrients = Nutrients(; phosphate = OceanBioME.PO₄,
+                                                                                 iron = SimpleIron(; scavenging = ParticleScavenging(),
+                                                                                                     total_ligand = PrognosticLigand())),
+                                                         detritus = DissolvedParticulate(grid, :DOP, :POP),
+                                                         light_attenuation)
+
+    detritus() = DissolvedParticulate(grid, :DOP, :POP; dissolution_lengths = (; POP = 100.0),
+                                      implicit_sinking = true, store_flux = true)
+
+    iron_biogeochemistry(total_ligand; detritus = detritus(), light_attenuation = light_attenuation,
+                         phosphate = OceanBioME.PO₄, nitrogen = nothing) =
+        NutrientsPlanktonDetritus(grid;
+                                  plankton = Abiotic(),
+                                  nutrients = Nutrients(; phosphate, nitrogen,
+                                                          iron = SimpleIron(; scavenging = ParticleScavenging(),
+                                                                              ligand_stability = 1e8, total_ligand)),
+                                  detritus,
+                                  light_attenuation)
+
+    Lₜ = PrognosticLigand()
+    biogeochemistry = iron_biogeochemistry(Lₜ)
+    @test :Lig in required_biogeochemical_tracers(biogeochemistry)
+
+    model = NonhydrostaticModel(grid; advection = nothing, biogeochemistry)
+    uniform_model = NonhydrostaticModel(grid; advection = nothing, biogeochemistry = iron_biogeochemistry(1e-3))
+
+    Fe, Lig = 1e-3, 1e-3
+    set!(model, Fe = Fe, Lig = Lig, PO₄ = 1.0)
+    set!(uniform_model, Fe = Fe, PO₄ = 1.0)
+
+    bgc = model.biogeochemistry.underlying_biogeochemistry
+    uniform_bgc = uniform_model.biogeochemistry.underlying_biogeochemistry
+    aux = biogeochemical_auxiliary_fields(model.biogeochemistry)
+
+    # a POP flux of 1e-6 mmol P m⁻² s⁻¹ into the bottom cell, and remineralisation in both
+    F, R = 1e-6, 1e-8
+    function prescribe_sinking!(bgc)
+        CUDA.@allowscalar bgc.detritus.sinking.flux.POP[1, 1, 2] = F
+        interior(bgc.detritus.sinking.remineralisation.POP) .= R
+    end
+
+    prescribe_sinking!(bgc)
+    prescribe_sinking!(uniform_bgc)
+
+    # the iron sees the ligand tracer as the uniform ligand
+    for k in 1:2
+        @test CUDA.@allowscalar(bgc(1, 1, k, grid, Val(:Fe), model.clock, model.tracers, aux)) ≈
+              CUDA.@allowscalar(uniform_bgc(1, 1, k, grid, Val(:Fe), uniform_model.clock, uniform_model.tracers, aux))
+    end
+
+    R_C = R * carbon_ratio(bgc.plankton, bgc)
+    M = F * carbon_ratio(bgc.plankton, bgc) * 100 * 3 * 12.01 # ng cm⁻² s⁻¹
+    FeL = last(free_and_bound_iron(Fe, Lig, 1e8))
+    ramp = Lig / Lₜ.low_ligand_threshold
+
+    bottom = CUDA.@allowscalar bgc(1, 1, 1, grid, Val(:Lig), model.clock, model.tracers, aux)
+    top    = CUDA.@allowscalar bgc(1, 1, 2, grid, Val(:Lig), model.clock, model.tracers, aux)
+
+    @test bottom ≈ Lₜ.production_ratio * R_C - Lₜ.scavenging_rate * M * FeL / (365 * 86400) - ramp * Lₜ.degradation_ratio * R_C
+    @test top ≈ Lₜ.production_ratio * R_C - Lₜ.photodegradation_rate * log(PAR) * Lₜ.photodegradation_depth / Δz * Lig -
+                ramp * Lₜ.degradation_ratio * R_C
+
+    # the uptake and bacterial degradation are not reduced above the low ligand threshold
+    set!(model, Lig = 2e-3)
+    prescribe_sinking!(bgc) # setting the model recomputes it
+    bottom = CUDA.@allowscalar bgc(1, 1, 1, grid, Val(:Lig), model.clock, model.tracers, aux)
+    @test bottom ≈ Lₜ.production_ratio * R_C - Lₜ.scavenging_rate * M * last(free_and_bound_iron(Fe, 2e-3, 1e8)) / (365 * 86400) -
+                   Lₜ.degradation_ratio * R_C
+
+    # and without ligand, or where it is negative, there is only the production
+    for Lig in (0, -1e-3)
+        set!(model, Lig = Lig)
+        prescribe_sinking!(bgc)
+        @test CUDA.@allowscalar(bgc(1, 1, 1, grid, Val(:Lig), model.clock, model.tracers, aux)) ≈ Lₜ.production_ratio * R_C
+    end
+
+    set!(model, Lig = Lig)
+    prescribe_sinking!(bgc)
+
+    # the photodegradation needs the light, and there is none where the PAR is below 1 W m⁻²
+    @test :PAR in Oceananigans.Biogeochemistry.required_biogeochemical_auxiliary_fields(biogeochemistry)
+
+    dark_model = NonhydrostaticModel(grid; advection = nothing,
+                                     biogeochemistry = iron_biogeochemistry(Lₜ; light_attenuation = PrescribedPhotosyntheticallyActiveRadiation(ConstantField(0.5))))
+    set!(dark_model, Fe = Fe, Lig = Lig, PO₄ = 1.0)
+    dark_bgc = dark_model.biogeochemistry.underlying_biogeochemistry
+    interior(dark_bgc.detritus.sinking.remineralisation.POP) .= R
+
+    @test CUDA.@allowscalar(dark_bgc(1, 1, 2, grid, Val(:Lig), dark_model.clock, dark_model.tracers,
+                                     biogeochemical_auxiliary_fields(dark_model.biogeochemistry))) ≈
+          Lₜ.production_ratio * R_C - ramp * Lₜ.degradation_ratio * R_C
+
+    # the particulate remineralisation of single class detritus
+    single_class_model = NonhydrostaticModel(grid; advection = nothing,
+                                             biogeochemistry = iron_biogeochemistry(Lₜ; phosphate = nothing, nitrogen = OceanBioME.N,
+                                                                                    detritus = Detritus(grid; implicit_sinking = true, store_flux = true)))
+    set!(single_class_model, Fe = Fe, Lig = Lig, N = 1.0)
+    single_class_bgc = single_class_model.biogeochemistry.underlying_biogeochemistry
+    interior(single_class_bgc.detritus.sinking.remineralisation.D) .= R
+
+    @test CUDA.@allowscalar(single_class_bgc(1, 1, 1, grid, Val(:Lig), single_class_model.clock, single_class_model.tracers, aux)) ≈
+          (Lₜ.production_ratio - ramp * Lₜ.degradation_ratio) * R * carbon_ratio(single_class_bgc.plankton, single_class_bgc)
+
+    time_step!(model, 1.0)
+    @test CUDA.@allowscalar all(isfinite, interior(model.tracers.Lig))
+
+    # with an `IronQuota` the ligand is lost with the plankton's gross iron uptake, the quota times all of their
+    # production (MARBL's `photoFe`)
+    plankton = ImplicitProductivity(; iron_ratio = IronQuota(), nutrient_half_saturations = (phosphate = 0.5, iron = 1e-4))
+
+    function quota_model(Lₜ; plankton = plankton)
+        biogeochemistry = NutrientsPlanktonDetritus(grid;
+                                                    plankton,
+                                                    nutrients = Nutrients(; phosphate = OceanBioME.PO₄,
+                                                                            iron = SimpleIron(; scavenging = ParticleScavenging(),
+                                                                                                total_ligand = Lₜ,
+                                                                                                sinking = ImplicitSinking(grid, (; PFe = 100)))),
+                                                    detritus = detritus(),
+                                                    light_attenuation)
+
+        model = NonhydrostaticModel(grid; advection = nothing, biogeochemistry)
+        set!(model, Fe = Fe, Lig = Lig, PO₄ = 1.0)
+
+        return model, model.biogeochemistry.underlying_biogeochemistry, biogeochemical_auxiliary_fields(model.biogeochemistry)
+    end
+
+    Lig_tendency(model, bgc, aux) = CUDA.@allowscalar bgc(1, 1, 1, grid, Val(:Lig), model.clock, model.tracers, aux)
+
+    # only the uptake (`dissolved_production_ratio` defaults to `production_ratio`)
+    Lₜ = PrognosticLigand(; production_ratio = 0, degradation_ratio = 0, scavenging_rate = 0, photodegradation_rate = 0)
+    model, bgc, aux = quota_model(Lₜ)
+
+    particulate = CUDA.@allowscalar particulate_iron_production(1, 1, 1, grid, bgc.plankton, bgc, fields(model), aux)
+    U = particulate / (1 - plankton.dissolved_fraction_of_waste)
+    @test particulate > 0
+    @test Lig_tendency(model, bgc, aux) ≈ -ramp * Lₜ.uptake_ratio * U
+
+    # and with a fixed Fe:P the ratio times their production
+    fixed_ratio = ImplicitProductivity(; nutrient_half_saturations = (phosphate = 0.5, iron = 1e-4))
+    model, bgc, aux = quota_model(Lₜ; plankton = fixed_ratio)
+
+    production = CUDA.@allowscalar solid_waste(1, 1, 1, grid, bgc.plankton, bgc, fields(model), aux) / (1 - fixed_ratio.dissolved_fraction_of_waste)
+    @test production > 0
+    @test Lig_tendency(model, bgc, aux) ≈ -ramp * Lₜ.uptake_ratio * fixed_ratio.iron_ratio * production
+
+    # only the production from the dissolved organic matter
+    Lₜ = PrognosticLigand(; production_ratio = 0, dissolved_production_ratio = 6e-6, degradation_ratio = 0,
+                            uptake_ratio = 0, scavenging_rate = 0, photodegradation_rate = 0)
+    model, bgc, aux = quota_model(Lₜ)
+
+    Dₚ = CUDA.@allowscalar dissolved_waste(1, 1, 1, grid, bgc.plankton, bgc, fields(model), aux) * carbon_ratio(bgc.plankton, bgc)
+    @test Dₚ > 0
+    @test Lig_tendency(model, bgc, aux) ≈ Lₜ.dissolved_production_ratio * Dₚ
+end
 
 @testset "ImplicitProductivity with IronQuota" begin
     grid = RectilinearGrid(architecture; size=(1, 1, 4), extent=(1, 1, 400))

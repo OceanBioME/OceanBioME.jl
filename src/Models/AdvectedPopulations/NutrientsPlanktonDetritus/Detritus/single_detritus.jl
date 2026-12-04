@@ -71,6 +71,9 @@ required_biogeochemical_auxiliary_fields(::Detritus) = tuple()
 @inline remineralisation(i, j, k, grid, detritus::Detritus{<:Any, <:ImplicitSinking}, fields, auxiliary_fields) =
     @inbounds detritus.sinking.remineralisation.D[i, j, k]
 
+@inline particulate_remineralisation(i, j, k, grid, detritus::Detritus{<:Any, <:ImplicitSinking}, bgc, fields, auxiliary_fields) =
+    remineralisation(i, j, k, grid, detritus, fields, auxiliary_fields)
+
 biogeochemical_drift_velocity(bgc::NutrientsPlanktonDetritus{<:Any, <:Any, <:Any, <:Detritus{<:Any, <:ExplicitSinking}}, ::Val{:D}) =
     bgc.detritus.sinking.sinking_speeds
 
