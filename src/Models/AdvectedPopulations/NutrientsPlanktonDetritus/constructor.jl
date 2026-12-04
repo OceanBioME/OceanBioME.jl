@@ -69,6 +69,7 @@ function NutrientsPlanktonDetritus(grid::AbstractGrid{FT};
 
     NutrientsModels.validate_iron_scavenging(nutrients.iron, detritus, inorganic_carbon)
     validate_particulate_iron_sinking(nutrients.iron, plankton)
+    validate_rain_ratio(plankton, inorganic_carbon)
 
     underlying_biogeochemistry =
         NutrientsPlanktonDetritus{eltype(grid)}(nutrients,
@@ -101,6 +102,17 @@ validate_particulate_iron_sinking(iron, plankton) = nothing
 function validate_particulate_iron_sinking(iron::SimpleIron, ::ImplicitProductivity{<:Any, <:Any, <:Any, <:IronQuota})
     isnothing(iron.sinking) &&
         throw(ArgumentError("An `IronQuota` needs `SimpleIron` to have a `sinking` for the particulate iron (class `PFe`)"))
+
+    return nothing
+end
+
+# a `CarbonateSystem`'s calcium carbonate is carried by the detritus at a fixed ratio
+validate_rain_ratio(plankton, inorganic_carbon) = nothing
+
+function validate_rain_ratio(plankton::ImplicitProductivity, ::CarbonateSystem)
+    plankton.rain_ratio isa GrowthDependentRainRatio &&
+        throw(ArgumentError("A `GrowthDependentRainRatio` needs calcium carbonate which sinks on its own " *
+                            "(`ImplicitCalciumCarbonate` or `ExplicitCalciumCarbonate`), not a `CarbonateSystem`"))
 
     return nothing
 end
