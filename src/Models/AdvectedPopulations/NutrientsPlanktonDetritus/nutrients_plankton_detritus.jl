@@ -75,6 +75,13 @@ function update_biogeochemical_state!(model, npd::NutrientsPlanktonDetritus)
     return nothing
 end
 
+implicit_floor_fluxes(component, npd::NutrientsPlanktonDetritus) = NamedTuple()
+
+implicit_floor_fluxes(npd::NutrientsPlanktonDetritus) =
+    merge(implicit_floor_fluxes(npd.detritus, npd),
+          implicit_floor_fluxes(npd.inorganic_carbon, npd),
+          implicit_floor_fluxes(npd.nutrients.iron, npd))
+
 Adapt.adapt_structure(to, npd::NutrientsPlanktonDetritus{FT}) where FT =
     NutrientsPlanktonDetritus{FT}(adapt(to, npd.nutrients),
                                   adapt(to, npd.plankton),
