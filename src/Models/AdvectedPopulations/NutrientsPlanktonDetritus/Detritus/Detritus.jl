@@ -56,9 +56,8 @@ import ..NutrientsPlanktonDetritusModels:
 """
     AbstractSinkingDetritus{SK}
 
-Abstract supertype for detritus models that carry a `sinking :: SK` field, where `SK` is either
-[`ExplicitSinking`](@ref) or [`ImplicitSinking`](@ref). Provides a shared
-`update_biogeochemical_state!` implementation for implicit sinking.
+Supertype of the detritus components with sinking particulate classes. Their `sinking` field, of type
+`SK`, is an [`ExplicitSinking`](@ref) or an [`ImplicitSinking`](@ref).
 """
 abstract type AbstractSinkingDetritus{SK} end
 
@@ -91,8 +90,6 @@ function implicit_floor_fluxes(detritus::DissolvedParticulate{<:Any, M, <:Any, P
                                       detritus.particulate_waste_partitioning[m] * hard_organic_floor_flux, M))
 end
 
-# The sinking organic matter mass for `SimpleIron`'s `ParticleScavenging`, from the stored implicit sinking flux of
-# single element detritus (in the plankton's units, so the plankton's carbon ratio gives its carbon)
 const FluxStoringImplicitSinking = ImplicitSinking{<:Any, <:Any, <:Any, <:Any, <:NamedTuple}
 
 const FluxStoringSingleElementDetritus = Union{Detritus{<:Any, <:FluxStoringImplicitSinking},
@@ -100,6 +97,7 @@ const FluxStoringSingleElementDetritus = Union{Detritus{<:Any, <:FluxStoringImpl
 
 stores_sinking_flux(::FluxStoringSingleElementDetritus) = true
 
+# ng cm⁻² s⁻¹, from the stored flux in the plankton's units
 @inline sinking_particle_mass_flux(i, j, k, grid, detritus::FluxStoringSingleElementDetritus, bgc::NPD{FT}) where FT =
     sinking_flux_into(i, j, k, detritus.sinking.flux) * carbon_ratio(bgc.plankton, bgc) *
     convert(FT, nmol_per_cm²_per_mmol_per_m² * organic_matter_mass_per_carbon)

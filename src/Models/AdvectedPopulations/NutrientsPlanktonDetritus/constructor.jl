@@ -168,7 +168,8 @@ ImplicitBiology(grid::AbstractGrid{FT};
     NutrientsPlanktonDetritus(grid; nutrients, plankton, detritus, inorganic_carbon, light_attenuation, kwargs...)
 
 """
-    NPZD(grid; limiting_nutrients = (:nitrate,), open_bottom = true, kwargs...)
+    NPZD(grid; limiting_nutrients = (:nitrate,), open_bottom = true,
+               implicit_sinking = false, store_flux = false, kwargs...)
 
 Construct the `NPZD` (Nutrient-Phytoplankton-Zooplankton-Detritus) preset of the
 [`NutrientsPlanktonDetritus`](@ref) framework. It couples the [`Nutrients`](@ref) selected by
@@ -183,6 +184,7 @@ Keyword Arguments
 - `limiting_nutrients`: a tuple of the nutrients that limit growth, drawn from `:nitrate` (or
   `:ammonia` to split nitrogen into `NO₃`/`NH₄`), `:phosphate`, and `:iron`
 - `open_bottom`: whether detritus and phytoplankton can sink out of the bottom of the domain
+- `implicit_sinking`, `store_flux`: passed to the default `detritus` (see [`Detritus`](@ref))
 - `surface_PAR`: the surface photosynthetically active radiation passed to the default light model
 - any other keyword argument is forwarded to [`NutrientsPlanktonDetritus`](@ref)
 """
@@ -222,7 +224,8 @@ NPZD(grid::AbstractGrid{FT};
     NutrientsPlanktonDetritus(grid; nutrients, plankton, detritus, light_attenuation, kwargs...)
 
 """
-    LOBSTER(grid; limiting_nutrients = (:nitrate, :ammonia), open_bottom = true, kwargs...)
+    LOBSTER(grid; limiting_nutrients = (:nitrate, :ammonia), open_bottom = true,
+                  implicit_sinking = false, store_flux = false, kwargs...)
 
 Construct the [LOBSTER](@ref) preset of the [`NutrientsPlanktonDetritus`](@ref) framework. By
 default it splits nitrogen into nitrate (`NO₃`) and ammonia (`NH₄`) via [`NitrateAmmonia`](@ref),
@@ -238,6 +241,7 @@ Keyword Arguments
 - `limiting_nutrients`: a tuple of the nutrients that limit growth, drawn from `:nitrate`, `:ammonia`,
   `:phosphate`, and `:iron`
 - `open_bottom`: whether detritus can sink out of the bottom of the domain
+- `implicit_sinking`, `store_flux`: passed to the default `detritus` (see [`DissolvedParticulate`](@ref))
 - `surface_PAR`: the surface photosynthetically active radiation passed to the default light model
 - any other keyword argument is forwarded to [`NutrientsPlanktonDetritus`](@ref) (e.g.
   `inorganic_carbon`, `oxygen`)
@@ -262,7 +266,7 @@ LOBSTER(grid::AbstractGrid{FT};
     NutrientsPlanktonDetritus(grid; nutrients, plankton, detritus, light_attenuation, kwargs...)
 
 """
-    MITgcmDIC(grid; open_bottom = true, kwargs...)
+    MITgcmDIC(grid; open_bottom = true, implicit_sinking = false, store_flux = false, kwargs...)
 
 Construct a [`NutrientsPlanktonDetritus`](@ref) preset matching the MITgcm DIC package
 (Dutkiewicz et al., 2005). It tracks phosphate (`PO₄`), dissolved organic phosphorus (`DOP`),
@@ -280,6 +284,7 @@ Keyword Arguments
 
 - `grid`: (required) the geometry to build the model on
 - `open_bottom`: whether detritus can sink out of the bottom of the domain
+- `implicit_sinking`, `store_flux`: passed to the default `detritus` (see [`DissolvedParticulate`](@ref))
 - `surface_PAR`: the surface photosynthetically active radiation passed to the default light model
 - any other keyword argument is forwarded to [`NutrientsPlanktonDetritus`](@ref) (e.g. `nutrients`,
   `plankton`, `detritus`, `oxygen`, `light_attenuation`)

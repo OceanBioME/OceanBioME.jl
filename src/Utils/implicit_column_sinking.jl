@@ -12,7 +12,8 @@ using Adapt
     ExplicitSinking(sinking_speeds)
 
 Sinking handled by the tracer advection scheme via `biogeochemical_drift_velocity`.
-`sinking_speeds` is a `NamedTuple` of velocity fields `(u, v, w)`.
+`sinking_speeds` holds the drift velocities (m/s): a `NamedTuple` `(u, v, w)` of velocity fields for a
+single sinking tracer, or a `NamedTuple` of these by tracer name for several.
 """
 struct ExplicitSinking{SS}
     sinking_speeds :: SS
@@ -22,12 +23,32 @@ Adapt.adapt_structure(to, s::ExplicitSinking) =
     ExplicitSinking(Adapt.adapt(to, s.sinking_speeds))
 
 """
-    ImplicitSinking(grid, dissolution_length; tracer_names = keys(dissolution_length), open_bottom = true)
+    ImplicitSinking(grid, dissolution_length;
+                    tracer_names = keys(dissolution_length),
+                    open_bottom = true,
+                    store_flux = false)
 
-Sinking handled as an implicit vertical redistribution with an exponential profile characterised
-by `dissolution_length` (in metres). This avoids the CFL restriction of explicit advection for
-fast-sinking particles. When `open_bottom = true` material reaching the bottom cell leaves the
-domain; otherwise it accumulates.
+Sinking of particle classes which are not tracers: the production `Π` of each class is carried down its
+column and remineralised over the dissolution length `ℓ`. The flux leaving the bottom of a cell of
+thickness `Δz` is
+
+    F = (Fᵢₙ + Π Δz) / (1 + Δz / ℓ),
+
+where `Fᵢₙ` is the flux entering through its top, and the cell's remineralisation, `Π + (Fᵢₙ - F) / Δz`,
+is stored in the `remineralisation` field of the class.
+
+`dissolution_length` (m) is a number or a function called as `ℓ(i, j, k, grid, clock, fields)`, such as a
+[`DepthDependentDissolutionLength`](@ref), for all of the classes, or a `NamedTuple` of these by class name.
+
+Keyword Arguments
+=================
+
+- `tracer_names`: the names of the classes
+- `open_bottom`: if `true` the flux leaving the floor cell leaves the domain and is stored in the
+  `floor_flux` field of the class; otherwise all that reaches the floor cell is remineralised there and
+  the floor flux is zero
+- `store_flux`: whether the flux through the bottom face of every cell is also stored, in the `flux`
+  field of the class
 """
 struct ImplicitSinking{DL, RM, FL, FI, FX}
     dissolution_length :: DL
@@ -77,8 +98,17 @@ below the surface) and must return the dissolution length in metres.
 Example
 =======
 
-```julia
-Detritus(grid; dissolution_length = DepthDependentDissolutionLength(z -> 100 + 2 * abs(z)))
+```jldoctest
+julia> using OceanBioME, Oceananigans
+
+julia> grid = RectilinearGrid(size = (1, 1, 10), extent = (1, 1, 1000));
+
+julia> dissolution_length = DepthDependentDissolutionLength(z -> 100 + 2 * abs(z));
+
+julia> detritus = Detritus(grid; implicit_sinking = true, dissolution_length);
+
+julia> summary(detritus)
+"Detritus (implicit sinking)"
 ```
 """
 struct DepthDependentDissolutionLength{F}
@@ -95,11 +125,10 @@ Adapt.adapt_structure(to, d::DepthDependentDissolutionLength) =
 @inline dissolution_length(ℓ, i, j, k, grid, clock, fields) = ℓ(i, j, k, grid, clock, fields)
 
 """
-    implicit_sinking_production(i, j, k, grid, detritus, bgc, fields, aux, val_name)
+    implicit_sinking_production(i, j, k, grid, component, bgc, fields, auxiliary_fields, val_name)
 
-Return the source of sinking particulate matter at cell `(i,j,k)` for the tracer
-identified by `val_name` (a `Val{:name}`). Each detritus type adds methods for its
-particulate tracers.
+Return the production of the implicitly sinking class `val_name` (a `Val{:name}`) of `component` in
+cell `(i, j, k)`. A component with an [`ImplicitSinking`](@ref) adds a method for each of its classes.
 """
 function implicit_sinking_production end
 

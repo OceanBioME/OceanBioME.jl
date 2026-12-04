@@ -50,12 +50,11 @@ Keyword Arguments
 - `production_oxygen_carbon_ratio`: moles of O₂ produced per mole of carbon fixed (mol O₂ / mol C)
 - `nitrification_oxygen_carbon_ratio`: moles of O₂ consumed per mole of carbon during nitrification
   (mol O₂ / mol C)
-- `low_oxygen_limit`: the O₂ concentration (mmol O₂ / m³) at and below which the remineralisation of organic
-  waste consumes no O₂; the consumption rises linearly from none there to all of it at twice the limit
-  (see [`ramp`](@ref)). The remineralisation itself is not changed, only the O₂ it takes: where O₂ is low
-  the organic matter is taken to be oxidised by something else, as by the nitrate of denitrification in a
-  model without nitrogen, and the O₂ cannot be driven below the limit by remineralisation. MARBL's is 5 (its
-  `parm_o2_min` and `parm_o2_min_delta`). The default, `nothing`, has no limit
+- `low_oxygen_limit`: a positive O₂ concentration (mmol O₂ / m³) at and below which the remineralisation of
+  organic waste takes no O₂, the fraction of its demand taken rising linearly to all of it at twice the limit,
+  or `nothing` for no limit. The remineralisation itself is not changed. With nitrate and ammonium nutrients
+  ([`NitrateAmmonia`](@ref)) the O₂ taken by nitrification is not reduced. With a limit of 5 the ramp is MARBL's
+  (`parm_o2_min = parm_o2_min_delta = 5`)
 """
 struct Oxygen{FT, L}
        production_oxygen_carbon_ratio :: FT

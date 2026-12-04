@@ -29,15 +29,28 @@ end
 """
     IronQuota(FT = Float64; maximum_ratio = 35e-6 * 117, minimum_ratio = 2.7e-6 * 117, saturating_iron = 3e-4)
 
-An Fe:P (mol Fe / mol P) for [`ImplicitProductivity`](@ref) which varies with the dissolved iron `Fe` (mmol Fe / m³),
-as MARBL's Fe:C for growth (`gQfe`):
+An Fe:P (mol Fe / mol P) for the `iron_ratio` of [`ImplicitProductivity`](@ref) which varies with the dissolved
+iron `Fe` (mmol Fe / m³), as MARBL's Fe:C for growth (`gQfe`):
 
     Q = max(minimum_ratio, min(maximum_ratio, maximum_ratio × Fe / saturating_iron))
 
-The defaults are MARBL's small phytoplankton's `gQfe_0` and `gQfe_min` at a C:P of 117, and `gQ_Fe_kFe_thres` × `kFe`.
+The plankton take up only the iron of their solid waste, `Q` times it, which becomes the particulate iron of
+[`SimpleIron`](@ref); the dissolved and particulate organic matter carry no iron. It needs `SimpleIron` with a
+sinking `PFe` class: without that class the particulate iron is lost, and with any other iron nutrient none is
+taken up.
 
-The iron of the solid waste, Q times it, goes into `SimpleIron`'s particulate iron (`PFe`). The dissolved and
-particulate organic matter carry no iron, so the iron of the dissolved waste is never taken up.
+Unlike MARBL, whose particulate iron has the quota of the biomass (`Qfe`, or `Qfe_zoo` for what passes through
+zooplankton), all of the solid waste carries the growth quota.
+
+Keyword Arguments
+=================
+
+- `maximum_ratio`: the ratio at and above `saturating_iron` (mol Fe / mol P); the default is the `gQfe_0` of the
+  small phytoplankton in MARBL's `defaults/settings_latest.yaml`, 35e-6 mol Fe / mol C, at a C:P of 117
+- `minimum_ratio`: the least ratio (mol Fe / mol P); the default is their `gQfe_min`, 2.7e-6 mol Fe / mol C, at a
+  C:P of 117
+- `saturating_iron`: the dissolved iron above which the ratio is at its maximum (mmol Fe / m³); the default is
+  MARBL's `gQ_Fe_kFe_thres` × their `kFe`
 """
 struct IronQuota{FT}
       maximum_ratio :: FT # mol Fe / mol P
@@ -45,7 +58,10 @@ struct IronQuota{FT}
     saturating_iron :: FT # mmol Fe / m³
 end
 
-IronQuota(FT = Float64; maximum_ratio = 35e-6 * 117, minimum_ratio = 2.7e-6 * 117, saturating_iron = 3e-4) =
+IronQuota(FT = Float64;
+          maximum_ratio = 35e-6 * 117,  # mol Fe / mol P
+          minimum_ratio = 2.7e-6 * 117, # mol Fe / mol P
+          saturating_iron = 3e-4) =     # mmol Fe / m³
     IronQuota(convert(FT, maximum_ratio), convert(FT, minimum_ratio), convert(FT, saturating_iron))
 
 convert_iron_ratio(FT, ratio::Number) = convert(FT, ratio)
@@ -59,20 +75,30 @@ convert_iron_ratio(FT, q::IronQuota) =
                              minimum_temperature = -2,
                              saturating_temperature = 4)
 
-A calcium carbonate rain ratio (mol CaCO₃ / mol C) for [`ImplicitProductivity`](@ref) which varies with the
-community's growth limitation `L` and the temperature `T` (°C):
+A calcium carbonate rain ratio (mol CaCO₃ / mol C) for the `rain_ratio` of [`ImplicitProductivity`](@ref) which
+varies with the community's growth limitation `L` and the temperature `T` (°C):
 
     R = maximum_ratio × clamp((T - minimum_temperature) / (saturating_temperature - minimum_temperature), 0, 1) / (1 + (growth_grazing_ratio × L)²)
 
 `L` is the community productivity over its `maximum_community_productivity`, so the light × nutrient limitation.
-`1 / (1 + (growth_grazing_ratio × L)²)` is the small phytoplankton's share of the production after [Dunne2005](@citet),
+`1 / (1 + (growth_grazing_ratio × L)²)` is the small phytoplankton's share of the biomass after [Dunne2005](@citet),
 as in BLING [Galbraith2010](@citep), where the large phytoplankton's is (μ / λ)² / (1 + (μ / λ)²) for growth and
-grazing rates with μ / λ = `growth_grazing_ratio` × `L`. The temperature term is that of MARBL's implicit calcifier,
-with its `CaCO3_temp_thres2` and `CaCO3_temp_thres1`.
+grazing rates with μ / λ = `growth_grazing_ratio` × `L`. The temperature term is that of MARBL's implicit calcifiers.
+The ratio is neither model's calcification, which rises with the growth rate in BLING and falls as nutrients
+limit growth in MARBL: here `R` falls as `L` rises.
 
-It reads the temperature tracer `T`, which the model must carry: it is not among the tracers the biogeochemistry
-requires, since an ocean model which already has `T` (e.g. NumericalEarth's `ocean_simulation`) would be given it
-twice. It also needs calcium carbonate which sinks on its own (e.g. `ImplicitCalciumCarbonate`).
+It reads the temperature tracer `T`, which the model must have and the biogeochemistry does not require. It needs
+an `inorganic_carbon` whose calcium carbonate sinks on its own ([`ImplicitCalciumCarbonate`](@ref) or
+[`ExplicitCalciumCarbonate`](@ref)), which the model's constructor checks.
+
+Keyword Arguments
+=================
+
+- `maximum_ratio`: the ratio where `L` is zero and the temperature does not limit it (mol CaCO₃ / mol C)
+- `growth_grazing_ratio`: μ / λ where `L` is one
+- `minimum_temperature`: the temperature at and below which the ratio is zero (°C; MARBL's `CaCO3_temp_thres2`)
+- `saturating_temperature`: the temperature at and above which the ratio is not limited by it (°C; MARBL's
+  `CaCO3_temp_thres1`)
 """
 struct GrowthDependentRainRatio{FT}
              maximum_ratio :: FT # mol CaCO₃ / mol C
@@ -81,8 +107,11 @@ struct GrowthDependentRainRatio{FT}
     saturating_temperature :: FT # °C
 end
 
-GrowthDependentRainRatio(FT = Float64; maximum_ratio = 0.095, growth_grazing_ratio = 15,
-                         minimum_temperature = -2, saturating_temperature = 4) =
+GrowthDependentRainRatio(FT = Float64;
+                         maximum_ratio = 0.095,        # mol CaCO₃ / mol C
+                         growth_grazing_ratio = 15,
+                         minimum_temperature = -2,     # °C
+                         saturating_temperature = 4) = # °C
     GrowthDependentRainRatio(convert(FT, maximum_ratio), convert(FT, growth_grazing_ratio),
                              convert(FT, minimum_temperature), convert(FT, saturating_temperature))
 
