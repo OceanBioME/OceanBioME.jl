@@ -46,11 +46,11 @@ required_biogeochemical_tracers(npd::NutrientsPlanktonDetritus) =
      required_biogeochemical_tracers(npd.oxygen)...)
 
 required_biogeochemical_auxiliary_fields(npd::NutrientsPlanktonDetritus) =
-    (required_biogeochemical_auxiliary_fields(npd.nutrients)...,
-     required_biogeochemical_auxiliary_fields(npd.plankton)...,
-     required_biogeochemical_auxiliary_fields(npd.detritus)...,
-     required_biogeochemical_auxiliary_fields(npd.inorganic_carbon)...,
-     required_biogeochemical_auxiliary_fields(npd.oxygen)...)
+    Tuple(unique((required_biogeochemical_auxiliary_fields(npd.nutrients)...,
+                  required_biogeochemical_auxiliary_fields(npd.plankton)...,
+                  required_biogeochemical_auxiliary_fields(npd.detritus)...,
+                  required_biogeochemical_auxiliary_fields(npd.inorganic_carbon)...,
+                  required_biogeochemical_auxiliary_fields(npd.oxygen)...)))
 
 update_biogeochemical_state!(model, component, npd::NutrientsPlanktonDetritus) = nothing
 
