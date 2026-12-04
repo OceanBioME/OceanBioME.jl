@@ -65,8 +65,8 @@ community's growth limitation `L` and the temperature `T` (°C):
     R = maximum_ratio × clamp((T - minimum_temperature) / (saturating_temperature - minimum_temperature), 0, 1) / (1 + (growth_grazing_ratio × L)²)
 
 `L` is the community productivity over its `maximum_community_productivity`, so the light × nutrient limitation.
-`1 / (1 + (growth_grazing_ratio × L)²)` is the small phytoplankton's share of the production after Dunne et al. (2005),
-as in BLING (Galbraith et al. 2010), where the large phytoplankton's is (μ / λ)² / (1 + (μ / λ)²) for growth and
+`1 / (1 + (growth_grazing_ratio × L)²)` is the small phytoplankton's share of the production after [Dunne2005](@citet),
+as in BLING [Galbraith2010](@citep), where the large phytoplankton's is (μ / λ)² / (1 + (μ / λ)²) for growth and
 grazing rates with μ / λ = `growth_grazing_ratio` × `L`. The temperature term is that of MARBL's implicit calcifier,
 with its `CaCO3_temp_thres2` and `CaCO3_temp_thres1`.
 

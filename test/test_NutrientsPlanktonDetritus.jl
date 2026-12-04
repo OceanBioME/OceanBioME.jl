@@ -1265,9 +1265,6 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels.InorganicCarbonModels: p
                                           rain_ratio = GrowthDependentRainRatio(),
                                           nutrient_half_saturations = (phosphate = 0.5, iron = 1.2e-4))
 
-        # the temperature is the model's tracer, not one the biogeochemistry requires
-        @test :T ∉ required_biogeochemical_tracers(plankton)
-
         model = implicit_calcium_carbonate_model(; biogeochemistry_kwargs = (; plankton), tracers = (:T, ), kwargs...)
 
         # 2, 0 and -2 °C in the three lit cells
@@ -1409,7 +1406,14 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels.InorganicCarbonModels: p
         @test growth_dependent_rain_ratio(r, 0, 1) ≈ 0.095 / 2
         @test growth_dependent_rain_ratio(r, 0, 4) == 0.095
         @test growth_dependent_rain_ratio(r, 0, 20) == 0.095
-        @test growth_dependent_rain_ratio(r, 1, 20) ≈ 0.095 / (1 + 15^2)
+        @test growth_dependent_rain_ratio(r, 0.1, 20) ≈ 0.095 / 3.25
+        @test growth_dependent_rain_ratio(r, 1, 20) ≈ 0.095 / 226
+        @test growth_dependent_rain_ratio(r, 0.1, 1) ≈ 0.095 / 6.5
+
+        # a `CarbonateSystem`'s calcium carbonate is carried by the detritus at a fixed ratio
+        @test_throws ArgumentError MITgcmDIC(grid; plankton = ImplicitProductivity(; rain_ratio = r,
+                                                                                     nutrient_half_saturations = (phosphate = 0.5, iron = 1.2e-4)),
+                                             light_attenuation)
 
         @test ImplicitProductivity(Float32; rain_ratio = r).rain_ratio isa GrowthDependentRainRatio{Float32}
         @test ImplicitProductivity(Float32).rain_ratio === 0.07f0
@@ -1427,10 +1431,14 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels.InorganicCarbonModels: p
         aux = biogeochemical_auxiliary_fields(model.biogeochemistry)
         α = bgc.plankton.maximum_community_productivity
 
-        ratios = CUDA.@allowscalar map(Nz-2:Nz) do k
+        # the temperature is the model's tracer, not one the biogeochemistry requires
+        @test :T ∉ required_biogeochemical_tracers(model.biogeochemistry)
+
+        # the temperature term is 0, 1/3 and 2/3 in the three cells
+        CUDA.@allowscalar for (k, temperature_term) in zip(Nz-2:Nz, (0, 1/3, 2/3))
             production = primary_production(1, 1, k, grid, bgc.plankton, bgc, model.tracers, aux)
             L = production / bgc.plankton.carbon_ratio / α
-            R = growth_dependent_rain_ratio(bgc.plankton.rain_ratio, L, model.tracers.T[1, 1, k])
+            R = 0.095 * temperature_term / (1 + (15 * L)^2)
 
             formed = biological_calcium_carbonate_precipitation(1, 1, k, grid, bgc.plankton, bgc, model.tracers, aux)
             @test 0 < L < 1
@@ -1441,14 +1449,43 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels.InorganicCarbonModels: p
                     keys(ic.production_partitioning))
 
             @test Π ≈ ic.particulate_fraction * formed rtol = 1e-12
+        end
+    end
 
-            R
+    @testset "growth dependent rain ratio with ExplicitCalciumCarbonate" begin
+        one_cell_grid = RectilinearGrid(architecture; size=(1, 1, 1), extent=(1, 1, 2))
+
+        biogeochemistry = MITgcmDIC(one_cell_grid;
+                                    open_bottom = false,
+                                    plankton = ImplicitProductivity(; rain_ratio = GrowthDependentRainRatio(),
+                                                                      nutrient_half_saturations = (phosphate = 0.5, iron = 1.2e-4)),
+                                    inorganic_carbon = ExplicitCalciumCarbonate(one_cell_grid),
+                                    light_attenuation = PrescribedPhotosyntheticallyActiveRadiation(ConstantField(100)))
+
+        model = NonhydrostaticModel(one_cell_grid; biogeochemistry, advection = nothing,
+                                    auxiliary_fields = (T = ConstantField(15.0), S = ConstantField(35.0)))
+
+        set!(model, Fe = 1e-3, PO₄ = 2, DOP = 0.1, POP = 0.1, DIC = 2000, Alk = 2300, O₂ = 200, CaCO₃ = 3)
+
+        bgc = model.biogeochemistry.underlying_biogeochemistry
+        R = carbon_ratio(bgc.plankton, bgc)
+
+        total_carbon() = CUDA.@allowscalar model.tracers.DIC[1, 1, 1] + model.tracers.CaCO₃[1, 1, 1] +
+                                           R * (model.tracers.DOP[1, 1, 1] + model.tracers.POP[1, 1, 1])
+
+        initial_carbon = total_carbon()
+        initial = get_conservation_values(model.biogeochemistry, model.tracers)
+
+        for _ in 1:100
+            time_step!(model, 100)
         end
 
-        # the temperature term is 0, 1/3 and 2/3 in the three cells
-        @test ratios[1] == 0
-        @test 0 < ratios[2] < 0.095 / 3
-        @test 0 < ratios[3] < 2 * 0.095 / 3
+        final = get_conservation_values(model.biogeochemistry, model.tracers)
+
+        final_CaCO₃ = CUDA.@allowscalar model.tracers.CaCO₃[1, 1, 1]
+        @test final_CaCO₃ > 3
+        @test total_carbon() ≈ initial_carbon rtol = 1e-12
+        @test final.carbon ≈ initial.carbon rtol = 1e-12
     end
 
     @testset "budget with an open bottom, $name rain ratio" for (name, construct_model) in
