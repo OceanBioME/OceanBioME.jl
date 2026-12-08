@@ -19,7 +19,7 @@ A prognostic iron-binding ligand for the `total_ligand` of [`SimpleIron`](@ref),
 
 where `Rₚ` is the remineralisation of the sinking particulate organic matter and `Dₚ` the plankton's dissolved
 waste (both in carbon, mmol C m⁻³ s⁻¹), `U` the plankton's gross iron uptake (mmol Fe m⁻³ s⁻¹; with an
-[`IronQuota`](@ref) the quota times all of their production), `FeL` the ligand-bound iron (mmol m⁻³), `M` the mass
+`IronQuota` the quota times all of their production), `FeL` the ligand-bound iron (mmol m⁻³), `M` the mass
 flux of the sinking particles of [`ParticleScavenging`](@ref) (ng cm⁻² s⁻¹), and `PAR` (W m⁻²) that of the top cell.
 
 It needs `SimpleIron` with `ParticleScavenging`, detritus which sinks implicitly and stores its flux

@@ -88,8 +88,8 @@ The ratio is neither model's calcification, which rises with the growth rate in 
 limit growth in MARBL: here `R` falls as `L` rises.
 
 It reads the temperature tracer `T`, which the model must have and the biogeochemistry does not require. It needs
-an `inorganic_carbon` whose calcium carbonate sinks on its own ([`ImplicitCalciumCarbonate`](@ref) or
-[`ExplicitCalciumCarbonate`](@ref)), which the model's constructor checks.
+an `inorganic_carbon` whose calcium carbonate sinks on its own (`ImplicitCalciumCarbonate` or
+`ExplicitCalciumCarbonate`), which the model's constructor checks.
 
 Keyword Arguments
 =================

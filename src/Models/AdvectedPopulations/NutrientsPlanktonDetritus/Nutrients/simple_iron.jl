@@ -68,8 +68,8 @@ top cell. As in MARBL it counts the organic matter as 3 × 12.01 g per mol C and
 100.09 g mol⁻¹, with the organic matter it carries.
 
 `M` is taken from the implicit sinking fluxes stored with `store_flux = true`: the detritus must be a
-[`Detritus`](@ref) or [`DissolvedParticulate`](@ref) which sinks implicitly and stores its flux, and an
-[`ImplicitCalciumCarbonate`](@ref) must store its flux too.
+[`Detritus`](@ref) or `DissolvedParticulate` which sinks implicitly and stores its flux, and an
+`ImplicitCalciumCarbonate` must store its flux too.
 
 Unlike MARBL, biogenic silica and dust are not counted in `M`, and the default `ligand_stability` of `SimpleIron`
 is 1e5 m³/mmol where MARBL's (`KFeLig1`) is 1e8 m³/mmol.

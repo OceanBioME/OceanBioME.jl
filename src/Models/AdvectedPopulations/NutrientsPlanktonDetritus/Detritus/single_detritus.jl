@@ -26,7 +26,7 @@ Keyword Arguments
 - `remineralisation_rate`: the rate at which detritus is remineralised to inorganic nutrients (1/s);
   with `implicit_sinking` it only sets the default `dissolution_length`
 - `dissolution_length`: the dissolution length scale of detritus (m), a number or a function of
-  `(i, j, k, grid, clock, fields)` such as a [`DepthDependentDissolutionLength`](@ref); only used with
+  `(i, j, k, grid, clock, fields)` such as a `DepthDependentDissolutionLength`; only used with
   `implicit_sinking`
 - `implicit_sinking`: whether the detritus sinks implicitly
 - `store_flux`: with `implicit_sinking`, whether the sinking flux through the bottom face of every cell
