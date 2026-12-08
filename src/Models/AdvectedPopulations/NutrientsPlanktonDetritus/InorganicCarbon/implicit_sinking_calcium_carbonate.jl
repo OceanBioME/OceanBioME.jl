@@ -32,8 +32,9 @@ its `carbon_ratio`. Its production is taken out of the particulate production of
 detritus (in proportion to its `particulate_waste_partitioning`) and it remineralises with the calcium
 carbonate's dissolution like that detritus, so it needs no tracer. That particulate production is negative where
 the plankton's solid waste is less than the hard organic production. With an open bottom its floor flux (the
-ratio times the calcium carbonate floor flux) is left for a sediment along with the floor flux of that detritus
-when it sinks implicitly. With any other detritus there is no hard organic matter.
+ratio times the calcium carbonate floor flux) leaves the domain, and a sediment adds it to the floor fluxes of that
+detritus' particulate classes, whether they sink implicitly or as tracers. With any other detritus there is no hard
+organic matter.
 
 The production is split between the classes of `production_partitioning`, which sink independently with the
 `dissolution_lengths` of the same names (m, numbers or functions `(i, j, k, grid, clock, fields)` as for
