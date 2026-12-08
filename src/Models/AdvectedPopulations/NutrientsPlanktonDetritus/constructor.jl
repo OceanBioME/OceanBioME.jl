@@ -67,6 +67,10 @@ function NutrientsPlanktonDetritus(grid::AbstractGrid{FT};
                                    particles = nothing,
                                    modifiers = nothing) where FT
 
+    NutrientsModels.validate_iron_scavenging(nutrients.iron, detritus, inorganic_carbon)
+    validate_particulate_iron_sinking(nutrients.iron, plankton)
+    validate_rain_ratio(plankton, inorganic_carbon)
+
     underlying_biogeochemistry =
         NutrientsPlanktonDetritus{eltype(grid)}(nutrients,
                                                 plankton,
@@ -90,6 +94,27 @@ function NutrientsPlanktonDetritus(grid::AbstractGrid{FT};
                            sediment,
                            particles,
                            modifiers)
+end
+
+# without a sinking class the iron an `IronQuota` puts in the solid waste would be lost
+validate_particulate_iron_sinking(iron, plankton) = nothing
+
+function validate_particulate_iron_sinking(iron::SimpleIron, ::ImplicitProductivity{<:Any, <:Any, <:Any, <:IronQuota})
+    isnothing(iron.sinking) &&
+        throw(ArgumentError("An `IronQuota` needs `SimpleIron` to have a `sinking` for the particulate iron (class `PFe`)"))
+
+    return nothing
+end
+
+# a `CarbonateSystem`'s calcium carbonate is carried by the detritus at a fixed ratio
+validate_rain_ratio(plankton, inorganic_carbon) = nothing
+
+function validate_rain_ratio(plankton::ImplicitProductivity, ::CarbonateSystem)
+    plankton.rain_ratio isa GrowthDependentRainRatio &&
+        throw(ArgumentError("A `GrowthDependentRainRatio` needs calcium carbonate which sinks on its own " *
+                            "(`ImplicitCalciumCarbonate` or `ExplicitCalciumCarbonate`), not a `CarbonateSystem`"))
+
+    return nothing
 end
 
 const default_light = TwoBandPhotosyntheticallyActiveRadiation
@@ -143,7 +168,8 @@ ImplicitBiology(grid::AbstractGrid{FT};
     NutrientsPlanktonDetritus(grid; nutrients, plankton, detritus, inorganic_carbon, light_attenuation, kwargs...)
 
 """
-    NPZD(grid; limiting_nutrients = (:nitrate,), open_bottom = true, kwargs...)
+    NPZD(grid; limiting_nutrients = (:nitrate,), open_bottom = true,
+               implicit_sinking = false, store_flux = false, kwargs...)
 
 Construct the `NPZD` (Nutrient-Phytoplankton-Zooplankton-Detritus) preset of the
 [`NutrientsPlanktonDetritus`](@ref) framework. It couples the [`Nutrients`](@ref) selected by
@@ -157,18 +183,22 @@ Keyword Arguments
 - `grid`: (required) the geometry to build the model on
 - `limiting_nutrients`: a tuple of the nutrients that limit growth, drawn from `:nitrate` (or
   `:ammonia` to split nitrogen into `NO₃`/`NH₄`), `:phosphate`, and `:iron`
-- `open_bottom`: whether detritus can sink out of the bottom of the domain
+- `open_bottom`: whether detritus and phytoplankton can sink out of the bottom of the domain
+- `implicit_sinking`, `store_flux`: passed to the default `detritus` (see [`Detritus`](@ref))
 - `surface_PAR`: the surface photosynthetically active radiation passed to the default light model
 - any other keyword argument is forwarded to [`NutrientsPlanktonDetritus`](@ref)
 """
 NPZD(grid::AbstractGrid{FT};
      limiting_nutrients = (:nitrate, ),
      open_bottom = true,
+     implicit_sinking = false,
+     store_flux = false,
      nutrients = Nutrients(:ammonia in limiting_nutrients ? NitrateAmmonia{FT}() : N,
                            :phosphate in limiting_nutrients ? PO₄ : nothing,
                            :iron in limiting_nutrients ? Fe : nothing,
                            nothing),
      plankton = PhytoZoo(grid;
+                         open_bottom,
                          nutrient_half_saturations = (nitrate = 2.3868,                     # mmol N/m³
                                                       ammonia = 0.001,                   # mmol N/m³
                                                       iron = 2e-4)[limiting_nutrients], # mmol Fe / m³
@@ -187,14 +217,15 @@ NPZD(grid::AbstractGrid{FT};
                          maximum_grazing_rate = 2.1522 / day,
                          light_limitation = PlanktonModels.AnalyticalLightLimitation(),
                          light_half_saturation = (0.6989/day)/(0.1953/day)),
-     detritus = Detritus(grid; open_bottom),
+     detritus = Detritus(grid; open_bottom, implicit_sinking, store_flux),
      surface_PAR = default_surface_PAR,
      light_attenuation = default_light(grid, surface_PAR),
      kwargs...) where FT =
     NutrientsPlanktonDetritus(grid; nutrients, plankton, detritus, light_attenuation, kwargs...)
 
 """
-    LOBSTER(grid; limiting_nutrients = (:nitrate, :ammonia), open_bottom = true, kwargs...)
+    LOBSTER(grid; limiting_nutrients = (:nitrate, :ammonia), open_bottom = true,
+                  implicit_sinking = false, store_flux = false, kwargs...)
 
 Construct the [LOBSTER](@ref) preset of the [`NutrientsPlanktonDetritus`](@ref) framework. By
 default it splits nitrogen into nitrate (`NO₃`) and ammonia (`NH₄`) via [`NitrateAmmonia`](@ref),
@@ -210,6 +241,7 @@ Keyword Arguments
 - `limiting_nutrients`: a tuple of the nutrients that limit growth, drawn from `:nitrate`, `:ammonia`,
   `:phosphate`, and `:iron`
 - `open_bottom`: whether detritus can sink out of the bottom of the domain
+- `implicit_sinking`, `store_flux`: passed to the default `detritus` (see [`DissolvedParticulate`](@ref))
 - `surface_PAR`: the surface photosynthetically active radiation passed to the default light model
 - any other keyword argument is forwarded to [`NutrientsPlanktonDetritus`](@ref) (e.g.
   `inorganic_carbon`, `oxygen`)
@@ -217,6 +249,8 @@ Keyword Arguments
 LOBSTER(grid::AbstractGrid{FT};
         limiting_nutrients = (:nitrate, :ammonia),
         open_bottom = true,
+        implicit_sinking = false,
+        store_flux = false,
         nutrients = Nutrients(:ammonia in limiting_nutrients ? NitrateAmmonia{FT}() : N,
                               :phosphate in limiting_nutrients ? PO₄ : nothing,
                               :iron in limiting_nutrients ? Fe : nothing,
@@ -225,14 +259,14 @@ LOBSTER(grid::AbstractGrid{FT};
                             nutrient_half_saturations = (nitrate = 0.7,                     # mmol N/m³
                                                          ammonia = 0.001,                   # mmol N/m³
                                                          iron = 2e-4)[limiting_nutrients]), # mmol Fe / m³
-        detritus = DissolvedParticulate(grid; open_bottom),
+        detritus = DissolvedParticulate(grid; open_bottom, implicit_sinking, store_flux),
         surface_PAR = default_surface_PAR,
         light_attenuation = default_light(grid, surface_PAR),
         kwargs...) where FT =
     NutrientsPlanktonDetritus(grid; nutrients, plankton, detritus, light_attenuation, kwargs...)
 
 """
-    MITgcmDIC(grid; open_bottom = true, kwargs...)
+    MITgcmDIC(grid; open_bottom = true, implicit_sinking = false, store_flux = false, kwargs...)
 
 Construct a [`NutrientsPlanktonDetritus`](@ref) preset matching the MITgcm DIC package
 (Dutkiewicz et al., 2005). It tracks phosphate (`PO₄`), dissolved organic phosphorus (`DOP`),
@@ -250,12 +284,15 @@ Keyword Arguments
 
 - `grid`: (required) the geometry to build the model on
 - `open_bottom`: whether detritus can sink out of the bottom of the domain
+- `implicit_sinking`, `store_flux`: passed to the default `detritus` (see [`DissolvedParticulate`](@ref))
 - `surface_PAR`: the surface photosynthetically active radiation passed to the default light model
 - any other keyword argument is forwarded to [`NutrientsPlanktonDetritus`](@ref) (e.g. `nutrients`,
   `plankton`, `detritus`, `oxygen`, `light_attenuation`)
 """
 MITgcmDIC(grid::AbstractGrid{FT};
           open_bottom = true,
+          implicit_sinking = false,
+          store_flux = false,
           nutrients = Nutrients(nothing, PO₄, SimpleIron{FT}(), nothing),
           plankton = ImplicitProductivity(FT;
                                           maximum_community_productivity = 2 / (360 * day),  # mmol P / m³ / s
@@ -273,7 +310,7 @@ MITgcmDIC(grid::AbstractGrid{FT};
                                           particulate_remineralisation_rate = 0.03 / day,
                                           dissolved_fraction_of_remineralisation = 0.0,
                                           sinking_speeds = 10 / day,
-                                          open_bottom),
+                                          open_bottom, implicit_sinking, store_flux),
           inorganic_carbon = CarbonateSystem(),
           oxygen = Oxygen(FT;
                           production_oxygen_carbon_ratio = 170 / 117,     # |R_OP / R_CP|

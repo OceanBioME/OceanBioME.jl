@@ -1,6 +1,6 @@
 module NutrientsModels 
 
-export Nutrients, SingleTracerNutrient, NitrateAmmonia, SimpleIron, N, PO₄, Fe, Si
+export Nutrients, SingleTracerNutrient, NitrateAmmonia, SimpleIron, ParticleScavenging, PrognosticLigand, N, PO₄, Fe, Si
 
 using Adapt
 
@@ -14,15 +14,31 @@ using ..NutrientsPlanktonDetritusModels:
 
 using ..NutrientsPlanktonDetritusModels:
     inorganic_waste,
+    dissolved_waste,
     nutrient_uptake,
     inorganic_nitrogen_waste,
     inorganic_phosphate_waste,
     inorganic_iron_waste,
-    inorganic_silicon_waste
+    inorganic_silicon_waste,
+    sinking_particle_mass_flux,
+    stores_sinking_flux,
+    sinks_implicitly,
+    particulate_iron_production,
+    gross_iron_uptake,
+    particulate_remineralisation
+
+using Oceananigans.Operators: Δzᶜᶜᶜ
+
+using OceanBioME: ImplicitSinking, compute_implicit_sinking!
+
+import OceanBioME: implicit_sinking_production
+
+import ..NutrientsPlanktonDetritusModels: implicit_floor_fluxes
 
 import Oceananigans.Biogeochemistry:
     required_biogeochemical_tracers,
-    required_biogeochemical_auxiliary_fields
+    required_biogeochemical_auxiliary_fields,
+    update_biogeochemical_state!
 
 import Adapt: adapt_structure
 import Base: show, summary
@@ -77,6 +93,7 @@ const NutrientsNPD{FT} = NutrientsPlanktonDetritus{FT, <:Nutrients}
 include("prognosis.jl")
 include("nitrate_ammonia.jl")
 include("simple_iron.jl")
+include("prognostic_ligand.jl")
 include("defaults.jl")
 include("adapt_show_methods.jl")
 

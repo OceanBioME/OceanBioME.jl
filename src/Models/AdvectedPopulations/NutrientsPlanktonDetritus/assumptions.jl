@@ -22,9 +22,40 @@ function nutrient_uptake end
 @inline silicon_ratio(plankton, ::NutrientsPlanktonDetritus{FT}) where FT = zero(FT)
 
 @inline calcium_carbonate_rain_ratio(i, j, k, grid, plankton, bgc, fields) = calcium_carbonate_rain_ratio(plankton, bgc)
+@inline calcium_carbonate_rain_ratio(i, j, k, grid, plankton, bgc, fields, auxiliary_fields) = calcium_carbonate_rain_ratio(i, j, k, grid, plankton, bgc, fields)
 @inline calcium_carbonate_rain_ratio(plankton, ::NutrientsPlanktonDetritus{FT}) where FT = zero(FT)
 
 @inline chlorophyll_ratio(plankton, ::Val) = chlorophyll_ratio(plankton)
+
+# organic matter carried down by the inorganic carbon's particles (the plankton's units per second)
+@inline hard_organic_production(i, j, k, grid, inorganic_carbon, ::NutrientsPlanktonDetritus{FT}, fields, auxiliary_fields) where FT = zero(FT)
+@inline hard_organic_remineralisation(i, j, k, grid, inorganic_carbon, ::NutrientsPlanktonDetritus{FT}, fields, auxiliary_fields) where FT = zero(FT)
+
+# the iron the plankton put into sinking particles (mmol Fe m⁻³ s⁻¹)
+@inline particulate_iron_production(i, j, k, grid, plankton, ::NutrientsPlanktonDetritus{FT}, fields, auxiliary_fields) where FT = zero(FT)
+
+# mmol Fe m⁻³ s⁻¹
+@inline gross_iron_uptake(i, j, k, grid, plankton, bgc, fields, auxiliary_fields) =
+    nutrient_uptake(i, j, k, grid, Val(:Fe), plankton, bgc, fields, auxiliary_fields)
+
+# the remineralisation of the sinking particulate organic matter (the plankton's units per second)
+function particulate_remineralisation end
+
+# the sinking particle mass flux into the top of cell `k` (ng cm⁻² s⁻¹, positive downward)
+@inline sinking_particle_mass_flux(i, j, k, grid, component, ::NutrientsPlanktonDetritus{FT}) where FT = zero(FT)
+
+# mol C / mol CaCO₃ of hard organic matter in the sinking particle mass: none unless the detritus gives it up
+@inline hard_organic_carbon_ratio(inorganic_carbon, detritus) = 0
+stores_sinking_flux(component) = false
+sinks_implicitly(component) = false
+
+# the masses of `compute_scavenging` in MARBL's `marbl_interior_tendency_mod.F90` (cesm2.2)
+const organic_matter_mass_per_carbon = 3 * 12.01 # g / mol C
+const calcium_carbonate_molar_mass   = 100.09    # g / mol
+const nmol_per_cm²_per_mmol_per_m²   = 100       # (nmol cm⁻²) / (mmol m⁻²)
+
+# the total of the stored implicit sinking fluxes (`F[i, j, k]` leaves the bottom of cell `k`) into the top of cell `k`
+@inline sinking_flux_into(i, j, k, flux::NamedTuple) = sum(map(F -> @inbounds(F[i, j, k + 1]), values(flux)))
 
 for (element, symbol) in pairs((nitrogen = :N, phosphate = :PO₄, iron = :Fe, silicon = :Si, carbon = :C))
     inorganic_waste_name  = Symbol(:inorganic_, element, :_waste)
