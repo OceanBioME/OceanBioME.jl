@@ -20,7 +20,7 @@ Like [`CarbonateSystem`](@ref) there is no calcium carbonate tracer, but rather 
 organic detritus the calcium carbonate has its own dissolution length scale: every step, the fraction
 `particulate_fraction` of the calcium carbonate the plankton release (`particulate_calcium_carbonate_production`
 plus `biological_calcium_carbonate_dissolution`, which for plankton with no standing biomass, such as
-[`ImplicitProductivity`](@ref), is the rain ratio × primary production) is sunk down each column and dissolves
+`ImplicitProductivity`, is the rain ratio × primary production) is sunk down each column and dissolves
 over `dissolution_lengths`, returning `DIC` and `2×` that to `Alk`. The rest is returned where it is released,
 whatever the split of the organic waste. The default is MARBL's, where `f_graze_CaCO3_remin = 0.33` of the
 calcium carbonate dissolves where it is grazed.
@@ -28,7 +28,7 @@ calcium carbonate dissolves where it is grazed.
 Like MARBL's hard particulate organic carbon, the sinking calcium carbonate carries organic matter with it:
 `hard_organic_carbon_ratio` (mol C / mol CaCO₃, default MARBL's `parm_hPOC_CaCO3_ratio` of 0.01 g C / g CaCO₃)
 times the calcium carbonate flux through every face (of all the classes), converted to the plankton's units with
-its `carbon_ratio`. Its production is taken out of the particulate production of [`DissolvedParticulate`](@ref)
+its `carbon_ratio`. Its production is taken out of the particulate production of `DissolvedParticulate`
 detritus (in proportion to its `particulate_waste_partitioning`) and it remineralises with the calcium
 carbonate's dissolution like that detritus, so it needs no tracer. That particulate production is negative where
 the plankton's solid waste is less than the hard organic production. With an open bottom its floor flux (the
