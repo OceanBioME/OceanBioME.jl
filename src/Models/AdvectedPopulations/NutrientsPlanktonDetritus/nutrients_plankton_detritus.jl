@@ -46,11 +46,11 @@ required_biogeochemical_tracers(npd::NutrientsPlanktonDetritus) =
      required_biogeochemical_tracers(npd.oxygen)...)
 
 required_biogeochemical_auxiliary_fields(npd::NutrientsPlanktonDetritus) =
-    (required_biogeochemical_auxiliary_fields(npd.nutrients)...,
-     required_biogeochemical_auxiliary_fields(npd.plankton)...,
-     required_biogeochemical_auxiliary_fields(npd.detritus)...,
-     required_biogeochemical_auxiliary_fields(npd.inorganic_carbon)...,
-     required_biogeochemical_auxiliary_fields(npd.oxygen)...)
+    Tuple(unique((required_biogeochemical_auxiliary_fields(npd.nutrients)...,
+                  required_biogeochemical_auxiliary_fields(npd.plankton)...,
+                  required_biogeochemical_auxiliary_fields(npd.detritus)...,
+                  required_biogeochemical_auxiliary_fields(npd.inorganic_carbon)...,
+                  required_biogeochemical_auxiliary_fields(npd.oxygen)...)))
 
 update_biogeochemical_state!(model, component, npd::NutrientsPlanktonDetritus) = nothing
 
@@ -66,10 +66,21 @@ function update_biogeochemical_state!(model, npd::NutrientsPlanktonDetritus)
     update_biogeochemical_state!(model, npd.plankton, npd)
     update_biogeochemical_state!(model, npd.detritus, npd)
     update_biogeochemical_state!(model, npd.inorganic_carbon, npd)
+
+    # the iron's scavenging reads the sinking fluxes stored by the detritus and inorganic carbon above
+    update_biogeochemical_state!(model, npd.nutrients.iron, npd)
+
     update_biogeochemical_state!(model, npd.oxygen, npd)
 
     return nothing
 end
+
+implicit_floor_fluxes(component, npd::NutrientsPlanktonDetritus) = NamedTuple()
+
+implicit_floor_fluxes(npd::NutrientsPlanktonDetritus) =
+    merge(implicit_floor_fluxes(npd.detritus, npd),
+          implicit_floor_fluxes(npd.inorganic_carbon, npd),
+          implicit_floor_fluxes(npd.nutrients.iron, npd))
 
 Adapt.adapt_structure(to, npd::NutrientsPlanktonDetritus{FT}) where FT =
     NutrientsPlanktonDetritus{FT}(adapt(to, npd.nutrients),

@@ -4,9 +4,9 @@ export NutrientsPlanktonDetritus
 
 export LOBSTER, NPZD, ImplicitBiology, MITgcmDIC
 
-export Nutrients, N, PO₄, Si, Fe, NitrateAmmonia, SimpleIron
-export CarbonateSystem, ExplicitCalciumCarbonate
-export Abiotic, ImplicitProductivity, PhytoZoo
+export Nutrients, N, PO₄, Si, Fe, NitrateAmmonia, SimpleIron, ParticleScavenging, PrognosticLigand
+export CarbonateSystem, ExplicitCalciumCarbonate, ImplicitCalciumCarbonate
+export Abiotic, ImplicitProductivity, IronQuota, GrowthDependentRainRatio, PhytoZoo
 export Detritus, DissolvedParticulate, InstantRemineralisationDetritus, CarbonNitrogenDissolvedParticulate
 export Oxygen
 
@@ -22,6 +22,8 @@ import Oceananigans.Biogeochemistry:
     biogeochemical_auxiliary_fields,
     update_biogeochemical_state!,
     biogeochemical_drift_velocity
+
+import OceanBioME.Sediments: implicit_floor_fluxes
 
 # Consider all biogeochemical models to abstract to "Nutrients" (inorganics which can limit)
 # growth, "Plankton" which is all the planktonic biology (typically phyto and zoo, but 

@@ -7,9 +7,9 @@ export NutrientsPlanktonDetritus
 export NPZD, LOBSTER, ImplicitBiology, MITgcmDIC, PISCES, DepthDependantSinkingSpeed, PrescribedLatitude, ModelLatitude, PISCESModel
 
 export N, PO₄, Si, Fe
-export Nutrients, NitrateAmmonia, SimpleIron
-export CarbonateSystem, ExplicitCalciumCarbonate
-export Abiotic, ImplicitProductivity, PhytoZoo
+export Nutrients, NitrateAmmonia, SimpleIron, ParticleScavenging, PrognosticLigand
+export CarbonateSystem, ExplicitCalciumCarbonate, ImplicitCalciumCarbonate
+export Abiotic, ImplicitProductivity, IronQuota, GrowthDependentRainRatio, PhytoZoo
 export Detritus, DissolvedParticulate, InstantRemineralisationDetritus, CarbonNitrogenDissolvedParticulate
 export Oxygen
 

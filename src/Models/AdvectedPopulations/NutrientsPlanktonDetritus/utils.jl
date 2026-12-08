@@ -1,4 +1,5 @@
 import OceanBioME: conserved_tracers
+using OceanBioME: ImplicitSinking
 
 using .InorganicCarbonModels: AbstractInorganicCarbon
 
@@ -113,8 +114,11 @@ for thing in (PhytoZoo, Detritus, DissolvedParticulate)
     end
 end
 
+# calcium carbonate which sinks on its own rather than being carried by the organic detritus
+const SeparateCalciumCarbonate = Union{ExplicitCalciumCarbonate, ImplicitCalciumCarbonate}
+
 @inline organic_carbon_calcium_carbonate_factor(bgc::NPD{FT}) where FT = one(FT) + calcium_carbonate_rain_ratio(bgc.plankton, bgc)
-@inline organic_carbon_calcium_carbonate_factor(bgc::NPD{FT, <:Any, <:Any, <:Any, <:ExplicitCalciumCarbonate}) where FT = one(FT)
+@inline organic_carbon_calcium_carbonate_factor(bgc::NPD{FT, <:Any, <:Any, <:Any, <:SeparateCalciumCarbonate}) where FT = one(FT)
 
 for thing in (PhytoZoo, Detritus)
     @eval begin
@@ -128,7 +132,7 @@ for thing in (PhytoZoo, Detritus)
     end
 end
 
-function group_element_tracers(group::PhytoZoo, bgc::NPD{<:Any, <:Any, <:Any, <:Any, <:ExplicitCalciumCarbonate}, ::Val{:carbon})
+function group_element_tracers(group::PhytoZoo, bgc::NPD{<:Any, <:Any, <:Any, <:Any, <:SeparateCalciumCarbonate}, ::Val{:carbon})
     R = carbon_ratio(bgc.plankton, bgc)
     ρ = calcium_carbonate_rain_ratio(bgc.plankton, bgc)
 
@@ -147,9 +151,14 @@ function group_element_tracers(::DissolvedParticulate{N, M, DN, PN}, bgc, ::Val{
     return NamedTuple{(DN..., PN...)}(ratios)
 end
 
-inorganic_carbon_tracers(::CarbonateSystem{1}, bgc::NPD{FT}, n) where FT =
+function group_element_tracers(::DissolvedParticulate{N, M, DN, PN, <:Any, <:Any, <:ImplicitSinking}, bgc, ::Val{:carbon}) where {N, M, DN, PN}
+    ratio = carbon_ratio(bgc.plankton, bgc)
+    return NamedTuple{DN}(ntuple(_ -> ratio, N))
+end
+
+inorganic_carbon_tracers(::Union{CarbonateSystem{1}, ImplicitCalciumCarbonate{1}}, bgc::NPD{FT}, n) where FT =
     (; DIC = one(FT))
-inorganic_carbon_tracers(::CarbonateSystem, bgc::NPD{FT}, n) where FT =
+inorganic_carbon_tracers(::Union{CarbonateSystem, ImplicitCalciumCarbonate}, bgc::NPD{FT}, n) where FT =
     NamedTuple{(Symbol(:DIC, n), )}((one(FT), ))
 
 inorganic_carbon_tracers(::ExplicitCalciumCarbonate{1}, bgc::NPD{FT}, n) where FT =
@@ -202,11 +211,21 @@ available_nutrients(nutrients) =
 group_element_tracers(::CarbonNitrogenDissolvedParticulate{FT}, bgc, ::Val{:nitrogen}) where FT =
     (; DON = one(FT), sPON = one(FT), bPON = one(FT))
 
+group_element_tracers(::CarbonNitrogenDissolvedParticulate{FT, <:ImplicitSinking}, bgc, ::Val{:nitrogen}) where FT =
+    (; DON = one(FT))
+
 function group_element_tracers(::CarbonNitrogenDissolvedParticulate, bgc::NPD, ::Val{:phosphate})
     R_PN = phosphate_ratio(bgc.plankton, bgc) /
           nitrogen_ratio(bgc.plankton, bgc)
 
     return (; DON = R_PN, sPON = R_PN, bPON = R_PN)
+end
+
+function group_element_tracers(::CarbonNitrogenDissolvedParticulate{<:Any, <:ImplicitSinking}, bgc::NPD, ::Val{:phosphate})
+    R_PN = phosphate_ratio(bgc.plankton, bgc) /
+          nitrogen_ratio(bgc.plankton, bgc)
+
+    return (; DON = R_PN)
 end
 
 function group_element_tracers(::CarbonNitrogenDissolvedParticulate, bgc::NPD, ::Val{:iron})
@@ -216,14 +235,31 @@ function group_element_tracers(::CarbonNitrogenDissolvedParticulate, bgc::NPD, :
     return (; DON = R_FeN, sPON = R_FeN, bPON = R_FeN)
 end
 
+function group_element_tracers(::CarbonNitrogenDissolvedParticulate{<:Any, <:ImplicitSinking}, bgc::NPD, ::Val{:iron})
+    R_FeN = iron_ratio(bgc.plankton, bgc) /
+            nitrogen_ratio(bgc.plankton, bgc)
+
+    return (; DON = R_FeN)
+end
+
 function group_element_tracers(::CarbonNitrogenDissolvedParticulate{FT}, bgc, ::Val{:carbon}) where FT
     particulate_factor = organic_carbon_calcium_carbonate_factor(bgc)
 
     return (; DOC = one(FT), sPOC = particulate_factor, bPOC = particulate_factor)
 end
 
+function group_element_tracers(::CarbonNitrogenDissolvedParticulate{FT, <:ImplicitSinking}, bgc, ::Val{:carbon}) where FT
+    return (; DOC = one(FT))
+end
+
 function group_element_tracers(::CarbonNitrogenDissolvedParticulate, bgc::NPD, ::Val{:oxygen})
     rO = - bgc.oxygen.production_oxygen_carbon_ratio
 
     return (; DOC = rO, sPOC = rO, bPOC = rO)
+end
+
+function group_element_tracers(::CarbonNitrogenDissolvedParticulate{<:Any, <:ImplicitSinking}, bgc::NPD, ::Val{:oxygen})
+    rO = - bgc.oxygen.production_oxygen_carbon_ratio
+
+    return (; DOC = rO)
 end
