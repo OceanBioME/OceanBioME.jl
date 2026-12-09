@@ -65,7 +65,7 @@ function PrescribedAttenuationPhotosyntheticallyActiveRadiation(grid, surface_PA
     field, surface_PAR = PAR_field(grid, surface_PAR, surface_parameters, surface_discrete_form)
 
     if attenuation isa Number
-        attenuation = Forcing(ConstantField(attenuation))
+        attenuation = Forcing(ConstantField(convert(eltype(grid), attenuation)))
     else
         attenuation = Forcing(attenuation; parameters = attenuation_parameters, discrete_form = attenuation_discrete_form)
         attenuation = materialize_forcing(attenuation, field, :PAR, (:PAR, ))
