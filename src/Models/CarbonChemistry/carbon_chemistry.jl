@@ -130,9 +130,9 @@ Two distinct pressures may be given:
                                         lon = zero(DIC),
                                         lat = zero(DIC),
                                         output = Val(:fCO₂),
-                                        boron = convert(typeof(DIC), 0.000232 / 10.811 * S / 1.80655),
-                                        sulfate = convert(typeof(DIC), 0.14 / 96.062 * S / 1.80655),
-                                        fluoride = convert(typeof(DIC), 0.000067 / 18.9984 * S / 1.80655),
+                                        boron = convert(typeof(DIC), 0.000232 / 10.811) * S / convert(typeof(DIC), 1.80655),
+                                        sulfate = convert(typeof(DIC), 0.14 / 96.062) * S / convert(typeof(DIC), 1.80655),
+                                        fluoride = convert(typeof(DIC), 0.000067 / 18.9984) * S / convert(typeof(DIC), 1.80655),
                                         silicate = zero(DIC),
                                         phosphate = zero(DIC),
                                         initial_pH_guess = convert(typeof(DIC), 8)) where FT

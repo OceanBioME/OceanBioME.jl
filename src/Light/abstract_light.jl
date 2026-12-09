@@ -104,7 +104,7 @@ end
     combined = Expr(:block)
     push!(combined.args, :(total = zero(K[1])))
     for n in 1:N
-        push!(combined.args, :(total += @inbounds weight(la, Val($n)) * K[$n]))
+        push!(combined.args, :(total += @inbounds convert(eltype(K), weight(la, Val($n))) * K[$n]))
     end
     push!(combined.args, :(return total))
 
@@ -127,7 +127,7 @@ end
     combined = Expr(:block)
     push!(combined.args, :(total = zero(K[1])))
     for n in 1:N
-        push!(combined.args, :(total += @inbounds weight(la, Val($n)) * K[$n] * (1 - t[$n]) / log(t[$n])))
+        push!(combined.args, :(total += @inbounds convert(eltype(K), weight(la, Val($n))) * K[$n] * (1 - t[$n]) / log(t[$n])))
     end
     push!(combined.args, :(return total))
 
