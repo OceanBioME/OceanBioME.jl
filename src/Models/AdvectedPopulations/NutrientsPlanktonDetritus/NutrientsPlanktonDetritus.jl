@@ -9,6 +9,7 @@ export CarbonateSystem, ExplicitCalciumCarbonate, ImplicitCalciumCarbonate
 export Abiotic, ImplicitProductivity, IronQuota, GrowthDependentRainRatio, PhytoZoo
 export Detritus, DissolvedParticulate, InstantRemineralisationDetritus, CarbonNitrogenDissolvedParticulate
 export Oxygen
+export BurialSediment, burial_diagnostics
 
 using Adapt
 using Oceananigans.Grids: AbstractGrid
@@ -57,5 +58,6 @@ using .OxygenModels
 
 include("constructor.jl")
 include("utils.jl")
+include("burial_sediment.jl")
 
 end # module
