@@ -53,7 +53,9 @@ end
     μN = 1 - Nₘ / N
     μC = 1 - Cₘ / C
 
-    return f * min(μC, max(μN, μNH₄))
+    # μC and μN are fractions of the maximum rate f (1/day), but μNH₄ is already a rate (1/day),
+    # so it is capped by f rather than scaled by it (Fossberg et al., 2018, appendix)
+    return min(f * μC, max(f * μN, min(f, μNH₄)))
 end
 
 @inline function nitrate_uptake(kelp, N, NO₃, u, v, w)
