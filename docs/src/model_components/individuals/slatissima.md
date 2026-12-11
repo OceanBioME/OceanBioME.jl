@@ -236,4 +236,4 @@ particles = SugarKelpParticles(10; grid, diagnostics = (:growth, :erosion, :phot
 | `carbon_exudation_fraction` | ``E`` | - |
 | `nitrogen_exudation` | ``E_N`` | gN / dm² / day |
 
-Each is evaluated from the same state as the tendencies of a time step, so the stored values are the rates that produced the most recent step (and are zero before the first step).
+Each is stored as the tendencies of a time step are computed, so the stored values are the rates that produced the most recent step (and are zero before the first step).

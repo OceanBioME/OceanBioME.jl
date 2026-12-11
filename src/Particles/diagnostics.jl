@@ -24,36 +24,35 @@ end
 validate_diagnostics(diagnostics, biogeochemistry, particle_fields) =
     throw(ArgumentError("diagnostics must be (), :all, or a tuple of Symbols, got $(repr(diagnostics))"))
 
-function compute_particle_diagnostics!(particles::BiogeochemicalParticles{N}, model) where N
-    diagnostics = particles.diagnostics
+"""
+    ParticleDiagnostics(diagnostics, n)
 
-    isempty(diagnostics) && return nothing
+Where the terms of particle `n`'s tendencies are stored while they are computed: passed to
+`particle_tendency` by the tendency kernel. `store_diagnostic!` writes a term into it if that
+term was selected, and does nothing otherwise (or when the sink is `nothing`).
+"""
+struct ParticleDiagnostics{D}
+    diagnostics :: D
+    n :: Int
+end
 
-    dev = device(architecture(model))
+@inline store_diagnostic!(::Nothing, name, value) = nothing
 
-    workgroup = min(N, 256)
-    worksize = N
-
-    diagnostic_kernel! = _diagnostic_kernel!(dev, workgroup, worksize)
-
-    for name in keys(diagnostics)
-        diagnostic_kernel!(Val(name), particles, model.grid, fields(model), model.clock, diagnostics[name])
-    end
-
+@inline function store_diagnostic!(sink::ParticleDiagnostics{<:NamedTuple{names}}, ::Val{name}, value) where {names, name}
+    # `name in names` is known at compile time, so unselected terms cost nothing
+    name in names && (@inbounds sink.diagnostics[name][sink.n] = value)
     return nothing
 end
 
-@kernel function _diagnostic_kernel!(val_name, particles, grid, fields, clock, diagnostic)
-    n = @index(Global)
+"""
+    particle_tendency(biogeochemistry, val_name, diagnostics, t, particle_field_values..., tracer_values...)
 
-    t = clock.time
+The tendency of particle field `val_name`, as `biogeochemistry(val_name, t, ...)` returns it,
+storing the terms it computes along the way into `diagnostics` with `store_diagnostic!`.
+`diagnostics` is a `ParticleDiagnostics`, or `nothing` when nothing is stored.
 
-    field_names = required_particle_fields(particles)
-    Nf = length(field_names)
-
-    field_values = ntuple(nf->particles.fields[nf][n], Val(Nf))
-
-    tracer_values = extract_tracer_values(val_name, particles.field_interpolation, particles, grid, fields, n)
-
-    @inbounds diagnostic[n] = particles.biogeochemistry(val_name, t, field_values..., tracer_values...)
-end
+Defaults to `biogeochemistry(val_name, t, ...)`, which stores nothing; a biogeochemistry that
+lists `particle_diagnostics` must extend it to store them.
+"""
+@inline particle_tendency(biogeochemistry, val_name, diagnostics, t, args...) =
+    biogeochemistry(val_name, t, args...)

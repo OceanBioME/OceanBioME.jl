@@ -1,42 +1,57 @@
-@inline function (kelp::SugarKelp)(::Val{:A}, t, A, N, C, u, v, w, T, NO₃, NH₄, PAR)
-    μ = growth(kelp, t, A, N, C, T, NH₄, u, v, w)
+# The particle field tendencies, storing their terms into `diagnostics` (a `ParticleDiagnostics`,
+# or `nothing`) as they are computed; see `particle_diagnostics(::SugarKelp)` for the names.
+# Each term is stored in one place only: the terms of the growth rate when the tendency of A
+# computes it, and the uptake, exudation, photosynthesis and respiration in those of N and C.
+@inline (kelp::SugarKelp)(val_name::Union{Val{:A}, Val{:N}, Val{:C}}, t, A, N, C, u, v, w, T, NO₃, NH₄, PAR) =
+    particle_tendency(kelp, val_name, nothing, t, A, N, C, u, v, w, T, NO₃, NH₄, PAR)
+
+@inline function particle_tendency(kelp::SugarKelp, ::Val{:A}, diagnostics, t, A, N, C, u, v, w, T, NO₃, NH₄, PAR)
+    μ = growth(kelp, t, A, N, C, T, NH₄, u, v, w, diagnostics)
 
     ν = erosion(kelp, t, A, N, C, T)
+    store_diagnostic!(diagnostics, Val(:erosion), ν)
 
     return A * (μ - ν) / day
 end
 
-@inline function (kelp::SugarKelp)(::Val{:N}, t, A, N, C, u, v, w, T, NO₃, NH₄, PAR)
+@inline function particle_tendency(kelp::SugarKelp, ::Val{:N}, diagnostics, t, A, N, C, u, v, w, T, NO₃, NH₄, PAR)
     kₐ = kelp.structural_dry_weight_per_area
     Nₛ = kelp.structural_nitrogen
 
-    J = nitrate_uptake(kelp, N, NO₃, u, v, w) +
-        ammonia_uptake(kelp, t, A, N, C, T, NH₄, u, v, w)
+    J_NO₃ = nitrate_uptake(kelp, N, NO₃, u, v, w)
+    store_diagnostic!(diagnostics, Val(:nitrate_uptake), J_NO₃)
+
+    J_NH₄ = ammonia_uptake(kelp, t, A, N, C, T, NH₄, u, v, w)
+    store_diagnostic!(diagnostics, Val(:ammonia_uptake), J_NH₄)
 
     e = nitrogen_exudate(kelp, C, T, PAR)
+    store_diagnostic!(diagnostics, Val(:nitrogen_exudation), e)
 
     μ = growth(kelp, t, A, N, C, T, NH₄, u, v, w)
-    
-    return ((J - e) / kₐ - μ * (N + Nₛ)) / day
+
+    return ((J_NO₃ + J_NH₄ - e) / kₐ - μ * (N + Nₛ)) / day
 end
 
-@inline function (kelp::SugarKelp)(::Val{:C}, t, A, N, C, u, v, w, T, NO₃, NH₄, PAR)
+@inline function particle_tendency(kelp::SugarKelp, ::Val{:C}, diagnostics, t, A, N, C, u, v, w, T, NO₃, NH₄, PAR)
     kₐ = kelp.structural_dry_weight_per_area
     Cₛ = kelp.structural_carbon
 
     P = photosynthesis(kelp, T, PAR)
+    store_diagnostic!(diagnostics, Val(:photosynthesis), P)
 
     μ = growth(kelp, t, A, N, C, T, NH₄, u, v, w)
 
     R = respiration(kelp, t, A, N, C, T, NO₃, NH₄, u, v, w, μ)
+    store_diagnostic!(diagnostics, Val(:respiration), R)
 
     e = specific_carbon_exudate(kelp, C)
+    store_diagnostic!(diagnostics, Val(:carbon_exudation_fraction), e)
 
     return ((P * (1 - e) - R) / kₐ - μ * (C + Cₛ)) / day
 end
 
-@inline function growth(kelp, t, A, N, C, T, NH₄, u, v, w)
-    f = base_growth_limitation(kelp, t, A, N, C, T)
+@inline function growth(kelp, t, A, N, C, T, NH₄, u, v, w, diagnostics = nothing)
+    f = base_growth_limitation(kelp, t, A, N, C, T, diagnostics)
 
     # potential ammonia based_growth
     kₐ = kelp.structural_dry_weight_per_area
@@ -45,7 +60,7 @@ end
     Nₘ = kelp.minimum_nitrogen_reserve
     Cₘ = kelp.minimum_carbon_reserve
     
-    j̃_NH₄ = potential_ammonia_uptake(kelp, NH₄, u, v, w)
+    j̃_NH₄ = potential_ammonia_uptake(kelp, NH₄, u, v, w, diagnostics)
     
     μNH₄ = j̃_NH₄ / kₐ / (N + Nₛ)
     
@@ -55,7 +70,14 @@ end
 
     # μC and μN are fractions of the maximum rate f (1/day), but μNH₄ is already a rate (1/day),
     # so it is capped by f rather than scaled by it (Fossberg et al., 2018, appendix)
-    return min(f * μC, max(f * μN, min(f, μNH₄)))
+    μ = min(f * μC, max(f * μN, min(f, μNH₄)))
+
+    store_diagnostic!(diagnostics, Val(:carbon_limited_growth), μC)
+    store_diagnostic!(diagnostics, Val(:nitrogen_reserve_limited_growth), μN)
+    store_diagnostic!(diagnostics, Val(:ammonia_limited_growth), μNH₄)
+    store_diagnostic!(diagnostics, Val(:growth), μ)
+
+    return μ
 end
 
 @inline function nitrate_uptake(kelp, N, NO₃, u, v, w)
@@ -82,11 +104,12 @@ end
     return min(j̃_NH₄, μ * kₐ * (N + Nₛ))
 end
 
-@inline function potential_ammonia_uptake(kelp, NH₄, u, v, w)
+@inline function potential_ammonia_uptake(kelp, NH₄, u, v, w, diagnostics = nothing)
     J_max_NH₄ = kelp.maximum_ammonia_uptake
     k_NH₄ = kelp.ammonia_half_saturation
     
     fᶜ = current_factor(kelp, u, v, w)
+    store_diagnostic!(diagnostics, Val(:current_factor), fᶜ)
 
     return J_max_NH₄ * fᶜ * NH₄ / (k_NH₄ + NH₄)
 end
@@ -193,10 +216,14 @@ end
     return f₁ * (1 - exp(-U / f₃)) + f₂
 end
 
-@inline function base_growth_limitation(kelp, t, A, N, C, T)
+@inline function base_growth_limitation(kelp, t, A, N, C, T, diagnostics = nothing)
     fₜ = kelp.temperature_limit(T)
     fₐ = area_limitation(kelp, A)
     fₚ = seasonal_limitation(kelp, t)
+
+    store_diagnostic!(diagnostics, Val(:temperature_limitation), fₜ)
+    store_diagnostic!(diagnostics, Val(:area_limitation), fₐ)
+    store_diagnostic!(diagnostics, Val(:seasonal_limitation), fₚ)
 
     return fₜ * fₐ * fₚ
 end

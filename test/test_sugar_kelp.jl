@@ -110,7 +110,7 @@ using OceanBioME.Models.SugarKelpModel: growth, base_growth_limitation, potentia
     @test growth(kelp, t, A, N, C, T, NH₄, u, v, w) == 0
 end
 
-using OceanBioME.Particles: particle_diagnostics, compute_particle_tendencies!, compute_particle_diagnostics!
+using OceanBioME.Particles: particle_diagnostics, compute_particle_tendencies!
 
 @testset "SLatissima diagnostics" begin
     grid = RectilinearGrid(architecture; size=(1, 1, 1), extent=(1, 1, 1))
@@ -150,9 +150,8 @@ using OceanBioME.Particles: particle_diagnostics, compute_particle_tendencies!, 
     @test all(map(d -> any(!iszero, on_architecture(CPU(), d)), values(filled)))
     @test all(iszero, on_architecture(CPU(), particles.diagnostics.nitrogen_exudation))
 
-    # and, from the same state, the terms rebuild the tendencies
+    # and, computed with them, the terms rebuild the tendencies
     compute_particle_tendencies!(particles, model)
-    compute_particle_diagnostics!(particles, model)
 
     G = map(g -> on_architecture(CPU(), g), particles.timestepper.tendencies)
     d = map(x -> on_architecture(CPU(), x), particles.diagnostics)

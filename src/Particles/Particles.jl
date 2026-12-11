@@ -52,9 +52,9 @@ function coupled_tracers end
     particle_diagnostics(biogeochemistry)
 
 Names of the diagnostics that `biogeochemistry` can compute for each particle.
-A biogeochemistry that provides a diagnostic `name` must also define the method
-`biogeochemistry(Val(name), t, particle_field_values..., tracer_values...)`,
-with the same arguments as its tendencies. Defaults to none.
+A biogeochemistry that provides diagnostics stores them while it computes its
+tendencies, by extending `particle_tendency` and calling `store_diagnostic!`
+for each. Defaults to none.
 """
 @inline particle_diagnostics(biogeochemistry) = ()
 
@@ -66,8 +66,8 @@ with the same arguments as its tendencies. Defaults to none.
 include("atomic_operations.jl")
 include("advection.jl")
 include("tracer_interpolation.jl")
-include("tendencies.jl")
 include("diagnostics.jl")
+include("tendencies.jl")
 include("time_stepping.jl")
 include("update_tracer_tendencies.jl")
 include("set.jl")
@@ -95,9 +95,8 @@ Particles can also have a `scalefactor` which scales their tracer interaction
 for each particle (in `particles.diagnostics`) and write with the particle output.
 It can be `()` (the default: none are stored), `:all` (every one listed by
 `particle_diagnostics(biogeochemistry)`), or a tuple of names from that list.
-Diagnostics are evaluated from the same state as the tendencies of each step,
-so they are the rates that produced the latest step; they are zero before the
-first step.
+Diagnostics are stored as the tendencies of each step are computed, so they
+are the rates that produced the latest step; they are zero before the first step.
 """
 function BiogeochemicalParticles(number;
                                  grid::AbstractGrid{FT},
@@ -192,7 +191,6 @@ end
     particles = bgc.particles
     Δt = model.clock.last_stage_Δt
 
-    compute_particle_diagnostics!(particles, model)
     time_step_particle_fields!(particles.timestepper, particles, model, Δt)
     update_particle_state!(particles, model, Δt)
 

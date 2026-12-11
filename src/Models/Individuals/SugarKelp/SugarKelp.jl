@@ -23,9 +23,9 @@ using Oceananigans.Grids: AbstractGrid
 using Oceananigans.Units
 
 using OceanBioME: NewtonRaphsonSolver
-using OceanBioME.Particles: BiogeochemicalParticles
+using OceanBioME.Particles: BiogeochemicalParticles, store_diagnostic!
 
-import OceanBioME.Particles: required_particle_fields, required_tracers, coupled_tracers, particle_diagnostics
+import OceanBioME.Particles: required_particle_fields, required_tracers, coupled_tracers, particle_diagnostics, particle_tendency
 
 """
     SugarKelp
