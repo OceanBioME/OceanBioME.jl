@@ -209,3 +209,31 @@ and carbon:
 ```math
 C_\text{total} = Ak_A(C + C_\text{struct}).
 ```
+
+## Diagnosing the growth terms
+
+The intermediate terms of the equations above can be stored for each individual, and are then written with the particles by an output writer (e.g. `JLD2Writer(model, (; particles); ...)`). They are not stored by default; pass `diagnostics = :all` to keep every term, or a tuple of the names below to keep only some:
+
+```julia
+particles = SugarKelpParticles(10; grid, diagnostics = (:growth, :erosion, :photosynthesis))
+```
+
+| Name | Symbol | Units |
+|:-----|:------:|:-----:|
+| `growth` | ``\mu`` | 1 / day |
+| `erosion` | ``\nu`` | 1 / day |
+| `temperature_limitation` | ``f_\text{temp}`` | - |
+| `area_limitation` | ``f_\text{area}`` | as ``m_1``, ``m_2`` |
+| `seasonal_limitation` | ``f_\text{seasonal}`` | - |
+| `carbon_limited_growth` | ``\mu_c`` | - |
+| `nitrogen_reserve_limited_growth` | ``\mu_{NO_3}`` | - |
+| `ammonia_limited_growth` | ``\mu_{NH_4}`` | 1 / day |
+| `current_factor` | ``f_c`` | - |
+| `nitrate_uptake` | ``J_{NO_3}`` | gN / dm² / day |
+| `ammonia_uptake` | ``J_{NH_4}`` | gN / dm² / day |
+| `photosynthesis` | ``P`` | gC / dm² / day |
+| `respiration` | ``R`` | gC / dm² / day |
+| `carbon_exudation_fraction` | ``E`` | - |
+| `nitrogen_exudation` | ``E_N`` | gN / dm² / day |
+
+Each is evaluated from the same state as the tendencies of a time step, so the stored values are the rates that produced the most recent step (and are zero before the first step).

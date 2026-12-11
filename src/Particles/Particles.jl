@@ -22,10 +22,11 @@ import Adapt: adapt_structure
 
 abstract type AbstractBiogeochemicalParticles end
 
-struct BiogeochemicalParticles{N, B, A, F, T, I, S, X, Y, Z} <: AbstractBiogeochemicalParticles
+struct BiogeochemicalParticles{N, B, A, F, D, T, I, S, X, Y, Z} <: AbstractBiogeochemicalParticles
       biogeochemistry :: B
             advection :: A
                fields :: F
+          diagnostics :: D
           timestepper :: T
   field_interpolation :: I
          scalefactors :: S
@@ -34,11 +35,11 @@ struct BiogeochemicalParticles{N, B, A, F, T, I, S, X, Y, Z} <: AbstractBiogeoch
                     z :: Z
 
     BiogeochemicalParticles(number, biogeochemistry::B, advection::A,
-                                    fields::F, timestepper::T,
+                                    fields::F, diagnostics::D, timestepper::T,
                                     field_interpolation::I, scalefactors::S,
-                                    x::X, y::Y, z::Z) where {B, A, F, T, I, S, X, Y, Z} =
-        new{number, B, A, F, T, I, S, X, Y, Z}(biogeochemistry, advection, fields, timestepper,
-                                               field_interpolation, scalefactors, x, y, z)
+                                    x::X, y::Y, z::Z) where {B, A, F, D, T, I, S, X, Y, Z} =
+        new{number, B, A, F, D, T, I, S, X, Y, Z}(biogeochemistry, advection, fields, diagnostics, timestepper,
+                                                  field_interpolation, scalefactors, x, y, z)
 end
 
 architecture(p::BiogeochemicalParticles) = architecture(p.x)
@@ -47,14 +48,26 @@ function required_particle_fields end
 function required_tracers end
 function coupled_tracers end
 
+"""
+    particle_diagnostics(biogeochemistry)
+
+Names of the diagnostics that `biogeochemistry` can compute for each particle.
+A biogeochemistry that provides a diagnostic `name` must also define the method
+`biogeochemistry(Val(name), t, particle_field_values..., tracer_values...)`,
+with the same arguments as its tendencies. Defaults to none.
+"""
+@inline particle_diagnostics(biogeochemistry) = ()
+
 @inline required_particle_fields(p::BiogeochemicalParticles) = required_particle_fields(p.biogeochemistry)
 @inline required_tracers(p::BiogeochemicalParticles) = required_tracers(p.biogeochemistry)
 @inline coupled_tracers(p::BiogeochemicalParticles) = coupled_tracers(p.biogeochemistry)
+@inline particle_diagnostics(p::BiogeochemicalParticles) = keys(p.diagnostics)
 
 include("atomic_operations.jl")
 include("advection.jl")
 include("tracer_interpolation.jl")
 include("tendencies.jl")
+include("diagnostics.jl")
 include("time_stepping.jl")
 include("update_tracer_tendencies.jl")
 include("set.jl")
@@ -66,7 +79,8 @@ include("set.jl")
                             advection = LagrangianAdvection(),
                             timestepper = ForwardEuler,
                             field_interpolation = NearestPoint(),
-                            scalefactors = ones(number))
+                            scalefactors = ones(number),
+                            diagnostics = ())
 
 Creates `number` particles with `biogeochemistry` on `grid`, advected by
 `advection` which defaults to `LagrangianAdvection` (i.e. they comove with
@@ -76,6 +90,14 @@ the nearest center point and taking up/depositing in the same.
 
 Particles can also have a `scalefactor` which scales their tracer interaction
 (e.g. to mimic the particle representing multiple particles).
+
+`diagnostics` selects intermediate quantities of the biogeochemistry to store
+for each particle (in `particles.diagnostics`) and write with the particle output.
+It can be `()` (the default: none are stored), `:all` (every one listed by
+`particle_diagnostics(biogeochemistry)`), or a tuple of names from that list.
+Diagnostics are evaluated from the same state as the tendencies of each step,
+so they are the rates that produced the latest step; they are zero before the
+first step.
 """
 function BiogeochemicalParticles(number;
                                  grid::AbstractGrid{FT},
@@ -83,13 +105,18 @@ function BiogeochemicalParticles(number;
                                  advection = LagrangianAdvection(),
                                  timestepper = ForwardEuler,
                                  field_interpolation = NearestPoint(),
-                                 scalefactors = ones(number)) where FT
+                                 scalefactors = ones(number),
+                                 diagnostics = ()) where FT
 
     arch = architecture(grid)
 
     particle_fields = required_particle_fields(biogeochemistry)
 
     fields = NamedTuple{particle_fields}(ntuple(n->on_architecture(arch, zeros(FT, number)), Val(length(particle_fields))))
+
+    diagnostic_names = validate_diagnostics(diagnostics, biogeochemistry, particle_fields)
+
+    diagnostics = NamedTuple{diagnostic_names}(ntuple(n->on_architecture(arch, zeros(FT, number)), Val(length(diagnostic_names))))
 
     x = on_architecture(arch, zeros(FT, number))
     y = on_architecture(arch, zeros(FT, number))
@@ -103,6 +130,7 @@ function BiogeochemicalParticles(number;
                                    biogeochemistry,
                                    advection,
                                    fields,
+                                   diagnostics,
                                    timestepper,
                                    field_interpolation,
                                    scalefactors,
@@ -113,6 +141,7 @@ Adapt.adapt_structure(to, p::BiogeochemicalParticles{N}) where N =
     BiogeochemicalParticles(N, adapt(to, p.biogeochemistry),
                                nothing,
                                adapt(to, p.fields),
+                               adapt(to, p.diagnostics),
                                nothing,
                                adapt(to, p.field_interpolation),
                                adapt(to, p.scalefactors),
@@ -163,6 +192,7 @@ end
     particles = bgc.particles
     Δt = model.clock.last_stage_Δt
 
+    compute_particle_diagnostics!(particles, model)
     time_step_particle_fields!(particles.timestepper, particles, model, Δt)
     update_particle_state!(particles, model, Δt)
 
@@ -182,13 +212,18 @@ function Base.show(io::IO, particles::BiogeochemicalParticles)
     properties = required_particle_fields(particles)
     tracers = coupled_tracers(particles)
 
+    diagnostics = particle_diagnostics(particles)
+
     print(io, summary(particles), ":", "\n",
-        "├── fields: ", properties, "\n",
-        "└── coupled tracers: ", tracers, "\n")
+        "├── fields: ", properties, "\n")
+
+    isempty(diagnostics) || print(io, "├── diagnostics: ", diagnostics, "\n")
+
+    print(io, "└── coupled tracers: ", tracers, "\n")
 end
 
 # User may want to overload this to not output parameters over and over again
 fetch_output(particles::BiogeochemicalParticles, model) =
-    (; x = particles.x, y = particles.y, z = particles.z, particles.fields...)
+    (; x = particles.x, y = particles.y, z = particles.z, particles.fields..., particles.diagnostics...)
 
 end #module
