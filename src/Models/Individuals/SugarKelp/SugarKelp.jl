@@ -23,9 +23,9 @@ using Oceananigans.Grids: AbstractGrid
 using Oceananigans.Units
 
 using OceanBioME: NewtonRaphsonSolver
-using OceanBioME.Particles: BiogeochemicalParticles
+using OceanBioME.Particles: BiogeochemicalParticles, store_diagnostic!
 
-import OceanBioME.Particles: required_particle_fields, required_tracers, coupled_tracers
+import OceanBioME.Particles: required_particle_fields, required_tracers, coupled_tracers, particle_diagnostics, particle_tendency
 
 """
     SugarKelp
@@ -160,7 +160,9 @@ end
     SugarKelpParticles(n; grid, kelp_parameters = NamedTuple(), kwargs...)
 
 Sets up `n` sugar kelp `BiogeochemicalParticles` with default parameters except
-those specified in `kelp_parameters`. `kwagrs` are passed onto `BiogeochemicalParticles`.
+those specified in `kelp_parameters`. `kwargs` are passed onto `BiogeochemicalParticles`;
+for example `diagnostics = :all` stores the terms of the growth equations for each particle
+(see `particle_diagnostics(::SugarKelp)` for their names).
 """
 SugarKelpParticles(n; grid::AbstractGrid{FT}, kelp_parameters = NamedTuple(), kwargs...) where FT = 
     BiogeochemicalParticles(n; grid, biogeochemistry = SugarKelp(FT; kelp_parameters...), kwargs...)
@@ -174,6 +176,7 @@ SugarKelpParticles(n; grid::AbstractGrid{FT}, kelp_parameters = NamedTuple(), kw
 
 include("equations.jl")
 include("coupling.jl")
+include("diagnostics.jl")
 include("show.jl")
 
 end # module

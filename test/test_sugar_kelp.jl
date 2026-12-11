@@ -79,3 +79,103 @@ sum_tracers(tracers, group) = sum(scale * sum(on_architecture(CPU(), interior(tr
     rtol = ifelse(isa(architecture, CPU), max(√eps(initial_tracer_C + initial_kelp_C), √eps(final_tracer_C + final_kelp_C)), 7e-7)
     @test isapprox(initial_tracer_C + initial_kelp_C, final_tracer_C + final_kelp_C; rtol)
 end
+
+using OceanBioME.Models.SugarKelpModel: growth, base_growth_limitation, potential_ammonia_uptake
+
+@testset "SLatissima ammonium supported growth" begin
+    kelp = SugarKelp()
+
+    Nₘ = kelp.minimum_nitrogen_reserve
+    Nₛ = kelp.structural_nitrogen
+    kₐ = kelp.structural_dry_weight_per_area
+
+    t, A, C = 60days, 2.0, 0.1
+    u = v = w = 0.0
+
+    # with no spare nitrogen reserve, growth is the rate that ammonium uptake can support
+    # (Fossberg et al., 2018), not that rate scaled again by the maximum growth rate f
+    T, NH₄, N = 10.0, 1.0, Nₘ
+
+    f = base_growth_limitation(kelp, t, A, N, C, T)
+    μNH₄ = potential_ammonia_uptake(kelp, NH₄, u, v, w) / kₐ / (N + Nₛ)
+    μC = 1 - kelp.minimum_carbon_reserve / C
+
+    @test 0 < μNH₄ < f * μC # i.e. neither the carbon reserve nor f limits this case
+    @test growth(kelp, t, A, N, C, T, NH₄, u, v, w) ≈ μNH₄
+
+    # above the upper temperature limit f = 0, so there is no growth (and no NaN from 0/0)
+    T, NH₄, N = 25.0, 0.0, 0.015
+
+    @test base_growth_limitation(kelp, t, A, N, C, T) == 0
+    @test growth(kelp, t, A, N, C, T, NH₄, u, v, w) == 0
+end
+
+using OceanBioME.Particles: particle_diagnostics, compute_particle_tendencies!
+
+@testset "SLatissima diagnostics" begin
+    grid = RectilinearGrid(architecture; size=(1, 1, 1), extent=(1, 1, 1))
+
+    # off by default
+    @test isempty(SugarKelpParticles(2; grid, advection = nothing).diagnostics)
+
+    # a subset, and bad requests
+    some = SugarKelpParticles(2; grid, advection = nothing, diagnostics = (:growth, :erosion))
+    @test keys(some.diagnostics) == (:growth, :erosion)
+    @test_throws ArgumentError SugarKelpParticles(2; grid, diagnostics = (:not_a_diagnostic, ))
+    @test_throws ArgumentError SugarKelpParticles(2; grid, diagnostics = (:growth, :growth))
+    @test_throws ArgumentError SugarKelpParticles(2; grid, diagnostics = "growth")
+
+    particles = SugarKelpParticles(2; grid, advection = nothing, diagnostics = :all)
+
+    @test keys(particles.diagnostics) == particle_diagnostics(particles.biogeochemistry)
+
+    biogeochemistry = LOBSTER(grid;
+                              particles,
+                              inorganic_carbon = CarbonateSystem(),
+                              detritus = CarbonNitrogenDissolvedParticulate(grid),
+                              oxygen = Oxygen())
+
+    model = NonhydrostaticModel(grid; biogeochemistry, advection = nothing, tracers = (:T, :S))
+
+    set!(model, NO₃ = 10.0, NH₄ = 1.0, DIC = 2000, Alk = 2000, T = 10, S = 35)
+    set!(particles, x = 0.5, y = 0.5, z = -0.5, A = 2, N = 0.015, C = 0.1)
+
+    model.clock.time = 60days
+
+    time_step!(model, 1)
+
+    # the diagnostics are filled in during the step (nitrogen exudation is zero by default
+    # because `exudation_redfield_ratio = Inf`)
+    filled = Base.structdiff(particles.diagnostics, NamedTuple{(:nitrogen_exudation, )})
+    @test all(map(d -> any(!iszero, on_architecture(CPU(), d)), values(filled)))
+    @test all(iszero, on_architecture(CPU(), particles.diagnostics.nitrogen_exudation))
+
+    # and, computed with them, the terms rebuild the tendencies
+    compute_particle_tendencies!(particles, model)
+
+    G = map(g -> on_architecture(CPU(), g), particles.timestepper.tendencies)
+    d = map(x -> on_architecture(CPU(), x), particles.diagnostics)
+    A, N, C = map(x -> on_architecture(CPU(), x), values(particles.fields))
+
+    Nₛ = particles.biogeochemistry.structural_nitrogen
+    Cₛ = particles.biogeochemistry.structural_carbon
+    kₐ = particles.biogeochemistry.structural_dry_weight_per_area
+
+    @test G.A ≈ A .* (d.growth .- d.erosion) ./ day
+    @test G.N ≈ ((d.nitrate_uptake .+ d.ammonia_uptake .- d.nitrogen_exudation) ./ kₐ .- d.growth .* (N .+ Nₛ)) ./ day
+    @test G.C ≈ ((d.photosynthesis .* (1 .- d.carbon_exudation_fraction) .- d.respiration) ./ kₐ .- d.growth .* (C .+ Cₛ)) ./ day
+
+    # and they are written with the particles
+    filename = tempname() * ".jld2"
+    writer = JLD2Writer(model, (; particles); filename, schedule = IterationInterval(1), overwrite_files = true)
+    simulation = Simulation(model; Δt = 1, stop_iteration = model.clock.iteration + 1)
+    simulation.output_writers[:particles] = writer
+    run!(simulation)
+
+    output = jldopen(filename) do file
+        file["timeseries/particles/$(model.clock.iteration)"]
+    end
+
+    @test output.growth ≈ on_architecture(CPU(), particles.diagnostics.growth)
+    @test haskey(output, :photosynthesis)
+end
