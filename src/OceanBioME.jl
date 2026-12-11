@@ -11,10 +11,10 @@ export Biogeochemistry
 export NutrientsPlanktonDetritus
 export NPZD, LOBSTER, ImplicitBiology, MITgcmDIC, PISCES, DepthDependantSinkingSpeed, PrescribedLatitude, ModelLatitude, PISCESModel
 
-export Nutrients, NitrateAmmonia, SimpleIron
+export Nutrients, NitrateAmmonia, SimpleIron, ParticleScavenging, PrognosticLigand
 export IronDustDeposition, IronDustDepositionForcing
-export CarbonateSystem, ExplicitCalciumCarbonate
-export Abiotic, ImplicitProductivity, PhytoZoo
+export CarbonateSystem, ExplicitCalciumCarbonate, ImplicitCalciumCarbonate
+export Abiotic, ImplicitProductivity, IronQuota, GrowthDependentRainRatio, PhytoZoo
 export Detritus, DissolvedParticulate, InstantRemineralisationDetritus, CarbonNitrogenDissolvedParticulate
 export Oxygen
 
@@ -52,7 +52,8 @@ export CarbonChemistry
 export Sediments, FlatSediment
 
 # Utilities
-export column_advection_timescale, sinking_advection_timescale, Budget
+export column_advection_timescale, sinking_advection_timescale, Budget, ExplicitSinking, ImplicitSinking,
+       DepthDependentDissolutionLength
 
 # Positivity preservation utilities
 export ScaleNegativeTracers, ZeroNegativeTracers
