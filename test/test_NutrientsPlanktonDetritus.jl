@@ -1030,6 +1030,10 @@ end
 
     @test eltype(uptake) == FT
 
+    # nothing is taken up where a nutrient is negative
+    negative = merge(tracers, (; PO₄ = -tracers.PO₄))
+    @test all(iszero, [nutrient_uptake(1, 1, k, grid, plankton, bgc, negative, aux) for k in 1:Nz])
+
     time_step!(model, 3600)
 
     @test all(Array(interior(model.tracers.PO₄)) .< tracers.PO₄)
