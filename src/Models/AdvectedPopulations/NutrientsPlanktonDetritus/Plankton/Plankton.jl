@@ -1,6 +1,6 @@
 module PlanktonModels
 
-export Abiotic, ImplicitProductivity, ImplicitBiomassProductivity, IronQuota, GrowthDependentRainRatio, PhytoZoo
+export Abiotic, ImplicitProductivity, ImplicitBiomassProductivity, MixedLayerAveragedLight, IronQuota, GrowthDependentRainRatio, PhytoZoo
 
 # plankton models *must* define `inorganic_waste`, `nutrient_uptake`, `dissolved_waste`, and `solid_waste`
 # and may define `carbon_ratio`, `nitrogen_ratio`, `phosphate_ratio`, `iron_ratio`, `silicon_ratio`, and `calcium_carbonate_rain_ratio`
@@ -15,8 +15,14 @@ export Abiotic, ImplicitProductivity, ImplicitBiomassProductivity, IronQuota, Gr
 # and may also be defined with `Val(name)` between `grid` and `plankton` for tracer-specific uptake
 
 using Adapt
+using KernelAbstractions: @kernel, @index
 using Oceananigans.Units
-using Oceananigans.Grids: AbstractGrid
+using Oceananigans.Architectures: architecture
+using Oceananigans.BuoyancyFormulations: buoyancy_perturbationᶜᶜᶜ
+using Oceananigans.Fields: CenterField
+using Oceananigans.Grids: AbstractGrid, inactive_cell
+using Oceananigans.Operators: Δzᶜᶜᶜ
+using Oceananigans.Utils: launch!
 using OceanBioME: setup_velocity_fields
 
 using ..NutrientsPlanktonDetritusModels:
@@ -43,7 +49,9 @@ import Base: show, summary
 import Oceananigans.Biogeochemistry:
     required_biogeochemical_tracers,
     required_biogeochemical_auxiliary_fields,
-    biogeochemical_drift_velocity
+    biogeochemical_auxiliary_fields,
+    biogeochemical_drift_velocity,
+    update_biogeochemical_state!
 
 import OceanBioME: chlorophyll
 

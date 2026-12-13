@@ -908,13 +908,50 @@ end
 
     @test eltype(uptake) == FT
 
-    # nothing is taken up where a nutrient is negative
-    negative = merge(tracers, (; PO₄ = -tracers.PO₄))
+    # nothing is taken up where a nutrient is between zero and minus its half saturation
+    negative = merge(tracers, (; PO₄ = -tracers.PO₄ ./ 100))
     @test all(iszero, [nutrient_uptake(1, 1, k, grid, plankton, bgc, negative, aux) for k in 1:Nz])
 
     time_step!(model, 3600)
 
     @test all(Array(interior(model.tracers.PO₄)) .< tracers.PO₄)
+end
+
+@testset "MixedLayerAveragedLight ($FT)" for FT in (Float64, Float32)
+    Nz = 6
+    grid = RectilinearGrid(architecture, FT; size=(1, 1, Nz), extent=(1, 1, 10Nz))
+
+    PAR = CenterField(grid)
+    set!(PAR, reshape(10 * (1:Nz), 1, 1, Nz))
+
+    plankton = ImplicitBiomassProductivity(FT;
+                                           mixed_layer_light = MixedLayerAveragedLight(grid),
+                                           nutrient_half_saturations = (; phosphate = 0.5))
+
+    biogeochemistry = NutrientsPlanktonDetritus(grid;
+                                                plankton,
+                                                nutrients = Nutrients(; phosphate = OceanBioME.PO₄),
+                                                detritus = DissolvedParticulate(grid, :DOP, :POP),
+                                                light_attenuation = PrescribedPhotosyntheticallyActiveRadiation(PAR))
+
+    model = NonhydrostaticModel(grid; advection = nothing, buoyancy = SeawaterBuoyancy(FT), tracers = (:T, :S), biogeochemistry)
+
+    # the upper half is 5 °C warmer than the lower
+    T = [5, 5, 5, 10, 10, 10]
+    set!(model, PO₄ = 1, S = 35, T = reshape(T, 1, 1, Nz))
+
+    @test Array(interior(plankton.mixed_layer_light.light, 1, 1, :)) ≈ [10, 20, 30, 50, 50, 50]
+
+    bgc = model.biogeochemistry.underlying_biogeochemistry
+    aux = biogeochemical_auxiliary_fields(model.biogeochemistry)
+    tracers = map(tracer -> Array(interior(tracer)), model.tracers)
+
+    # the surface cell's uptake is that at the mixed layer's 50 W / m², not its own 60 W / m²
+    L = 1 / (1 + 0.5) * 50 / 75
+    μ = 1e-5 * exp(0.063 * 10) * L
+    λ = 0.19 / day * exp(0.063 * 10)
+
+    @test nutrient_uptake(1, 1, Nz, grid, plankton, bgc, tracers, aux) ≈ ((μ / λ)^3 + μ / λ) * 0.018 * μ
 end
 
 @testset "MITgcmDIC stepping" begin
