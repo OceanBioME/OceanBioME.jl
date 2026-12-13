@@ -96,10 +96,10 @@ function ImplicitBiomassProductivity(FT = Float64;
                                        nutrient_half_saturations)
 end
 
-# μ / λ, in which the temperature dependence cancels
+# μ / λ, in which the temperature dependence cancels; zero where a nutrient is negative, as the uptake is even in it
 @inline growth_mortality_ratio(i, j, k, grid, plankton::ImplicitBiomassProductivity, bgc, fields, auxiliary_fields) =
     plankton.maximum_growth_rate / plankton.mortality_rate *
-    growth_limitation(i, j, k, grid, plankton, bgc, fields, auxiliary_fields)
+    clamp(growth_limitation(i, j, k, grid, plankton, bgc, fields, auxiliary_fields), 0, 1)
 
 # Eq. 11 of Galbraith et al. (2010)
 @inline function community_productivity(i, j, k, grid, plankton::ImplicitBiomassProductivity, bgc, fields, auxiliary_fields)
