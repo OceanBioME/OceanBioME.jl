@@ -2,7 +2,8 @@ include("dependencies_for_runtests.jl")
 
 using OceanBioME: conserved_tracers
 using OceanBioME.Models.NutrientsPlanktonDetritusModels: InstantRemineralisationDetritus, 
-                                                         CarbonNitrogenDissolvedParticulate
+                                                         CarbonNitrogenDissolvedParticulate,
+                                                         nutrient_uptake, solid_waste, dissolved_waste, inorganic_waste
 using Oceananigans, CUDA, Random
 
 Random.seed!(42)
@@ -16,7 +17,7 @@ light_attenuation = PrescribedPhotosyntheticallyActiveRadiation(ConstantField(10
 using CUDA
 using OceanBioME: conserved_tracers
 
-function get_conservation_values(bgc, fields)
+function get_conservation_values(bgc, fields; magnitude = identity)
     tracer_groups = conserved_tracers(bgc)
 
     conserved_values = NamedTuple()
@@ -25,7 +26,7 @@ function get_conservation_values(bgc, fields)
         value = 0.0
 
         for (name, sf) in pairs(group)
-            value += sf * (CUDA.@allowscalar first(Field(Integral(fields[name]))))
+            value += magnitude(sf * (CUDA.@allowscalar first(Field(Integral(fields[name])))))
         end
 
         conserved_values = merge(conserved_values, NamedTuple{(group_name,)}((value, )))
@@ -55,6 +56,7 @@ function check_conservations(model, n_timesteps = 100)
     set_default!(model)
 
     initial_values = get_conservation_values(model.biogeochemistry, model.tracers)
+    magnitudes = get_conservation_values(model.biogeochemistry, model.tracers; magnitude = abs)
 
     for _ in 1:n_timesteps
         time_step!(model, 1)
@@ -64,7 +66,7 @@ function check_conservations(model, n_timesteps = 100)
 
     for (name, value) in pairs(initial_values)
         @info "Checking conservation of $(name)"
-        @test isapprox(final_values[name], value, atol = n_timesteps*eps(value))
+        @test isapprox(final_values[name], value, atol = n_timesteps*eps(magnitudes[name]))
     end
 end
 
@@ -125,7 +127,7 @@ oxygen_options = (nothing,
         check_conservations(model)
     end
 
-    for plankton in (PhytoZoo, ImplicitProductivity),
+    for plankton in (PhytoZoo, ImplicitProductivity, ImplicitBiomassProductivity),
         nutrients in nutrients_options[end-3:end], # empty slot, nitrate/ammonia, and N
         detritus in detritus_options,
         inorganic_carbon in inorganic_carbon_options,
@@ -154,6 +156,7 @@ oxygen_options = (nothing,
 
         model = NonhydrostaticModel(grid; 
                                     advection = nothing,
+                                    tracers = plankton == ImplicitBiomassProductivity ? (:T, ) : (),
                                     biogeochemistry)
 
         time_step!(model, 1.0) 
@@ -161,7 +164,7 @@ oxygen_options = (nothing,
 
         check_conservations(model)
 
-        if !((detritus isa InstantRemineralisationDetritus)&(plankton == ImplicitProductivity))
+        if plankton == PhytoZoo || (plankton == ImplicitProductivity && !(detritus isa InstantRemineralisationDetritus))
             check_stepped(model)
         end
     end
@@ -986,6 +989,91 @@ end
     # the quota has nothing to act on, and the model runs as it does with a fixed ratio
     @test CUDA.@allowscalar model.tracers.PO₄[1, 1, 4] < 1
     @test total_phosphorus() ≈ initial_phosphorus rtol = 1e-12
+end
+
+@testset "ImplicitBiomassProductivity ($FT)" for FT in (Float64, Float32)
+    Nz = 4
+    grid = RectilinearGrid(architecture, FT; size=(1, 1, Nz), extent=(1, 1, Nz))
+
+    plankton = ImplicitBiomassProductivity(FT; nutrient_half_saturations = (; phosphate = 0.5))
+
+    biogeochemistry = NutrientsPlanktonDetritus(grid;
+                                                plankton,
+                                                nutrients = Nutrients(; phosphate = OceanBioME.PO₄),
+                                                detritus = DissolvedParticulate(grid, :DOP, :POP),
+                                                light_attenuation)
+
+    model = NonhydrostaticModel(grid; advection = nothing, tracers = (:T, ), biogeochemistry)
+
+    PO₄ = [0.05, 0.5, 2, 8]
+    T   = [0, 10, 20, -1]
+    set!(model, PO₄ = reshape(PO₄, 1, 1, Nz), T = reshape(T, 1, 1, Nz))
+
+    bgc = model.biogeochemistry.underlying_biogeochemistry
+    aux = biogeochemical_auxiliary_fields(model.biogeochemistry)
+    tracers = map(tracer -> Array(interior(tracer)), model.tracers)
+
+    uptake, solid, dissolved, inorganic =
+        [[flux(1, 1, k, grid, plankton, bgc, tracers, aux) for k in 1:Nz]
+         for flux in (nutrient_uptake, solid_waste, dissolved_waste, inorganic_waste)]
+
+    # PAR is 100 W / m² and its half saturation 25 W / m²
+    L = @. PO₄ / (PO₄ + 0.5) * 100 / 125
+    μ = @. 1e-5 * exp(0.063 * T) * L
+    λ = @. 0.19 / day * exp(0.063 * T)
+    φ = @. (0.18 + (μ / λ)^2) / (1 + (μ / λ)^2) * exp(-0.032 * T)
+
+    @test uptake ≈ @. ((μ / λ)^3 + μ / λ) * 0.018 * μ
+    @test solid ≈ φ .* uptake
+    @test dissolved ≈ @. 0.1 * (1 - φ) * uptake
+    @test inorganic ≈ @. 0.9 * (1 - φ) * uptake
+
+    @test eltype(uptake) == FT
+
+    # nothing is taken up where a nutrient is between zero and minus its half saturation
+    negative = merge(tracers, (; PO₄ = -tracers.PO₄ ./ 100))
+    @test all(iszero, [nutrient_uptake(1, 1, k, grid, plankton, bgc, negative, aux) for k in 1:Nz])
+
+    time_step!(model, 3600)
+
+    @test all(Array(interior(model.tracers.PO₄)) .< tracers.PO₄)
+end
+
+@testset "MixedLayerAveragedLight ($FT)" for FT in (Float64, Float32)
+    Nz = 6
+    grid = RectilinearGrid(architecture, FT; size=(1, 1, Nz), extent=(1, 1, 10Nz))
+
+    PAR = CenterField(grid)
+    set!(PAR, reshape(10 * (1:Nz), 1, 1, Nz))
+
+    plankton = ImplicitBiomassProductivity(FT;
+                                           mixed_layer_light = MixedLayerAveragedLight(grid),
+                                           nutrient_half_saturations = (; phosphate = 0.5))
+
+    biogeochemistry = NutrientsPlanktonDetritus(grid;
+                                                plankton,
+                                                nutrients = Nutrients(; phosphate = OceanBioME.PO₄),
+                                                detritus = DissolvedParticulate(grid, :DOP, :POP),
+                                                light_attenuation = PrescribedPhotosyntheticallyActiveRadiation(PAR))
+
+    model = NonhydrostaticModel(grid; advection = nothing, buoyancy = SeawaterBuoyancy(FT), tracers = (:T, :S), biogeochemistry)
+
+    # the upper half is 5 °C warmer than the lower
+    T = [5, 5, 5, 10, 10, 10]
+    set!(model, PO₄ = 1, S = 35, T = reshape(T, 1, 1, Nz))
+
+    @test Array(interior(plankton.mixed_layer_light.light, 1, 1, :)) ≈ [10, 20, 30, 50, 50, 50]
+
+    bgc = model.biogeochemistry.underlying_biogeochemistry
+    aux = biogeochemical_auxiliary_fields(model.biogeochemistry)
+    tracers = map(tracer -> Array(interior(tracer)), model.tracers)
+
+    # the surface cell's uptake is that at the mixed layer's 50 W / m², not its own 60 W / m²
+    L = 1 / (1 + 0.5) * 50 / 75
+    μ = 1e-5 * exp(0.063 * 10) * L
+    λ = 0.19 / day * exp(0.063 * 10)
+
+    @test nutrient_uptake(1, 1, Nz, grid, plankton, bgc, tracers, aux) ≈ ((μ / λ)^3 + μ / λ) * 0.018 * μ
 end
 
 @testset "MITgcmDIC stepping" begin

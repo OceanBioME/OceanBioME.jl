@@ -1,6 +1,6 @@
 module PlanktonModels
 
-export Abiotic, ImplicitProductivity, IronQuota, GrowthDependentRainRatio, PhytoZoo
+export Abiotic, ImplicitProductivity, ImplicitBiomassProductivity, IronQuota, GrowthDependentRainRatio, PhytoZoo
 
 # plankton models *must* define `inorganic_waste`, `nutrient_uptake`, `dissolved_waste`, and `solid_waste`
 # and may define `carbon_ratio`, `nitrogen_ratio`, `phosphate_ratio`, `iron_ratio`, `silicon_ratio`, and `calcium_carbonate_rain_ratio`
@@ -29,7 +29,7 @@ using ..NutrientsPlanktonDetritusModels.NutrientsModels:
     NitrateAmmonia,
     SimpleIron
 
-using OceanBioME: ImplicitSinking
+using OceanBioME: ImplicitSinking, MixedLayerAveragedLight
 
 using ..NutrientsPlanktonDetritusModels.DetritusModels:
     Detritus,
@@ -43,7 +43,8 @@ import Base: show, summary
 import Oceananigans.Biogeochemistry:
     required_biogeochemical_tracers,
     required_biogeochemical_auxiliary_fields,
-    biogeochemical_drift_velocity
+    biogeochemical_drift_velocity,
+    update_biogeochemical_state!
 
 import OceanBioME: chlorophyll
 
@@ -94,6 +95,7 @@ chlorophyll(bgc::NutrientsPlanktonDetritus, model) =
 include("primitives.jl")
 include("abiotic.jl")
 include("implicit.jl")
+include("implicit_biomass.jl")
 include("phyto_zoo.jl")
 
 end # module

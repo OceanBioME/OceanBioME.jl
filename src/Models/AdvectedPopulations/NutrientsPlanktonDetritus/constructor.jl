@@ -6,7 +6,7 @@ using OceanBioME.Light:
 
 using Oceananigans.Fields: ConstantField
 
-using .PlanktonModels: limiting_nutrients
+using .PlanktonModels: limiting_nutrients, AbstractImplicitProductivity
 
 """
     NutrientsPlanktonDetritus(grid;
@@ -99,7 +99,7 @@ end
 # without a sinking class the iron an `IronQuota` puts in the solid waste would be lost
 validate_particulate_iron_sinking(iron, plankton) = nothing
 
-function validate_particulate_iron_sinking(iron::SimpleIron, ::ImplicitProductivity{<:Any, <:Any, <:Any, <:IronQuota})
+function validate_particulate_iron_sinking(iron::SimpleIron, ::AbstractImplicitProductivity{<:Any, <:IronQuota})
     isnothing(iron.sinking) &&
         throw(ArgumentError("An `IronQuota` needs `SimpleIron` to have a `sinking` for the particulate iron (class `PFe`)"))
 
@@ -109,7 +109,7 @@ end
 # a `CarbonateSystem`'s calcium carbonate is carried by the detritus at a fixed ratio
 validate_rain_ratio(plankton, inorganic_carbon) = nothing
 
-function validate_rain_ratio(plankton::ImplicitProductivity, ::CarbonateSystem)
+function validate_rain_ratio(plankton::AbstractImplicitProductivity, ::CarbonateSystem)
     plankton.rain_ratio isa GrowthDependentRainRatio &&
         throw(ArgumentError("A `GrowthDependentRainRatio` needs calcium carbonate which sinks on its own " *
                             "(`ImplicitCalciumCarbonate` or `ExplicitCalciumCarbonate`), not a `CarbonateSystem`"))

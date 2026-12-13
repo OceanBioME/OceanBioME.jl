@@ -63,7 +63,7 @@ group_element_tracers(::SimpleIron, ::NPD{FT}, val_element) where FT =
     NamedTuple{(:Fe,)}((one(FT), ))
 
 group_element_tracers(::Abiotic, args...) = NamedTuple()
-group_element_tracers(::ImplicitProductivity, args...) = NamedTuple()
+group_element_tracers(::AbstractImplicitProductivity, args...) = NamedTuple()
 group_element_tracers(::InstantRemineralisationDetritus, args...) = NamedTuple()
 group_element_tracers(::Nothing, args...) = NamedTuple()
 

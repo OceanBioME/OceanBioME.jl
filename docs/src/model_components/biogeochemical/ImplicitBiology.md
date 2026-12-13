@@ -46,6 +46,41 @@ where ``f_r`` is the dissolved fraction of particulate remineralisation (default
 
 When `inorganic_carbon = CarbonateSystem()` (the default), dissolved inorganic carbon and alkalinity evolve as described in the [LOBSTER carbonate chemistry section](@ref LOBSTER).
 
+### Diagnosed biomass
+
+With `plankton = ImplicitBiomassProductivity()` the productivity is instead the growth rate of a plankton biomass which is diagnosed from that growth rate, following BLING [Galbraith2010](@cite). The growth and mortality rates are
+
+```math
+\mu = \mu_0 e^{kT} L_N L_{PAR}, \qquad \lambda = \lambda_0 e^{kT},
+```
+
+and the biomass at which growth balances mortality is the sum of a large and a small size class, so that
+
+```math
+P = \left[\left(\frac{\mu}{\lambda}\right)^3 + \frac{\mu}{\lambda}\right] P^\star \mu.
+```
+
+A fraction
+
+```math
+\phi = \frac{\phi_S + \phi_L (\mu / \lambda)^2}{1 + (\mu / \lambda)^2} e^{\kappa T}
+```
+
+of the productivity becomes particulate waste, ``\phi_{DOP} (1 - \phi)`` becomes dissolved waste, and the remainder returns straight to the inorganic nutrients.
+
+With `mixed_layer_light = MixedLayerAveragedLight(grid)` the light limitation of the cells in the mixed layer is that of the PAR averaged over it, as in BLING. The mixed layer is every cell from the surface down to the first whose buoyancy is `buoyancy_difference` below the surface cell's, by default 2.87 × 10⁻⁴ m / s² (a density difference of 0.03 kg / m³). The model must then have a buoyancy formulation.
+
+| Symbol            | Variable name                         | Units       |
+|-------------------|---------------------------------------|-------------|
+| ``\mu_0``         | `maximum_growth_rate`                 | 1 / s       |
+| ``\lambda_0``     | `mortality_rate`                      | 1 / s       |
+| ``k``             | `temperature_coefficient`             | 1 / °C      |
+| ``P^\star``       | `pivotal_biomass`                     | mmol P / m³ |
+| ``\phi_S``        | `small_particulate_fraction`          | -           |
+| ``\phi_L``        | `large_particulate_fraction`          | -           |
+| ``\kappa``        | `particulate_temperature_coefficient` | 1 / °C      |
+| ``\phi_{DOP}``    | `dissolved_fraction_of_remainder`     | -           |
+
 ### Parameter variable names
 
 | Symbol                    | Variable name                       | Units           |
