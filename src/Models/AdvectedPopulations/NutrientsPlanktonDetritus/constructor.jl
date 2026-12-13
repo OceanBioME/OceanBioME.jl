@@ -6,7 +6,7 @@ using OceanBioME.Light:
 
 using Oceananigans.Fields: ConstantField
 
-using .PlanktonModels: limiting_nutrients
+using .PlanktonModels: limiting_nutrients, AbstractImplicitProductivity
 
 """
     NutrientsPlanktonDetritus(grid;

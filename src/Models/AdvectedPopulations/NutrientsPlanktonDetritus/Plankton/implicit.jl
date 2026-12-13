@@ -1,3 +1,5 @@
+abstract type AbstractImplicitProductivity{LN, IR, RR} <: AbstractPlankton{LN} end
+
 """
     ImplicitProductivity
 
@@ -14,7 +16,7 @@ Default limiting nutrients: N or NO₃, P, Fe
 The `iron_ratio` (mol Fe / mol P) is either a number, the Fe:P of all the organic matter, or an [`IronQuota`](@ref).
 The `rain_ratio` (mol CaCO₃ / mol C) is either a number or a [`GrowthDependentRainRatio`](@ref).
 """
-struct ImplicitProductivity{FT, LN, TT, IR, RR} <: AbstractPlankton{LN}
+struct ImplicitProductivity{FT, LN, TT, IR, RR} <: AbstractImplicitProductivity{LN, IR, RR}
     maximum_community_productivity :: FT
              light_half_saturation :: FT
        dissolved_fraction_of_waste :: FT
@@ -119,17 +121,17 @@ function ImplicitProductivity(FT = Float64;
                                 nutrient_half_saturations)
 end
 
-required_biogeochemical_tracers(::ImplicitProductivity) = tuple()
-required_biogeochemical_auxiliary_fields(::ImplicitProductivity) = (:PAR, )
+required_biogeochemical_tracers(::AbstractImplicitProductivity) = tuple()
+required_biogeochemical_auxiliary_fields(::AbstractImplicitProductivity) = (:PAR, )
 
-@inline phosphate_ratio(::ImplicitProductivity, ::NPD{FT}) where FT = one(FT)
-@inline nitrogen_ratio(plankton::ImplicitProductivity, ::NPD{FT}) where FT = plankton.nitrogen_ratio
-@inline carbon_ratio(plankton::ImplicitProductivity, ::NPD{FT}) where FT = plankton.carbon_ratio
-@inline iron_ratio(plankton::ImplicitProductivity, ::NPD{FT}) where FT = plankton.iron_ratio
-@inline iron_ratio(::ImplicitProductivity{<:Any, <:Any, <:Any, <:IronQuota}, ::NPD{FT}) where FT = zero(FT)
-@inline calcium_carbonate_rain_ratio(plankton::ImplicitProductivity, ::NPD{FT}) where FT = plankton.rain_ratio
+@inline phosphate_ratio(::AbstractImplicitProductivity, ::NPD{FT}) where FT = one(FT)
+@inline nitrogen_ratio(plankton::AbstractImplicitProductivity, ::NPD{FT}) where FT = plankton.nitrogen_ratio
+@inline carbon_ratio(plankton::AbstractImplicitProductivity, ::NPD{FT}) where FT = plankton.carbon_ratio
+@inline iron_ratio(plankton::AbstractImplicitProductivity, ::NPD{FT}) where FT = plankton.iron_ratio
+@inline iron_ratio(::AbstractImplicitProductivity{<:Any, <:IronQuota}, ::NPD{FT}) where FT = zero(FT)
+@inline calcium_carbonate_rain_ratio(plankton::AbstractImplicitProductivity, ::NPD{FT}) where FT = plankton.rain_ratio
 
-const GrowthDependentRainRatioProductivity = ImplicitProductivity{<:Any, <:Any, <:Any, <:Any, <:GrowthDependentRainRatio}
+const GrowthDependentRainRatioProductivity = AbstractImplicitProductivity{<:Any, <:Any, <:GrowthDependentRainRatio}
 
 @inline function growth_dependent_rain_ratio(r::GrowthDependentRainRatio, L, T)
     temperature_limitation = clamp((T - r.minimum_temperature) / (r.saturating_temperature - r.minimum_temperature), 0, 1)
@@ -140,14 +142,14 @@ end
 
 @inline function calcium_carbonate_rain_ratio(i, j, k, grid, plankton::GrowthDependentRainRatioProductivity, bgc, fields, auxiliary_fields)
     T = @inbounds fields.T[i, j, k]
-    L = community_productivity(i, j, k, grid, plankton, bgc, fields, auxiliary_fields) / plankton.maximum_community_productivity
+    L = growth_limitation(i, j, k, grid, plankton, bgc, fields, auxiliary_fields)
 
     return growth_dependent_rain_ratio(plankton.rain_ratio, L, T)
 end
 
 @inline iron_quota(q::IronQuota, Fe) = max(q.minimum_ratio, min(q.maximum_ratio, q.maximum_ratio * Fe / q.saturating_iron))
 
-const IronQuotaProductivity = ImplicitProductivity{<:Any, <:Any, <:Any, <:IronQuota}
+const IronQuotaProductivity = AbstractImplicitProductivity{<:Any, <:IronQuota}
 
 @inline gross_iron_uptake(i, j, k, grid, plankton::IronQuotaProductivity, bgc::NPD, fields, auxiliary_fields) =
     iron_quota(plankton.iron_ratio, @inbounds(fields.Fe[i, j, k])) *
@@ -159,13 +161,13 @@ const IronQuotaProductivity = ImplicitProductivity{<:Any, <:Any, <:Any, <:IronQu
     return Q * solid_waste(i, j, k, grid, plankton, bgc, fields, auxiliary_fields)
 end
 
-@inline limiting_nutrients(::ImplicitProductivity{<:Any, <:NamedTuple{LN}}) where LN = LN
+@inline limiting_nutrients(::AbstractImplicitProductivity{LN}) where LN = LN
 
-@inline nutrient_half_saturations(implicit::ImplicitProductivity, ::Val{:N})   = implicit.nutrient_half_saturations.nitrate
-@inline nutrient_half_saturations(implicit::ImplicitProductivity, ::Val{:NO₃}) = implicit.nutrient_half_saturations.nitrate
-@inline nutrient_half_saturations(implicit::ImplicitProductivity, ::Val{:NH₄}) = implicit.nutrient_half_saturations.ammonia
-@inline nutrient_half_saturations(implicit::ImplicitProductivity, ::Val{:PO₄}) = implicit.nutrient_half_saturations.phosphate
-@inline nutrient_half_saturations(implicit::ImplicitProductivity, ::Val{:Fe})  = implicit.nutrient_half_saturations.iron
+@inline nutrient_half_saturations(implicit::AbstractImplicitProductivity, ::Val{:N})   = implicit.nutrient_half_saturations.nitrate
+@inline nutrient_half_saturations(implicit::AbstractImplicitProductivity, ::Val{:NO₃}) = implicit.nutrient_half_saturations.nitrate
+@inline nutrient_half_saturations(implicit::AbstractImplicitProductivity, ::Val{:NH₄}) = implicit.nutrient_half_saturations.ammonia
+@inline nutrient_half_saturations(implicit::AbstractImplicitProductivity, ::Val{:PO₄}) = implicit.nutrient_half_saturations.phosphate
+@inline nutrient_half_saturations(implicit::AbstractImplicitProductivity, ::Val{:Fe})  = implicit.nutrient_half_saturations.iron
 
 @inline inorganic_waste(i, j, k, grid, ::ImplicitProductivity, bgc::NPD{FT}, args...) where FT = zero(FT)
 
@@ -175,11 +177,10 @@ end
 @inline solid_waste(i, j, k, grid, plankton::ImplicitProductivity, bgc::NPD{FT}, args...) where FT =
     (one(FT) - plankton.dissolved_fraction_of_waste) * community_productivity(i, j, k, grid, plankton, bgc, args...)
 
-@inline nutrient_uptake(i, j, k, grid, plankton::ImplicitProductivity, bgc, fields, auxiliary_fields) =
+@inline nutrient_uptake(i, j, k, grid, plankton::AbstractImplicitProductivity, bgc, fields, auxiliary_fields) =
     community_productivity(i, j, k, grid, plankton, bgc, fields, auxiliary_fields) 
 
-@inline function community_productivity(i, j, k, grid, plankton::ImplicitProductivity, bgc, fields, auxiliary_fields)
-    α  = plankton.maximum_community_productivity
+@inline function growth_limitation(i, j, k, grid, plankton::AbstractImplicitProductivity, bgc, fields, auxiliary_fields)
     kₗ = plankton.light_half_saturation
 
     PAR = @inbounds auxiliary_fields.PAR[i, j, k]
@@ -187,29 +188,32 @@ end
     Lₙ = nutrient_limitation(i, j, k, grid, bgc.nutrients, plankton, bgc, fields, auxiliary_fields)
     Lₗ = PAR / (PAR + kₗ)
 
-    return α * Lₙ * Lₗ
+    return Lₙ * Lₗ
 end
+
+@inline community_productivity(i, j, k, grid, plankton::ImplicitProductivity, bgc, fields, auxiliary_fields) =
+    plankton.maximum_community_productivity * growth_limitation(i, j, k, grid, plankton, bgc, fields, auxiliary_fields)
 
 @inline nutrient_uptake(i, j, k, grid, 
                         ::Val{:NO₃},
-                        plankton::ImplicitProductivity, bgc, 
+                        plankton::AbstractImplicitProductivity, bgc,
                         fields, auxiliary_fields) =
     nutrient_uptake(i, j, k, grid, plankton, bgc, fields, auxiliary_fields) * nitrogen_ratio(i, j, k, grid, plankton, bgc, fields)
 
 @inline nutrient_uptake(i, j, k, grid, 
                         ::Val{:NH₄},
-                        ::ImplicitProductivity, ::NPD{FT}, 
+                        ::AbstractImplicitProductivity, ::NPD{FT},
                         fields, auxiliary_fields) where FT = zero(FT)
 
 @inline calcium_carbonate_precipitation(i, j, k, grid,
-                              bgc::NutrientsPlanktonDetritus{<:Any, <:Any, <:ImplicitProductivity},
+                              bgc::NutrientsPlanktonDetritus{<:Any, <:Any, <:AbstractImplicitProductivity},
                               fields, auxiliary_fields) = (
     solid_waste(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields)
   * carbon_ratio(i, j, k, grid, bgc.plankton, bgc, fields)
   * calcium_carbonate_rain_ratio(i, j, k, grid, bgc.plankton, bgc, fields)
 )
 
-@inline chlorophyll(::ImplicitProductivity, model) = ZeroField()
+@inline chlorophyll(::AbstractImplicitProductivity, model) = ZeroField()
 
 # admin
 
