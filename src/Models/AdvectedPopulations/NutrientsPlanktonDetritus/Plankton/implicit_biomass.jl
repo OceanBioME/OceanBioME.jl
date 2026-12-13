@@ -1,25 +1,4 @@
 """
-    MixedLayerAveragedLight(grid; buoyancy_difference = 2.87e-4)
-
-PAR averaged over the mixed layer, which an [`ImplicitBiomassProductivity`](@ref) holding it as its
-`mixed_layer_light` is limited by in place of each cell's own PAR, as in BLING [Galbraith2010](@cite).
-
-The mixed layer is every cell from the surface down to the first whose buoyancy is `buoyancy_difference`
-(m / s²) below the surface cell's. The default is a density 0.03 kg / m³ above the surface cell's.
-Below the mixed layer the light is the cell's own PAR.
-"""
-struct MixedLayerAveragedLight{F, FT}
-                  light :: F
-    buoyancy_difference :: FT
-end
-
-MixedLayerAveragedLight(grid; buoyancy_difference = 2.87e-4) =
-    MixedLayerAveragedLight(CenterField(grid), convert(eltype(grid), buoyancy_difference))
-
-Adapt.adapt_structure(to, mixed_layer_light::MixedLayerAveragedLight) =
-    MixedLayerAveragedLight(adapt(to, mixed_layer_light.light), mixed_layer_light.buoyancy_difference)
-
-"""
     ImplicitBiomassProductivity([FT = Float64;] kwargs...)
 
 An implicit plankton whose production is its growth rate times a biomass diagnosed from that growth rate, after
@@ -143,44 +122,8 @@ const MixedLayerLightProductivity = ImplicitBiomassProductivity{<:Any, <:Any, <:
 @inline available_light(i, j, k, plankton::MixedLayerLightProductivity, auxiliary_fields) =
     @inbounds plankton.mixed_layer_light.light[i, j, k]
 
-function update_biogeochemical_state!(model, plankton::MixedLayerLightProductivity, npd::NPD)
-    grid = model.grid
-    mixed_layer_light = plankton.mixed_layer_light
-    PAR = biogeochemical_auxiliary_fields(model.biogeochemistry).PAR
-
-    launch!(architecture(grid), grid, :xy, average_mixed_layer_light!, mixed_layer_light.light, grid, PAR,
-            model.buoyancy.formulation, model.tracers, mixed_layer_light.buoyancy_difference)
-
-    return nothing
-end
-
-@kernel function average_mixed_layer_light!(light, grid, PAR, buoyancy, tracers, Δb)
-    i, j = @index(Global, NTuple)
-
-    Nz = size(grid, 3)
-    b₀ = buoyancy_perturbationᶜᶜᶜ(i, j, Nz, grid, buoyancy, tracers)
-
-    mixed = true
-    kₘ = Nz + 1 # the lowest cell of the mixed layer
-    h = zero(grid)
-    ∫PAR = zero(grid)
-
-    # every cell, so the kernel is branch-free on GPU
-    @inbounds for k in Nz:-1:1
-        b = buoyancy_perturbationᶜᶜᶜ(i, j, k, grid, buoyancy, tracers)
-        mixed = mixed & !inactive_cell(i, j, k, grid) & (b₀ - b < Δb)
-
-        Δz = Δzᶜᶜᶜ(i, j, k, grid)
-
-        kₘ = ifelse(mixed, k, kₘ)
-        h += mixed * Δz
-        ∫PAR += mixed * PAR[i, j, k] * Δz
-    end
-
-    @inbounds for k in 1:Nz
-        light[i, j, k] = ifelse(k < kₘ, PAR[i, j, k], ∫PAR / h)
-    end
-end
+update_biogeochemical_state!(model, plankton::MixedLayerLightProductivity, npd::NPD) =
+    update_biogeochemical_state!(model, plankton.mixed_layer_light)
 
 # μ / λ, in which the temperature dependence cancels; zero where a nutrient is negative, as the uptake is even in it
 @inline growth_mortality_ratio(i, j, k, grid, plankton::ImplicitBiomassProductivity, bgc, fields, auxiliary_fields) =
