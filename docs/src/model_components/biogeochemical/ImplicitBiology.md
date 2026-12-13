@@ -68,6 +68,8 @@ A fraction
 
 of the productivity becomes particulate waste, ``\phi_{DOP} (1 - \phi)`` becomes dissolved waste, and the remainder returns straight to the inorganic nutrients.
 
+With `mixed_layer_light = MixedLayerAveragedLight(grid)` the light limitation of the cells in the mixed layer is that of the PAR averaged over it, as in BLING. The mixed layer is every cell from the surface down to the first whose buoyancy is `buoyancy_difference` below the surface cell's, by default 2.87 × 10⁻⁴ m / s² (a density difference of 0.03 kg / m³). The model must then have a buoyancy formulation.
+
 | Symbol            | Variable name                         | Units       |
 |-------------------|---------------------------------------|-------------|
 | ``\mu_0``         | `maximum_growth_rate`                 | 1 / s       |

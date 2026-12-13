@@ -209,10 +209,12 @@ end
 @inline nutrient_uptake(i, j, k, grid, plankton::AbstractImplicitProductivity, bgc, fields, auxiliary_fields) =
     community_productivity(i, j, k, grid, plankton, bgc, fields, auxiliary_fields) 
 
+@inline available_light(i, j, k, plankton, auxiliary_fields) = @inbounds auxiliary_fields.PAR[i, j, k]
+
 @inline function growth_limitation(i, j, k, grid, plankton::AbstractImplicitProductivity, bgc, fields, auxiliary_fields)
     kₗ = plankton.light_half_saturation
 
-    PAR = @inbounds auxiliary_fields.PAR[i, j, k]
+    PAR = available_light(i, j, k, plankton, auxiliary_fields)
 
     Lₙ = nutrient_limitation(i, j, k, grid, bgc.nutrients, plankton, bgc, fields, auxiliary_fields)
     Lₗ = PAR / (PAR + kₗ)
