@@ -51,10 +51,10 @@ The apical frond loss given by:
 The growth given by:
 
 ```math
-\mu = f_\text{area}f_\text{seasonal}f_\text{temp}\min\left(\mu_c, \max(\mu_{NO_3}, \mu_{NH_4})\right),
+\mu = \min\left(f_\mu\mu_c, \max\left(f_\mu\mu_{NO_3}, \min(f_\mu, \mu_{NH_4})\right)\right),
 ```
 
-where:
+where ``f_\mu = f_\text{area}f_\text{seasonal}f_\text{temp}`` is the maximum growth rate (1 / day), and:
 
 ```math
 \begin{align}

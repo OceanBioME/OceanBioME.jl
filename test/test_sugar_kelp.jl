@@ -79,3 +79,33 @@ sum_tracers(tracers, group) = sum(scale * sum(on_architecture(CPU(), interior(tr
     rtol = ifelse(isa(architecture, CPU), max(√eps(initial_tracer_C + initial_kelp_C), √eps(final_tracer_C + final_kelp_C)), 7e-7)
     @test isapprox(initial_tracer_C + initial_kelp_C, final_tracer_C + final_kelp_C; rtol)
 end
+
+using OceanBioME.Models.SugarKelpModel: growth, base_growth_limitation, potential_ammonia_uptake
+
+@testset "SLatissima ammonium supported growth" begin
+    kelp = SugarKelp()
+
+    Nₘ = kelp.minimum_nitrogen_reserve
+    Nₛ = kelp.structural_nitrogen
+    kₐ = kelp.structural_dry_weight_per_area
+
+    t, A, C = 60days, 2.0, 0.1
+    u = v = w = 0.0
+
+    # with no spare nitrogen reserve, growth is the rate that ammonium uptake can support
+    # (Fossberg et al., 2018), not that rate scaled again by the maximum growth rate f
+    T, NH₄, N = 10.0, 1.0, Nₘ
+
+    f = base_growth_limitation(kelp, t, A, N, C, T)
+    μNH₄ = potential_ammonia_uptake(kelp, NH₄, u, v, w) / kₐ / (N + Nₛ)
+    μC = 1 - kelp.minimum_carbon_reserve / C
+
+    @test 0 < μNH₄ < f * μC # i.e. neither the carbon reserve nor f limits this case
+    @test growth(kelp, t, A, N, C, T, NH₄, u, v, w) ≈ μNH₄
+
+    # above the upper temperature limit f = 0, so there is no growth (and no NaN from 0/0)
+    T, NH₄, N = 25.0, 0.0, 0.015
+
+    @test base_growth_limitation(kelp, t, A, N, C, T) == 0
+    @test growth(kelp, t, A, N, C, T, NH₄, u, v, w) == 0
+end
