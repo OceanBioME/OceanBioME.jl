@@ -7,7 +7,8 @@ export TwoBandPhotosyntheticallyActiveRadiation,
        PrescribedPhotosyntheticallyActiveRadiation, 
        MultiBandPhotosyntheticallyActiveRadiation,
        PrescribedAttenuationPAR,
-       PARFromShortwave
+       PARFromShortwave,
+       SingleBandPhotosyntheticallyActiveRadiation
 
 using Adapt
 
@@ -56,6 +57,7 @@ end
 
 include("abstract_light.jl")
 include("2band.jl")
+include("single_band.jl")
 include("multi_band.jl")
 include("prescribed.jl")
 include("prescribed_attenuation.jl")

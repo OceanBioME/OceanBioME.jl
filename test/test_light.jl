@@ -5,6 +5,7 @@ using CUDA: @allowscalar
 using OceanBioME: TwoBandPhotosyntheticallyActiveRadiation,
                   PrescribedAttenuationPAR,
                   PARFromShortwave,
+                  SingleBandPhotosyntheticallyActiveRadiation,
                   LOBSTER, NPZD, ImplicitBiology
 
 using Oceananigans.Architectures: on_architecture
@@ -268,6 +269,58 @@ end
     @test all(results_PAR .≈ expected_PAR)
 end
 
+@testset "SingleBandPhotosyntheticallyActiveRadiation" begin
+    # MARBL's `compute_PAR` attenuation, with its coefficients converted from 1/cm to 1/m
+    function marbl_attenuation(Chl)
+        χ = max(Chl, 0.02)
+        return ifelse(χ < 0.13224, 0.000919 * 100 * χ ^ 0.3536, 0.001131 * 100 * χ ^ 0.4562)
+    end
+
+    Δz, PAR⁰ = 10, 100
+
+    # the bottom cell is below the minimum chlorophyll, the middle on the low branch and the top on the high branch
+    Chlᵢ(x, y, z) = ifelse(z < -20, 0.01, ifelse(z < -10, 0.05, 1.0))
+
+    for FT in (Float64, Float32), test_interface in (false, true)
+        grid = RectilinearGrid(architecture, FT; size = (1, 1, 3), extent = (1, 1, 3Δz))
+
+        interface_field = test_interface ? ZFaceField(grid) : nothing
+
+        light_attenuation = SingleBandPhotosyntheticallyActiveRadiation(grid, PAR⁰; interface_field)
+
+        biogeochemistry = NPZD(grid; light_attenuation)
+
+        model = HydrostaticFreeSurfaceModel(grid; biogeochemistry, buoyancy = nothing,
+                                            tracers = unique((required_biogeochemical_tracers(biogeochemistry)..., :T, :S)))
+
+        Rᶜₚ = biogeochemistry.underlying_biogeochemistry.plankton.chlorophyll_ratio
+
+        set!(model, P = (x, y, z) -> Chlᵢ(x, y, z) / Rᶜₚ)
+
+        time_step!(model, 1)
+
+        Chl = Rᶜₚ * Array(interior(model.tracers.P))[1, 1, :]
+
+        expected_PAR_interface = zeros(4)
+        expected_PAR_interface[4] = PAR⁰
+
+        for k in 3:-1:1
+            expected_PAR_interface[k] = expected_PAR_interface[k+1] * exp(-marbl_attenuation(Chl[k]) * Δz)
+        end
+
+        expected_PAR = [expected_PAR_interface[k+1] * (1 - exp(-marbl_attenuation(Chl[k]) * Δz)) / (marbl_attenuation(Chl[k]) * Δz) for k in 1:3]
+
+        auxiliary_fields = biogeochemical_auxiliary_fields(light_attenuation)
+
+        @test eltype(auxiliary_fields.PAR) == FT
+        @test Array(interior(auxiliary_fields.PAR))[1, 1, :] ≈ expected_PAR
+
+        if test_interface
+            @test Array(interior(auxiliary_fields.PAR_interface))[1, 1, :] ≈ expected_PAR_interface
+        end
+    end
+end
+
 @testset "Float32 TwoBandPhotosyntheticallyActiveRadiation" begin
     grid = RectilinearGrid(architecture, Float32; size=(3, 3, 10), extent=(10, 10, 200))
     par = TwoBandPhotosyntheticallyActiveRadiation(grid, 100)
@@ -325,7 +378,8 @@ end
                    grid -> TwoBandPhotosyntheticallyActiveRadiation(grid, 100; interface_field = ZFaceField(grid)),
                    grid -> PrescribedAttenuationPAR(grid, 100; attenuation = 0.1),
                    grid -> PrescribedAttenuationPAR(grid, 100; attenuation = 0.1, interface_field = ZFaceField(grid)),
-                   grid -> MultiBandPhotosyntheticallyActiveRadiation(grid, 100))
+                   grid -> MultiBandPhotosyntheticallyActiveRadiation(grid, 100),
+                   grid -> SingleBandPhotosyntheticallyActiveRadiation(grid, 100; interface_field = ZFaceField(grid)))
 
     for FT in (Float64, Float32), light in build_light
         underlying_grid = RectilinearGrid(architecture, FT; size = (2, 2, Nz), extent = (2, 2, Nz))
