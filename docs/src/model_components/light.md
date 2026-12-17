@@ -6,7 +6,7 @@ We have two models implemented, a two band model by [Karleskind2011](@citet), an
 
 Models requiring light attenuation models will set these up automatically, for example [LOBSTER](@ref LOBSTER) sets `light_attenuation_model = TwoBandPhotosyntheticallyActiveRadiation()`. You may choose others. Additionally, you can pass the surface PAR as a function of horizontal position and time. The default for LOBSTER is `(x, y, t) -> 100*max(0.0, cos(t*π/(12hours)))`.
 
-The two band and prescribed attenuation models (below) share a common internal implementation of exponential light attenuation, which also allows them to optionally track ``PAR`` at cell faces as well as cell centres — see [Recording PAR at cell faces](@ref) below.
+The two band, single band and prescribed attenuation models (below) share a common internal implementation of exponential light attenuation, which also allows them to optionally track ``PAR`` at cell faces as well as cell centres — see [Recording PAR at cell faces](@ref) below.
 
 ## The multi band model
 The surface intensity is split into multiple bands (usually with equal weight, but users may specify custom weights), and the attenuation of each band (i) is computed from the radiative transfer equation:
@@ -40,9 +40,39 @@ where ``PAR_0`` is the surface value, ``k_r`` and ``k_b`` are the red and blue a
 | ``e_b``          | `chlorophyll_blue_exponent`       | -                                 |
 | ``r_\text{pig}`` | `pigment_ratio`                   | -                                 |
 
+## The single band model
+
+`SingleBandPhotosyntheticallyActiveRadiation` attenuates a single band of ``PAR`` with a coefficient which is a two branch power law in the total chlorophyll, as in MARBL's `compute_PAR` (after Morel and Maritorena, 2001, J. Geophys. Res., 106(C4), 7163–7180). With ``\chi = \max(Chl, \chi_\text{min})``,
+
+```math
+k(\chi) = \begin{cases} k^l \chi^{e^l} & \chi < \chi^\star, \\ k^h \chi^{e^h} & \chi \geq \chi^\star, \end{cases}
+```
+
+and the ``PAR`` stored in each cell is the mean of the exponential profile over the cell. Like the two band and prescribed attenuation models it accepts an `interface_field` on which to record ``PAR`` at cell faces (see [Recording PAR at cell faces](@ref)):
+
+```@example single_band
+using OceanBioME, Oceananigans
+using Oceananigans.Fields: ZFaceField
+
+grid = RectilinearGrid(size = (1, 1, 10), extent = (1, 1, 100))
+
+light_attenuation = SingleBandPhotosyntheticallyActiveRadiation(grid, 100; interface_field = ZFaceField(grid))
+```
+
+### Parameter variable names
+
+| Symbol                | Variable name                  | Units                              |
+|-----------------------|--------------------------------|------------------------------------|
+| ``k^l``               | `low_chlorophyll_attenuation`  | 1 / m / (mg Chl / m³) ``^{e^l}``   |
+| ``k^h``               | `high_chlorophyll_attenuation` | 1 / m / (mg Chl / m³) ``^{e^h}``   |
+| ``e^l``               | `low_chlorophyll_exponent`     | -                                  |
+| ``e^h``               | `high_chlorophyll_exponent`    | -                                  |
+| ``\chi^\star``        | `chlorophyll_branch_position`  | mg Chl / m³                        |
+| ``\chi_\text{min}``   | `minimum_chlorophyll`          | mg Chl / m³                        |
+
 ## Recording PAR at cell faces
 
-By default, the light attenuation models above return ``PAR`` sampled at the *centre* of each grid cell, found by integrating the attenuation downward from the surface. `TwoBandPhotosyntheticallyActiveRadiation` and `PrescribedAttenuationPAR` can additionally be given a field on which to record the attenuation at cell *faces* (interfaces), by passing the `interface_field` keyword argument, for example:
+By default, the light attenuation models above return ``PAR`` sampled at the *centre* of each grid cell, found by integrating the attenuation downward from the surface. `TwoBandPhotosyntheticallyActiveRadiation`, `SingleBandPhotosyntheticallyActiveRadiation` and `PrescribedAttenuationPAR` can additionally be given a field on which to record the attenuation at cell *faces* (interfaces), by passing the `interface_field` keyword argument, for example:
 
 ```julia
 using OceanBioME
