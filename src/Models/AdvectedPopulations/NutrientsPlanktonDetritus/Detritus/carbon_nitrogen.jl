@@ -18,21 +18,30 @@ small-particulate, and large-particulate classes. It adds the tracers `DON`, `DO
 `bPON`, and `bPOC`; the two particulate classes sink, and each pool remineralises to inorganic
 nutrients and carbon (partly via the dissolved pool).
 
+With `implicit_sinking = true` only `DON` and `DOC` are tracers: the solid waste is sunk and
+remineralised down each column by an [`ImplicitSinking`](@ref), and zooplankton do not graze on the
+particulate classes.
+
 Keyword Arguments
 =================
 
-- `grid`: (required) the geometry, needed to configure the sinking-speed fields
+- `grid`: (required) the geometry, needed to configure the sinking
 - `dissolved_remineralisation_rate`, `small_particle_remineralisation_rate`,
-  `large_particle_remineralisation_rate`: per-class remineralisation rates (1/s)
+  `large_particle_remineralisation_rate`: per-class remineralisation rates (1/s); with
+  `implicit_sinking` the particle rates only set the default `dissolution_lengths`
 - `small_fraction_of_solid_waste`: the fraction of solid plankton waste routed to the small
   particulate class (the rest goes to the large class)
 - `small_particle_remineralisation_dissolved_fraction`,
   `large_particle_remineralisation_dissolved_fraction`: the fraction of each particulate class's
   remineralisation that passes through the dissolved pool
 - `sinking_speeds`: a `NamedTuple` `(sPO = …, bPO = …)` of the small/large particle sinking speeds
-  (m/s), used unless `dissolution_lengths` is given
+  (m/s); with `implicit_sinking` they only set the default `dissolution_lengths`
 - `dissolution_lengths`: a `NamedTuple` `(sPO = …, bPO = …)` of the small/large particle dissolution
-  length scales (m), enabling implicit sinking in place of `sinking_speeds`
+  length scales (m), numbers or functions of `(i, j, k, grid, clock, fields)`; only used with
+  `implicit_sinking`
+- `implicit_sinking`: whether the particulate classes sink implicitly
+- `store_flux`: with `implicit_sinking`, whether the sinking flux through the bottom face of every cell
+  is stored
 - `open_bottom`: whether particulate detritus can sink out of the bottom of the domain
 """
 struct CarbonNitrogenDissolvedParticulate{FT, SK} <: AbstractSinkingDetritus{SK}
@@ -67,7 +76,7 @@ function CarbonNitrogenDissolvedParticulate(grid::AbstractGrid{FT};
                                             large_particle_remineralisation_dissolved_fraction = 1.0,
                                             sinking_speeds = (sPO = 3/day, bPO = 200/day),
                                             dissolution_lengths = (sPO = sinking_speeds.sPO / small_particle_remineralisation_rate,
-                                                                   bPO = sinking_speeds.bPO / large_particle_remineralisation_rate),
+                                                                   bPO = sinking_speeds.bPO / large_particle_remineralisation_rate), # m
                                             implicit_sinking = false,
                                             store_flux = false,
                                             open_bottom = true) where FT

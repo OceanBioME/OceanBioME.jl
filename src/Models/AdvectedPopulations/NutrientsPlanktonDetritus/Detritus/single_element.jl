@@ -8,21 +8,29 @@ particulate classes (which sink). The tracers added are the `dissolved_names` an
 classes, particulate matter sinks and remineralises, and a fraction of particulate remineralisation
 may be routed through the dissolved pool.
 
+With `implicit_sinking = true` the particulate classes are not tracers: the solid waste is sunk and
+remineralised down each column by an [`ImplicitSinking`](@ref), and zooplankton do not graze on the
+particulate classes.
+
 Keyword Arguments
 =================
 
-- `grid`: (required) the geometry, needed to configure the sinking-speed fields
+- `grid`: (required) the geometry, needed to configure the sinking
 - `dissolved_names`, `particulate_names`: the tracer name(s) of each dissolved / particulate class
 - `dissolved_remineralisation_rate`, `particulate_remineralisation_rate`: per-class remineralisation
-  rates (1/s)
+  rates (1/s); with `implicit_sinking` the particulate rates only set the default `dissolution_lengths`
 - `dissolved_waste_partitioning`, `particulate_waste_partitioning`: how dissolved / solid plankton
   waste is split across the classes (each sums to 1)
 - `dissolved_fraction_of_remineralisation`: the fraction of each particulate class's remineralisation
   that passes through the dissolved pool rather than directly to inorganic nutrients
-- `sinking_speeds`: the downward sinking speed of each particulate class (m/s), used unless
-  `dissolution_lengths` is given
-- `dissolution_lengths`: dissolution length scale for each particulate class (m), enabling implicit
-  sinking in place of `sinking_speeds`
+- `sinking_speeds`: the downward sinking speed of each particulate class (m/s); with
+  `implicit_sinking` they only set the default `dissolution_lengths`
+- `dissolution_lengths`: a `NamedTuple` by particulate name of the dissolution length scale of each
+  particulate class (m), numbers or functions of `(i, j, k, grid, clock, fields)`; only used with
+  `implicit_sinking`
+- `implicit_sinking`: whether the particulate classes sink implicitly
+- `store_flux`: with `implicit_sinking`, whether the sinking flux through the bottom face of every cell
+  is stored
 - `open_bottom`: whether particulate detritus can sink out of the bottom of the domain
 """
 struct DissolvedParticulate{N, M, DN, PN, FN, FM, SK} <: AbstractSinkingDetritus{SK}
@@ -91,7 +99,7 @@ function DissolvedParticulate(grid::AbstractGrid{FT}, dissolved_names = :DOM, pa
                               particulate_waste_partitioning = default_partitioning(particulate_names),
                               dissolved_fraction_of_remineralisation = repeat_property(particulate_names, one(FT)),
                               sinking_speeds = default_sinking_speeds(particulate_names),
-                              dissolution_lengths =
+                              dissolution_lengths = # m
                                 NamedTuple{possibly_tuple(particulate_names)}(possibly_tuple(values(sinking_speeds) ./ values(particulate_remineralisation_rate))),
                               implicit_sinking = false,
                               store_flux = false,
@@ -184,10 +192,6 @@ end
 
 @inline hard_organic_carbon_ratio(inorganic_carbon, ::DissolvedParticulate) = inorganic_carbon.hard_organic_carbon_ratio
 
-# The particulate classes are produced from the plankton's solid waste, less the hard organic matter carried by
-# the inorganic carbon's particles (see `ImplicitCalciumCarbonate`), which is taken from each class in proportion
-# to its `particulate_waste_partitioning`. Each class takes back the same share of its remineralisation, which is
-# split between the dissolved and inorganic pools like the class's own.
 @inline particulate_production(i, j, k, grid, bgc, fields, auxiliary_fields) =
     solid_waste(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields) -
     hard_organic_production(i, j, k, grid, bgc.inorganic_carbon, bgc, fields, auxiliary_fields)

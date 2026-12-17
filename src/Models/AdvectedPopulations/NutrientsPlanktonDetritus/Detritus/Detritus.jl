@@ -32,6 +32,8 @@ using ..NutrientsPlanktonDetritusModels.NutrientsModels:
     SingleTracerNutrient,
     NitrateAmmonia
 
+using ..NutrientsPlanktonDetritusModels.InorganicCarbonModels: NPD_ICC
+
 import Adapt: adapt_structure
 import Base: summary, show
 
@@ -48,14 +50,14 @@ import ..NutrientsPlanktonDetritusModels:
     inorganic_iron_waste,
     inorganic_silicon_waste,
     component_tendency,
-    component_drift_velocity
+    component_drift_velocity,
+    implicit_floor_fluxes
 
 """
     AbstractSinkingDetritus{SK}
 
-Abstract supertype for detritus models that carry a `sinking :: SK` field, where `SK` is either
-[`ExplicitSinking`](@ref) or [`ImplicitSinking`](@ref). Provides a shared
-`update_biogeochemical_state!` implementation for implicit sinking.
+Supertype of the detritus components with sinking particulate classes. Their `sinking` field, of type
+`SK`, is an [`ExplicitSinking`](@ref) or an [`ImplicitSinking`](@ref).
 """
 abstract type AbstractSinkingDetritus{SK} end
 
@@ -68,8 +70,26 @@ include("carbon_nitrogen.jl")
 update_biogeochemical_state!(model, detritus::AbstractSinkingDetritus{<:ImplicitSinking}, npd::NutrientsPlanktonDetritus) =
     compute_implicit_sinking!(model, detritus.sinking, detritus, npd)
 
-# The sinking organic matter mass for `SimpleIron`'s `ParticleScavenging`, from the stored implicit sinking flux of
-# single element detritus (in the plankton's units, so the plankton's carbon ratio gives its carbon)
+implicit_floor_fluxes(detritus::AbstractSinkingDetritus, npd::NutrientsPlanktonDetritus) =
+    class_floor_fluxes(detritus.sinking)
+
+class_floor_fluxes(sinking::ImplicitSinking) = sinking.floor_flux
+class_floor_fluxes(::ExplicitSinking) = NamedTuple()
+
+# each particulate class also takes its share of the hard organic matter leaving with the calcium carbonate, whether
+# it sinks implicitly or as a tracer
+function implicit_floor_fluxes(detritus::DissolvedParticulate{<:Any, M, <:Any, PN}, npd::NPD_ICC) where {M, PN}
+    inorganic_carbon = npd.inorganic_carbon
+
+    hard_organic_floor_flux = inorganic_carbon.hard_organic_carbon_ratio / carbon_ratio(npd.plankton, npd) *
+                              sum(values(inorganic_carbon.sinking.floor_flux))
+
+    floor_fluxes = class_floor_fluxes(detritus.sinking)
+
+    return NamedTuple{PN}(ntuple(m -> get(floor_fluxes, PN[m], 0) +
+                                      detritus.particulate_waste_partitioning[m] * hard_organic_floor_flux, M))
+end
+
 const FluxStoringImplicitSinking = ImplicitSinking{<:Any, <:Any, <:Any, <:Any, <:NamedTuple}
 
 const FluxStoringSingleElementDetritus = Union{Detritus{<:Any, <:FluxStoringImplicitSinking},
@@ -77,6 +97,7 @@ const FluxStoringSingleElementDetritus = Union{Detritus{<:Any, <:FluxStoringImpl
 
 stores_sinking_flux(::FluxStoringSingleElementDetritus) = true
 
+# ng cm⁻² s⁻¹, from the stored flux in the plankton's units
 @inline sinking_particle_mass_flux(i, j, k, grid, detritus::FluxStoringSingleElementDetritus, bgc::NPD{FT}) where FT =
     sinking_flux_into(i, j, k, detritus.sinking.flux) * carbon_ratio(bgc.plankton, bgc) *
     convert(FT, nmol_per_cm²_per_mmol_per_m² * organic_matter_mass_per_carbon)

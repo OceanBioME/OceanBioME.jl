@@ -339,7 +339,8 @@ using Oceananigans.Biogeochemistry: update_biogeochemical_state!, required_bioge
         Nz = length(Δz)
         floor_index = isnothing(floor_depth) ? 1 : findfirst(>(floor_depth), centres)
 
-        # the flux out of the bottom of each cell is what entered and was produced, less what is remineralised over ℓ
+        # the flux out of the bottom of each cell is what is left of that which entered and was produced, after
+        # remineralisation over ℓ on the way down the cell
         expected_remineralisation = zeros(Nz)
         F = 0.0
 
@@ -347,7 +348,8 @@ using Oceananigans.Biogeochemistry: update_biogeochemical_state!, required_bioge
             Π = k == Nz ? production / Δz[k] : 0.0
 
             Fᵢₙ = F
-            F = (Fᵢₙ + Π * Δz[k]) / (1 + Δz[k] / ℓ(centres[k]))
+            transmitted = exp(-Δz[k] / ℓ(centres[k]))
+            F = Fᵢₙ * transmitted + Π * ℓ(centres[k]) * (1 - transmitted)
 
             expected_remineralisation[k] = Π + (Fᵢₙ - F) / Δz[k]
         end
@@ -371,6 +373,17 @@ using Oceananigans.Biogeochemistry: update_biogeochemical_state!, required_bioge
 
         @test first(on_cpu(closed_sinking.floor_flux.D)) == 0
         @test sum(column(closed_sinking.remineralisation.D) .* Δz) ≈ production rtol = 1e-12
+    end
+
+    @testset "Infinite dissolution length" begin
+        faces = uniform_faces
+        Δz = diff(faces)
+
+        sinking = sinking_column(column_grid(faces); dissolution_length = Inf)
+
+        # nothing is remineralised on the way down, so all that is produced leaves through the floor
+        @test all(isapprox.(column(sinking.remineralisation.D), 0, atol = 1e-12 * production / first(Δz)))
+        @test first(on_cpu(sinking.floor_flux.D)) ≈ production rtol = 1e-12
     end
 
     @testset "A sediment receives the floor flux" begin
@@ -840,8 +853,7 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels: solid_waste, particulat
     time_step!(model, 1.0)
     @test CUDA.@allowscalar all(isfinite, interior(model.tracers.Lig))
 
-    # with an `IronQuota` the ligand is lost with the plankton's gross iron uptake, the quota times all of their
-    # production (MARBL's `photoFe`)
+    # with an `IronQuota` the plankton's gross iron uptake is the quota times all of their production
     plankton = ImplicitProductivity(; iron_ratio = IronQuota(), nutrient_half_saturations = (phosphate = 0.5, iron = 1e-4))
 
     function quota_model(Lₜ; plankton = plankton)
@@ -1605,18 +1617,16 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels.InorganicCarbonModels: p
                 Π = OceanBioME.implicit_sinking_production(1, 1, k, grid, bgc.inorganic_carbon, bgc,
                                                            model.tracers, aux, Val(:CaCO₃))
                 F_in = F
-                F = (F_in + Π * Δz) / (1 + Δz / ℓ)
+                F = F_in * exp(-Δz / ℓ) + Π * ℓ * (1 - exp(-Δz / ℓ))
 
                 @test sinking.remineralisation.CaCO₃[1, 1, k] ≈ Π + (F_in - F) / Δz rtol = 1e-12
             end
 
             @test sinking.floor_flux.CaCO₃[1, 1, 1] ≈ F rtol = 1e-12
 
-            # well below the production the flux decays by 1 / (1 + Δz / ℓ) a cell, which is exp(-Δz / ℓ) to
-            # second order in Δz / ℓ
+            # well below the production the flux decays by exp(-Δz / ℓ) a cell
             R = [sinking.remineralisation.CaCO₃[1, 1, k] for k in 1:Nz]
-            @test R[5] / R[6] ≈ 1 / (1 + Δz / ℓ) rtol = 1e-12
-            @test isapprox(R[5] / R[6], exp(-Δz / ℓ), atol = (Δz / ℓ)^2 / 2)
+            @test R[5] / R[6] ≈ exp(-Δz / ℓ) rtol = 1e-12
         end
     end
 
@@ -1647,5 +1657,173 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels.InorganicCarbonModels: p
         # the replicates have the same tendencies (compared on the CPU: `≈` would broadcast a GPU array with a CPU one)
         @test Array(interior(model.tracers.DIC2) .- interior(model.tracers.DIC1)) ≈ fill(100, 1, 1, Nz) rtol = 1e-12
         @test Array(interior(model.tracers.Alk2) .- interior(model.tracers.Alk1)) ≈ fill(50, 1, 1, Nz) rtol = 1e-12
+    end
+end
+
+using Oceananigans.Architectures: on_architecture
+
+@testset "Sinking fluxes into a sediment" begin
+    Nz = 20
+    grid = RectilinearGrid(architecture; size = (1, 1, Nz), extent = (1, 1, 2000))
+    Δz = 2000 / Nz
+
+    PAR = CenterField(grid)
+    set!(PAR, (x, y, z) -> z > -300 ? 100 * exp(z / 50) : 0)
+    light_attenuation = PrescribedPhotosyntheticallyActiveRadiation(PAR)
+
+    floor_value(field) = first(on_architecture(CPU(), interior(field)))
+    inventory(field) = sum(on_architecture(CPU(), interior(field))) * Δz
+
+    @testset "hard organic matter" begin
+        partitioning = (0.3, 0.7)
+
+        detritus = DissolvedParticulate(grid, :DOP, (:sPOP, :bPOP);
+                                        particulate_waste_partitioning = partitioning,
+                                        dissolution_lengths = (sPOP = 500, bPOP = 3000),
+                                        implicit_sinking = true)
+
+        sediment = InstantRemineralisationSediment(grid; sinking_tracers = (:sPOP, :bPOP), remineralisation_reciever = :PO₄)
+
+        biogeochemistry = MITgcmDIC(grid; detritus, inorganic_carbon = ImplicitCalciumCarbonate(grid), light_attenuation, sediment)
+
+        model = NonhydrostaticModel(grid; biogeochemistry, advection = nothing)
+        set!(model, Fe = 1e-3, PO₄ = 2, DOP = 0.1, DIC = 2000, Alk = 2300, O₂ = 200)
+
+        phosphorus() = inventory(model.tracers.PO₄) + inventory(model.tracers.DOP) + floor_value(sediment.fields.storage)
+
+        P₀ = phosphorus()
+
+        for _ in 1:5
+            time_step!(model, 1day)
+        end
+
+        @test phosphorus() ≈ P₀ rtol = 1e-12
+
+        bgc = biogeochemistry.underlying_biogeochemistry
+        ic = bgc.inorganic_carbon
+
+        # mol P / mol CaCO₃ × the calcium carbonate leaving
+        hard_organic_flux = ic.hard_organic_carbon_ratio / bgc.plankton.carbon_ratio * sum(floor_value, ic.sinking.floor_flux)
+
+        @test hard_organic_flux > 0
+
+        for (name, share) in zip((:sPOP, :bPOP), partitioning)
+            @test floor_value(sediment.tracked_fields[name]) ≈
+                    floor_value(detritus.sinking.floor_flux[name]) + share * hard_organic_flux rtol = 1e-12
+        end
+    end
+
+    @testset "hard organic matter with an explicitly sinking detritus" begin
+        sediment = InstantRemineralisationSediment(grid; sinking_tracers = (:POP, ), remineralisation_reciever = :PO₄)
+
+        biogeochemistry = MITgcmDIC(grid;
+                                    detritus = DissolvedParticulate(grid, :DOP, :POP; open_bottom = true),
+                                    inorganic_carbon = ImplicitCalciumCarbonate(grid),
+                                    light_attenuation, sediment)
+
+        model = NonhydrostaticModel(grid; biogeochemistry, advection = Centered())
+        set!(model, Fe = 1e-3, PO₄ = 2, DOP = 0.1, POP = 0.1, DIC = 2000, Alk = 2300, O₂ = 200)
+
+        phosphorus() = inventory(model.tracers.PO₄) + inventory(model.tracers.DOP) + inventory(model.tracers.POP) +
+                       floor_value(sediment.fields.storage)
+
+        P₀ = phosphorus()
+
+        for _ in 1:5
+            time_step!(model, 1day)
+        end
+
+        @test phosphorus() ≈ P₀ rtol = 1e-12
+
+        bgc = biogeochemistry.underlying_biogeochemistry
+        ic = bgc.inorganic_carbon
+
+        hard_organic_flux = ic.hard_organic_carbon_ratio / bgc.plankton.carbon_ratio * sum(floor_value, ic.sinking.floor_flux)
+
+        w = Oceananigans.Biogeochemistry.biogeochemical_drift_velocity(biogeochemistry, Val(:POP)).w
+        POP_flux = CUDA.@allowscalar OceanBioME.Sediments.sinking_flux(1, 1, 1, grid, Centered(), w, model.tracers.POP)
+
+        @test hard_organic_flux > 0
+        @test POP_flux > 0
+        @test floor_value(sediment.tracked_fields.POP) ≈ POP_flux + hard_organic_flux rtol = 1e-12
+    end
+
+    @testset "calcium carbonate and particulate iron" begin
+        iron = SimpleIron(; sinking = ImplicitSinking(grid, (; PFe = 1000)))
+
+        # tracked by a sediment for organic matter, as none takes these classes
+        sediment = InstantRemineralisationSediment(grid;
+                                                   sinking_tracers = (:soft_CaCO₃, :hard_CaCO₃, :PFe),
+                                                   remineralisation_reciever = :PO₄)
+
+        biogeochemistry = MITgcmDIC(grid;
+                                    nutrients = Nutrients(; phosphate = OceanBioME.PO₄, iron),
+                                    inorganic_carbon = ImplicitCalciumCarbonate(grid),
+                                    implicit_sinking = true,
+                                    light_attenuation,
+                                    sediment)
+
+        model = NonhydrostaticModel(grid; biogeochemistry, advection = nothing)
+        set!(model, Fe = 1e-3, PO₄ = 2, DOP = 0.1, DIC = 2000, Alk = 2300, O₂ = 200)
+
+        time_step!(model, 1day)
+
+        bgc = biogeochemistry.underlying_biogeochemistry
+        floor_fluxes = merge(bgc.inorganic_carbon.sinking.floor_flux, bgc.nutrients.iron.sinking.floor_flux)
+
+        for name in (:soft_CaCO₃, :hard_CaCO₃, :PFe)
+            @test floor_value(floor_fluxes[name]) > 0
+            @test floor_value(sediment.tracked_fields[name]) == floor_value(floor_fluxes[name])
+        end
+    end
+
+    @testset "explicit sinking" begin
+        sinking_speed = 2 / day
+
+        sediment = InstantRemineralisationSediment(grid)
+        biogeochemistry = NPZD(grid; detritus = Detritus(grid; sinking_speed), light_attenuation, sediment)
+
+        model = NonhydrostaticModel(grid; biogeochemistry)
+        set!(model, N = 1, P = 1, Z = 1, D = 3)
+
+        time_step!(model, 60)
+
+        @test floor_value(sediment.tracked_fields.D) ≈ sinking_speed * floor_value(model.tracers.D) rtol = 1e-12
+    end
+
+    @testset "immersed bottom" begin
+        underlying_grid = RectilinearGrid(architecture; size = (3, 3, 8), extent = (3, 3, 800))
+        grid = ImmersedBoundaryGrid(underlying_grid, GridFittedBottom((x, y) -> -500 - 50x))
+
+        PAR = CenterField(grid)
+        set!(PAR, (x, y, z) -> 100 * exp(z / 50))
+
+        sediment = InstantRemineralisationSediment(grid; sinking_tracers = (:POP,), remineralisation_reciever = :PO₄)
+
+        biogeochemistry = MITgcmDIC(grid;
+                                    implicit_sinking = true,
+                                    light_attenuation = PrescribedPhotosyntheticallyActiveRadiation(PAR),
+                                    sediment)
+
+        # no free surface: the cells are too narrow for the barotropic substeps of the default
+        model = HydrostaticFreeSurfaceModel(grid; biogeochemistry, tracers = (:T, :S), buoyancy = nothing, free_surface = nothing)
+        set!(model, Fe = 1e-3, PO₄ = 2, DOP = 0.1, DIC = 2000, Alk = 2300, O₂ = 200)
+
+        on_cpu(field) = on_architecture(CPU(), interior(field))
+
+        phosphorus() = sum(on_cpu(Field(Integral(model.tracers.PO₄ + model.tracers.DOP, dims = 3)))) +
+                       sum(on_cpu(sediment.fields.storage))
+
+        P₀ = phosphorus()
+
+        for _ in 1:20
+            time_step!(model, 600)
+        end
+
+        floor_flux = on_cpu(biogeochemistry.underlying_biogeochemistry.detritus.sinking.floor_flux.POP)
+
+        @test all(floor_flux .> 0)
+        @test on_cpu(sediment.tracked_fields.POP) == floor_flux
+        @test phosphorus() ≈ P₀ rtol = 1e-12
     end
 end
