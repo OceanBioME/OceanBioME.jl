@@ -46,7 +46,9 @@ B_{CaCO_3} = \begin{cases} f_{sat}F_{CaCO_3} & \Omega_{calcite} > \Omega_{crit},
 \frac{\partial Alk}{\partial t} = 2\frac{F_{CaCO_3} - B_{CaCO_3}}{\Delta z}.
 ```
 
-``\Omega_{calcite}`` is diagnosed in the floor cell with the sediment's `carbon_chemistry` from the model's temperature and salinity and the hydrostatic pressure at the bottom face of the floor cell.
+``\Omega_{calcite}`` is diagnosed in the floor cell with the sediment's `carbon_chemistry`, at the bottom face of the floor cell.
+By default (`seawater_conversion = TEOS10Conversion()`) the model's temperature and salinity are taken to be Conservative Temperature and Absolute Salinity: they are converted to the in-situ temperature and practical salinity (``S_A \times 35 / 35.16504``) which the carbon chemistry takes, and the pressure is the TEOS-10 sea pressure at the floor's depth and latitude (the equator on a rectilinear grid).
+With `seawater_conversion = nothing` the temperature and salinity are used as they are, with the hydrostatic pressure.
 With replicates of the carbonate system the floor flux is shared and each replicate is buried according to its own ``\Omega_{calcite}``.
 
 ### Iron

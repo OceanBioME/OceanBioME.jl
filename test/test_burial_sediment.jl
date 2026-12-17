@@ -3,6 +3,8 @@ include("dependencies_for_runtests.jl")
 using Oceananigans.Biogeochemistry: update_tendencies!
 using OceanBioME.Models.NutrientsPlanktonDetritusModels: nitrogen_ratio, iron_ratio, organic_burial_fraction
 using OceanBioME.Models.NutrientsPlanktonDetritusModels.InorganicCarbonModels: hard_organic_ratio
+using OceanBioME.Models.CarbonChemistryModel: calcium_carbonate_saturation
+using GibbsSeaWater: gsw_p_from_z, gsw_t_from_ct, gsw_sp_from_sr
 
 @testset "BurialSediment" begin
     Nz = 20
@@ -158,6 +160,26 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels.InorganicCarbonModels: h
 
         @test value(diagnostics.CaCO₃_burial1) ≈ F_CaCO₃ / 2
         @test sediment_tendencies(model).DIC1 ≈ (R_CP * F_P + F_CaCO₃ / 2) / Δz
+    end
+
+    @testset "calcite saturation at the floor" begin
+        chemistry = (; DIC = 2000.0, Alk = 2300.0, phosphate = 2.0)
+
+        # the model's T = 4 and S = 35 are Conservative Temperature and Absolute Salinity, converted as the GSW toolbox does
+        model = burial_model()
+        carbon_chemistry = model.biogeochemistry.sediment.carbon_chemistry
+        p = gsw_p_from_z(-2000.0, 0.0)
+
+        @test value(burial_diagnostics(model).Ω_calcite1) ≈
+            calcium_carbonate_saturation(carbon_chemistry; chemistry..., T = gsw_t_from_ct(35.0, 4.0, p), S = gsw_sp_from_sr(35.0),
+                                         water_pressure = p / 10) rtol = 1e-5
+
+        # or the in-situ temperature and practical salinity, under the hydrostatic pressure
+        model = burial_model(; sediment = BurialSediment(grid; seawater_conversion = nothing))
+
+        @test value(burial_diagnostics(model).Ω_calcite1) ≈
+            calcium_carbonate_saturation(carbon_chemistry; chemistry..., T = 4.0, S = 35.0,
+                                         water_pressure = 2000 * Oceananigans.defaults.gravitational_acceleration * 1026 / 100000)
     end
 
     @testset "budget over a step" begin

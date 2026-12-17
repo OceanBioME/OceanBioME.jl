@@ -3,7 +3,8 @@ using KernelAbstractions: @kernel, @index
 using Oceananigans: defaults
 using Oceananigans.AbstractOperations: KernelFunctionOperation
 using Oceananigans.Architectures: architecture
-using Oceananigans.Grids: Center, Face, znode
+using Oceananigans.Grids: Center, Face, RectilinearGrid, znode, φnode
+using Oceananigans.ImmersedBoundaries: ImmersedBoundaryGrid
 using Oceananigans.Operators: Δzᶜᶜᶜ
 using Oceananigans.Units: day
 using Oceananigans.Utils: launch!
@@ -15,6 +16,7 @@ using ..CarbonChemistryModel: CarbonChemistry, calcium_carbonate_saturation,
 
 using .InorganicCarbonModels: AbstractInorganicCarbon, hard_organic_ratio
 using .OxygenModels: oxygen_consumption_fraction
+using .TEOS10Conversions: sea_pressure, in_situ_temperature, θᴾ_from_Θ
 
 import Oceananigans.Biogeochemistry: update_tendencies!
 
@@ -42,7 +44,16 @@ import Oceananigans.Biogeochemistry: update_tendencies!
 ##### source (`fesedflux`) is not included.
 #####
 
-struct BurialSediment{P, CC, FI}
+"""
+    TEOS10Conversion()
+
+The model's `T` and `S` are Conservative Temperature (°C) and Absolute Salinity (g/kg), which
+[`BurialSediment`](@ref) converts to the in-situ temperature and practical salinity that the carbon chemistry
+takes, with the TEOS-10 sea pressure at the floor.
+"""
+struct TEOS10Conversion end
+
+struct BurialSediment{P, CC, SC, FI}
           particulate_burial_intercept :: P  # –
         particulate_burial_coefficient :: P  # –
     particulate_burial_half_saturation :: P  # mmol C m⁻² s⁻¹
@@ -51,6 +62,7 @@ struct BurialSediment{P, CC, FI}
      saturated_calcite_burial_fraction :: P  # –
                   iron_return_fraction :: P  # –
                       carbon_chemistry :: CC
+                   seawater_conversion :: SC
                          floor_indices :: FI
 end
 
@@ -63,7 +75,8 @@ end
                    calcite_saturation_threshold = 0.89,
                    saturated_calcite_burial_fraction = 1,
                    iron_return_fraction = 0,
-                   carbon_chemistry = CarbonChemistry(eltype(grid)))
+                   carbon_chemistry = CarbonChemistry(eltype(grid)),
+                   seawater_conversion = TEOS10Conversion())
 
 A sediment for the `sediment` slot of a phosphorus based [`NutrientsPlanktonDetritus`](@ref) biogeochemistry
 (e.g. [`MITgcmDIC`](@ref)) which takes up everything such a model sends through an open bottom, burying part of
@@ -109,10 +122,10 @@ Keyword Arguments
 - `iron_return_fraction`: the fraction of the iron reaching the floor which is not released with the remineralised
   organic matter (the iron of the buried organic matter and the particulate iron) that is released in the floor
   cell rather than buried (default 0)
-- `carbon_chemistry`: the `CarbonChemistry` the saturation is diagnosed with, from the model's `T` and `S` as
-  they are and the hydrostatic pressure at the bottom face of the floor cell. Unlike
-  [`ExplicitCalciumCarbonate`](@ref), which takes the pressure at the cell centre, it does not use a `pressure`
-  field of the model
+- `carbon_chemistry`: the `CarbonChemistry` the saturation is diagnosed with, at the bottom face of the floor cell
+- `seawater_conversion`: [`TEOS10Conversion`](@ref) (default) where the model's `T` and `S` are Conservative
+  Temperature and Absolute Salinity, or `nothing` where they are the in-situ temperature and practical salinity,
+  when the pressure is hydrostatic
 """
 function BurialSediment(grid;
                         particulate_burial_intercept = 0.013,
@@ -122,7 +135,8 @@ function BurialSediment(grid;
                         calcite_saturation_threshold = 0.89,
                         saturated_calcite_burial_fraction = 1,
                         iron_return_fraction = 0,
-                        carbon_chemistry = CarbonChemistry(eltype(grid)))
+                        carbon_chemistry = CarbonChemistry(eltype(grid)),
+                        seawater_conversion = TEOS10Conversion())
 
     FT = eltype(grid)
 
@@ -143,6 +157,7 @@ function BurialSediment(grid;
                           Ref(convert(FT, saturated_calcite_burial_fraction)),
                           Ref(convert(FT, iron_return_fraction)),
                           carbon_chemistry,
+                          seawater_conversion,
                           calculate_bottom_indices(grid))
 end
 
@@ -156,6 +171,7 @@ Adapt.adapt_structure(to, s::BurialSediment) =
                    s.saturated_calcite_burial_fraction[],
                    s.iron_return_fraction[],
                    adapt(to, s.carbon_chemistry),
+                   s.seawater_conversion,
                    adapt(to, s.floor_indices))
 
 Base.summary(::BurialSediment) = "BurialSediment"
@@ -269,21 +285,35 @@ end
     return @inbounds POP_floor_flux[i, j, 1] + hard_organic_ratio(i, j, kf, grid, bgc.inorganic_carbon, bgc, fields) * F_CaCO₃
 end
 
-# bar, gauge, at the floor (the bottom face of the floor cell); `hydrostatic_pressure` of `ExplicitCalciumCarbonate`
-# is that at the cell centre, or a `pressure` field's
-@inline floor_pressure(i, j, kf, grid, gravitational_acceleration) =
-    abs(znode(i, j, kf, grid, Center(), Center(), Face())) * convert(eltype(grid), gravitational_acceleration * 1026 / 100000)
+@inline floor_latitude(i, j, kf, grid) = φnode(i, j, kf, grid, Center(), Center(), Face())
+@inline floor_latitude(i, j, kf, grid::RectilinearGrid) = zero(grid)
+@inline floor_latitude(i, j, kf, grid::ImmersedBoundaryGrid) = floor_latitude(i, j, kf, grid.underlying_grid)
 
-@inline function floor_calcite_saturation(i, j, kf, grid, carbon_chemistry, DIC, Alk, fields, gravitational_acceleration)
-    T = @inbounds fields.T[i, j, kf]
-    S = @inbounds fields.S[i, j, kf]
+# the in-situ temperature (°C), practical salinity and gauge pressure (bar) at the bottom face of the floor cell
+@inline function floor_water_state(i, j, kf, grid, ::TEOS10Conversion, fields, gravitational_acceleration)
+    z = znode(i, j, kf, grid, Center(), Center(), Face())
+    p = sea_pressure(z, floor_latitude(i, j, kf, grid)) # dbar
+
+    Sᴬ = @inbounds fields.S[i, j, kf]
+    θᴾ = θᴾ_from_Θ(max(0, Sᴬ), @inbounds fields.T[i, j, kf])
+
+    return in_situ_temperature(Sᴬ, θᴾ, p), Sᴬ * convert(typeof(Sᴬ), 35 / 35.16504), p / 10
+end
+
+@inline function floor_water_state(i, j, kf, grid, ::Nothing, fields, gravitational_acceleration)
+    z = znode(i, j, kf, grid, Center(), Center(), Face())
+    p = abs(z) * convert(eltype(grid), gravitational_acceleration * 1026 / 100000)
+
+    return @inbounds fields.T[i, j, kf], fields.S[i, j, kf], p
+end
+
+@inline function floor_calcite_saturation(i, j, kf, grid, s, DIC, Alk, fields, gravitational_acceleration)
+    T, S, water_pressure = floor_water_state(i, j, kf, grid, s.seawater_conversion, fields, gravitational_acceleration)
 
     silicate  = silicate_concentration(grid, i, j, kf, fields)
     phosphate = phosphate_concentration(grid, i, j, kf, fields)
 
-    water_pressure = floor_pressure(i, j, kf, grid, gravitational_acceleration)
-
-    return @inbounds calcium_carbonate_saturation(carbon_chemistry;
+    return @inbounds calcium_carbonate_saturation(s.carbon_chemistry;
                                                   DIC = DIC[i, j, kf], Alk = Alk[i, j, kf],
                                                   T, S, water_pressure, phosphate, silicate)
 end
@@ -312,7 +342,7 @@ end
 @inline function add_carbonate_tendencies!(carbonates, i, j, kf, grid, s, fields, organic_DIC, organic_Alk, F_CaCO₃, Δz, gravitational_acceleration)
     c = first(carbonates)
 
-    Ω = floor_calcite_saturation(i, j, kf, grid, s.carbon_chemistry, c.DIC, c.Alk, fields, gravitational_acceleration)
+    Ω = floor_calcite_saturation(i, j, kf, grid, s, c.DIC, c.Alk, fields, gravitational_acceleration)
     C = (1 - buried_calcite_fraction(s, Ω)) * F_CaCO₃
 
     @inbounds begin
@@ -420,7 +450,7 @@ end
 
 @inline function calcite_saturation_diagnostic(i, j, k, grid, s, DIC, Alk, fields, gravitational_acceleration)
     kf = @inbounds s.floor_indices[i, j, 1]
-    return floor_calcite_saturation(i, j, kf, grid, s.carbon_chemistry, DIC, Alk, fields, gravitational_acceleration)
+    return floor_calcite_saturation(i, j, kf, grid, s, DIC, Alk, fields, gravitational_acceleration)
 end
 
 @inline function iron_burial_diagnostic(i, j, k, grid, s, bgc, fields, POP_floor_flux, CaCO₃_floor_flux, particulate_iron_floor_flux)
@@ -436,7 +466,7 @@ end
     kf = @inbounds s.floor_indices[i, j, 1]
     F_CaCO₃ = summed_floor_flux(i, j, CaCO₃_floor_flux)
 
-    Ω = floor_calcite_saturation(i, j, kf, grid, s.carbon_chemistry, DIC, Alk, fields, gravitational_acceleration)
+    Ω = floor_calcite_saturation(i, j, kf, grid, s, DIC, Alk, fields, gravitational_acceleration)
 
     return buried_calcite_fraction(s, Ω) * F_CaCO₃
 end

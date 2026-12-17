@@ -20,7 +20,7 @@ export Oxygen
 
 export SugarKelp, SugarKelpParticles, GiantKelp
 
-export InstantRemineralisationSediment, SimpleMultiGSediment, BurialSediment, burial_diagnostics
+export InstantRemineralisationSediment, SimpleMultiGSediment, BurialSediment, TEOS10Conversion, burial_diagnostics
 export DepthDependantSinkingSpeed, PrescribedLatitude, ModelLatitude, PISCESModel
 
 # Macroalgae models
