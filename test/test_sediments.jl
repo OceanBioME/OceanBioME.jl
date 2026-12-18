@@ -82,7 +82,7 @@ function test_sediment(grid, biogeochemistry, model_name, advection = WENO(order
     return model
 end
 
-bottom_height(x, y) = -1000 + 500 * exp(- (x^2 + y^2) / 250) # a perfect hill
+bottom_height(x, y) = -500 + 400 * exp(- (x^2 + y^2) / 25) # a perfect hill
 
 rectilinear_grid = RectilinearGrid(
     architecture;
