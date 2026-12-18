@@ -11,7 +11,7 @@ import OceanBioME: implicit_sinking_production
                              hard_organic_carbon_ratio = 0.01 * 100.09 / 12.01,
                              open_bottom = true,
                              store_flux = false,
-                             alkalinity_includes_phosphate = true)
+                             nitrogen_only_alkalinity = false)
 
 The inorganic carbon component for the `inorganic_carbon` slot of a [`NutrientsPlanktonDetritus`](@ref) model
 whose calcium carbonate sinks implicitly (see [`ImplicitSinking`](@ref)), alongside dissolved inorganic
@@ -60,19 +60,19 @@ Keyword Arguments
 - `hard_organic_carbon_ratio`: the organic carbon carried per calcium carbonate (mol C / mol CaCO₃)
 - `open_bottom`: whether calcium carbonate can sink out of the bottom of the domain
 - `store_flux`: whether the sinking flux through the bottom face of every cell is stored
-- `alkalinity_includes_phosphate`: whether the alkalinity changes with the phosphate which the plankton take up
-  and release with nitrogen, at their phosphate to nitrogen ratio; MARBL's does not
+- `nitrogen_only_alkalinity`: whether the alkalinity changes by exactly one for each nitrate or ammonium transformed,
+  as in MARBL, rather than also with the phosphate which the plankton take up and release with nitrogen
 """
 struct ImplicitCalciumCarbonate{N, FT, PP, SK} <: AbstractInorganicCarbon{N}
-             particulate_fraction :: FT # –
-          production_partitioning :: PP # –
-        hard_organic_carbon_ratio :: FT # mol C / mol CaCO₃
-                          sinking :: SK
-    alkalinity_includes_phosphate :: Bool
+         particulate_fraction :: FT # –
+      production_partitioning :: PP # –
+    hard_organic_carbon_ratio :: FT # mol C / mol CaCO₃
+                      sinking :: SK
+     nitrogen_only_alkalinity :: Bool
 
     ImplicitCalciumCarbonate{N}(particulate_fraction::FT, production_partitioning::PP,
-                                hard_organic_carbon_ratio::FT, sinking::SK, alkalinity_includes_phosphate) where {N, FT, PP, SK} =
-        new{N, FT, PP, SK}(particulate_fraction, production_partitioning, hard_organic_carbon_ratio, sinking, alkalinity_includes_phosphate)
+                                hard_organic_carbon_ratio::FT, sinking::SK, nitrogen_only_alkalinity) where {N, FT, PP, SK} =
+        new{N, FT, PP, SK}(particulate_fraction, production_partitioning, hard_organic_carbon_ratio, sinking, nitrogen_only_alkalinity)
 end
 
 function ImplicitCalciumCarbonate(grid::AbstractGrid{FT};
@@ -83,7 +83,7 @@ function ImplicitCalciumCarbonate(grid::AbstractGrid{FT};
                                   hard_organic_carbon_ratio = 0.01 * 100.09 / 12.01, # mol C / mol CaCO₃
                                   open_bottom = true,
                                   store_flux = false,
-                                  alkalinity_includes_phosphate = true) where FT
+                                  nitrogen_only_alkalinity = false) where FT
 
     sum(production_partitioning) ≈ 1 ||
         throw(ArgumentError("the `production_partitioning` sums to $(sum(production_partitioning)), not 1, " *
@@ -97,7 +97,7 @@ function ImplicitCalciumCarbonate(grid::AbstractGrid{FT};
                                                 production_partitioning,
                                                 convert(FT, hard_organic_carbon_ratio),
                                                 sinking,
-                                                alkalinity_includes_phosphate)
+                                                nitrogen_only_alkalinity)
 end
 
 const NPD_ICC{FT} = NPD{FT, <:Any, <:Any, <:Any, <:ImplicitCalciumCarbonate}
@@ -180,7 +180,7 @@ Adapt.adapt_structure(to, ic::ImplicitCalciumCarbonate{N}) where N =
                                 adapt(to, ic.production_partitioning),
                                 adapt(to, ic.hard_organic_carbon_ratio),
                                 adapt(to, ic.sinking),
-                                ic.alkalinity_includes_phosphate)
+                                ic.nitrogen_only_alkalinity)
 
 Base.summary(carbonates::DICAlkCarbonates{1}) =
     string("$(nameof(typeof(carbonates))) $(required_biogeochemical_tracers(carbonates))")

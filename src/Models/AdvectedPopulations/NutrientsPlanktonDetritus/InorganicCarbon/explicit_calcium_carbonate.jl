@@ -33,7 +33,7 @@ import Oceananigans.Biogeochemistry:
                     calcium_carbonate_sinking_speed = 10 / day,
                     open_bottom = true,
                     carbon_chemistry = CarbonChemistry(),
-                    alkalinity_includes_phosphate = true)
+                    nitrogen_only_alkalinity = false)
 
 The inorganic carbon component for the `inorganic_carbon` slot of a
 [`NutrientsPlanktonDetritus`](@ref) model that tracks calcium carbonate (`CaCO₃`) **explicitly** as its own
@@ -142,8 +142,8 @@ Keyword Arguments
 - `calcium_carbonate_sinking_speed`: downward sinking speed of `CaCO₃` (m/s), shared by all replicates
 - `open_bottom`: whether `CaCO₃` can sink out of the bottom of the domain
 - `carbon_chemistry`: the [`CarbonChemistry`](@ref) used to compute the calcium carbonate saturation `Ω`
-- `alkalinity_includes_phosphate`: whether the alkalinity changes with the phosphate which the plankton take up
-  and release with nitrogen, at their phosphate to nitrogen ratio; MARBL's does not
+- `nitrogen_only_alkalinity`: whether the alkalinity changes by exactly one for each nitrate or ammonium transformed,
+  as in MARBL, rather than also with the phosphate which the plankton take up and release with nitrogen
 """
 struct ExplicitCalciumCarbonate{N, R, CC, SV, SS} <: AbstractInorganicCarbon{N}
           calcium_carbonate_dissolution_rate :: R
@@ -153,7 +153,7 @@ struct ExplicitCalciumCarbonate{N, R, CC, SV, SS} <: AbstractInorganicCarbon{N}
                             carbon_chemistry :: CC
                             sinking_velocity :: SV
                 calcium_carbonate_saturation :: SS
-               alkalinity_includes_phosphate :: Bool
+                    nitrogen_only_alkalinity :: Bool
 
     ExplicitCalciumCarbonate{N}(calcium_carbonate_dissolution_rate::R,
                        calcium_carbonate_dissolution_exponent::R,
@@ -162,7 +162,7 @@ struct ExplicitCalciumCarbonate{N, R, CC, SV, SS} <: AbstractInorganicCarbon{N}
                        carbon_chemistry::CC,
                        sinking_velocity::SV,
                        calcium_carbonate_saturation::SS,
-                       alkalinity_includes_phosphate) where {N, R, CC, SV, SS} =
+                       nitrogen_only_alkalinity) where {N, R, CC, SV, SS} =
         new{N, R, CC, SV, SS}(calcium_carbonate_dissolution_rate,
                               calcium_carbonate_dissolution_exponent,
                               calcium_carbonate_precipitation_rate,
@@ -170,7 +170,7 @@ struct ExplicitCalciumCarbonate{N, R, CC, SV, SS} <: AbstractInorganicCarbon{N}
                               carbon_chemistry,
                               sinking_velocity,
                               calcium_carbonate_saturation,
-                              alkalinity_includes_phosphate)
+                              nitrogen_only_alkalinity)
 end
 
 """
@@ -199,7 +199,7 @@ function ExplicitCalciumCarbonate(grid::AbstractGrid{FT};
                          calcium_carbonate_sinking_speed = convert(FT, 10 / day),
                          open_bottom = true,
                          carbon_chemistry = CarbonChemistry(FT),
-                         alkalinity_includes_phosphate = true) where FT
+                         nitrogen_only_alkalinity = false) where FT
 
     sinking_velocity = setup_velocity_fields((; CaCO₃ = calcium_carbonate_sinking_speed), grid, open_bottom; three_D = true).CaCO₃
 
@@ -222,7 +222,7 @@ function ExplicitCalciumCarbonate(grid::AbstractGrid{FT};
                                        carbon_chemistry,
                                        sinking_velocity,
                                        calcium_carbonate_saturation,
-                                       alkalinity_includes_phosphate)
+                                       nitrogen_only_alkalinity)
 end
 
 const NPD_EC{FT} = NPD{FT, <:Any, <:Any, <:Any, <:ExplicitCalciumCarbonate}
@@ -391,7 +391,7 @@ Adapt.adapt_structure(to, ic::ExplicitCalciumCarbonate{N}) where N =
                        adapt(to, ic.carbon_chemistry),
                        adapt(to, ic.sinking_velocity),
                        adapt(to, ic.calcium_carbonate_saturation),
-                       ic.alkalinity_includes_phosphate)
+                       ic.nitrogen_only_alkalinity)
 
 Base.summary(ic::ExplicitCalciumCarbonate{1}) =
     string("ExplicitCalciumCarbonate $(required_biogeochemical_tracers(ic))")
