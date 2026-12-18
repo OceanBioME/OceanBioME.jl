@@ -66,12 +66,12 @@ convert_dissolution_length(FT, ℓ::Number) = convert(FT, ℓ)
 convert_dissolution_length(FT, ℓ::NamedTuple) = map(ℓ -> convert_dissolution_length(FT, ℓ), ℓ)
 convert_dissolution_length(FT, ℓ) = ℓ
 
-requires_stored_flux(ℓ) = false
-requires_stored_flux(ℓ::NamedTuple) = any(map(requires_stored_flux, values(ℓ)))
+requires_stored_flux(ℓ, tracer_names) = false
+requires_stored_flux(ℓ::NamedTuple, tracer_names) = any(map(rule -> requires_stored_flux(rule, tracer_names), values(ℓ)))
 
 function ImplicitSinking(grid::AbstractGrid{FT}, dissolution_length; tracer_names = keys(dissolution_length), open_bottom = true, store_flux = false) where FT
-    store_flux || !requires_stored_flux(dissolution_length) ||
-        throw(ArgumentError("An `ImplicitSinking` with a `ProportionalRemineralisation` needs to store its flux (`store_flux = true`)"))
+    store_flux || !requires_stored_flux(dissolution_length, tracer_names) ||
+        throw(ArgumentError("An `ImplicitSinking` with a class following one of its own classes needs to store its flux (`store_flux = true`)"))
 
     remineralisation = NamedTuple{tracer_names}(map(_ -> CenterField(grid), tracer_names))
     floor_flux = NamedTuple{tracer_names}(map(_ -> Field{Center, Center, Nothing}(grid), tracer_names))
@@ -247,7 +247,7 @@ particulate organic phosphorus like this with its particulate organic carbon, an
 
 `name` is a class of the same `ImplicitSinking` and must come before the class in its `tracer_names`, except for the
 particulate iron of a [`SimpleIron`](@ref), which follows a class of the detritus. Constructing an `ImplicitSinking`
-with this rule and `store_flux = false` throws an `ArgumentError`.
+with this rule for a `name` among its own classes and `store_flux = false` throws an `ArgumentError`.
 
 Keyword Arguments
 =================
@@ -268,7 +268,7 @@ julia> grid = RectilinearGrid(size = (1, 1, 10), extent = (1, 1, 1000));
 julia> sinking = ImplicitSinking(grid, (POC = 100, POP = ProportionalRemineralisation(:POC)); store_flux = true);
 
 julia> summary(sinking)
-"ImplicitSinking(ℓ=(POC = 100.0, POP = ProportionalRemineralisation{:POC, Nothing, Nothing}(nothing, nothing)) m)"
+"ImplicitSinking(ℓ=(POC = 100.0, POP = ProportionalRemineralisation(:POC)) m)"
 ```
 """
 struct ProportionalRemineralisation{name, D, R}
@@ -283,7 +283,14 @@ convert_dissolution_length(FT, rule::ProportionalRemineralisation{name}) where n
     ProportionalRemineralisation(name; desorption_rate = convert_dissolution_length(FT, rule.desorption_rate),
                                        reference_ratio = convert_dissolution_length(FT, rule.reference_ratio))
 
-requires_stored_flux(::ProportionalRemineralisation) = true
+requires_stored_flux(::ProportionalRemineralisation{name}, tracer_names) where name = name in tracer_names
+
+function Base.show(io::IO, rule::ProportionalRemineralisation{name}) where name
+    keywords = filter(!isnothing, (; rule.desorption_rate, rule.reference_ratio))
+    settings = join(("$key = $value" for (key, value) in pairs(keywords)), ", ")
+
+    return print(io, "ProportionalRemineralisation(", repr(name), isempty(settings) ? "" : "; " * settings, ")")
+end
 
 @inline dissolution_length(ℓ::Number, i, j, k, grid, clock, fields) = ℓ
 @inline dissolution_length(ℓ, i, j, k, grid, clock, fields) = ℓ(i, j, k, grid, clock, fields)

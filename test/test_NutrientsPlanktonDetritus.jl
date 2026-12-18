@@ -505,6 +505,13 @@ Adapt.adapt_structure(to, component::TracerProduction) = TracerProduction(Adapt.
         grid = RectilinearGrid(architecture; size = (1, 1, 3), x = (0, 1), y = (0, 1), z = three_cell_faces)
         @test_throws ArgumentError ImplicitSinking(grid, (carbon = ℓ, phosphorus = ProportionalRemineralisation(:carbon)))
 
+        # a class following a class of another component does not need to store its flux
+        @test ImplicitSinking(grid, (; PFe = ProportionalRemineralisation(:POC))) isa ImplicitSinking
+
+        @test sprint(show, ProportionalRemineralisation(:POC)) == "ProportionalRemineralisation(:POC)"
+        @test sprint(show, ProportionalRemineralisation(:POC; desorption_rate = 1e-4, reference_ratio = 3e-6)) ==
+              "ProportionalRemineralisation(:POC; desorption_rate = 0.0001, reference_ratio = 3.0e-6)"
+
         # with a reference ratio the iron remineralises at that ratio to the carbon where no carbon enters, and with a
         # desorption rate that fraction of the iron entering a cell is also remineralised per metre
         desorption_rate, reference_ratio = 0.01, 0.2
@@ -1543,13 +1550,13 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels: nutrient_uptake
 
     # a column with silicon, calcium carbonate and dust whose organic matter and minerals cannot leave, after one update
     # of the state
-    function iron_column(FT = Float64; total_ligand = 1e-3, open_bottom = false, surface_PAR = 100, subcolumns = nothing,
+    function iron_column(FT = Float64; total_ligand = 1e-3, open_bottom = false, store_flux = false, surface_PAR = 100, subcolumns = nothing,
                                        initial_conditions...)
 
         grid = RectilinearGrid(architecture, FT; size = (1, 1, Nz), extent = (1, 1, Nz * Δz))
 
         iron = SimpleIron{FT}(; scavenging = ParticleScavenging(), ligand_stability = 1e8, total_ligand,
-                                sinking = ImplicitSinking(grid, (; PFe = marbl_particulate_iron); open_bottom, store_flux = true))
+                                sinking = ImplicitSinking(grid, (; PFe = marbl_particulate_iron); open_bottom, store_flux))
 
         biogeochemistry = NutrientsPlanktonDetritus(grid;
                                                     nutrients = Nutrients(; nitrogen = OceanBioME.N, phosphate = OceanBioME.PO₄,
@@ -1607,7 +1614,7 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels: nutrient_uptake
     end
 
     @testset "Particulate iron remineralises with the particulate organic carbon" begin
-        model, bgc = iron_column(; open_bottom = true)
+        model, bgc = iron_column(; open_bottom = true, store_flux = true)
         iron_sinking = bgc.nutrients.iron.sinking
         detritus_sinking = bgc.detritus.sinking
 
