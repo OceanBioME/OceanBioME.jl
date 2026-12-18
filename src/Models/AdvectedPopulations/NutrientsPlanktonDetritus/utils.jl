@@ -54,6 +54,8 @@ group_element_tracers(nutrients::Nutrients, bgc, val_element::Val{:phosphate}) =
     group_element_tracers(nutrients.phosphate, bgc, val_element)
 group_element_tracers(nutrients::Nutrients, bgc, val_element::Val{:iron}) =
     group_element_tracers(nutrients.iron, bgc, val_element)
+group_element_tracers(nutrients::Nutrients, bgc, val_element::Val{:silicate}) =
+    group_element_tracers(nutrients.silicate, bgc, val_element)
 group_element_tracers(nutrient::SingleTracerNutrient, ::NPD{FT}, val_element) where FT =
     NamedTuple{(Symbol(nutrient),)}((one(FT), ))
 group_element_tracers(::NitrateAmmonia, ::NPD{FT}, val_element) where FT =
@@ -275,6 +277,9 @@ group_element_tracers(detritus::MultiElementRefractoryDissolvedParticulate, bgc:
 
 group_element_tracers(detritus::MultiElementRefractoryDissolvedParticulate, bgc::NPD{FT}, ::Val{:phosphate}) where FT =
     detritus_tracers(detritus, (DOP = one(FT), rDOP = one(FT), POP = one(FT)))
+
+group_element_tracers(detritus::MultiElementRefractoryDissolvedParticulate, bgc::NPD{FT}, ::Val{:silicate}) where FT =
+    detritus_tracers(detritus, (; PSi = one(FT)))
 
 group_element_tracers(detritus::MultiElementRefractoryDissolvedParticulate, bgc, ::Val{:iron}) =
     detritus_tracers(detritus, (; POC = iron_ratio(bgc.plankton, bgc) / carbon_ratio(bgc.plankton, bgc)))

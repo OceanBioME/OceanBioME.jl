@@ -31,6 +31,9 @@ function nutrient_uptake end
 @inline hard_organic_production(i, j, k, grid, inorganic_carbon, ::NutrientsPlanktonDetritus{FT}, fields, auxiliary_fields) where FT = zero(FT)
 @inline hard_organic_remineralisation(i, j, k, grid, inorganic_carbon, ::NutrientsPlanktonDetritus{FT}, fields, auxiliary_fields) where FT = zero(FT)
 
+# organic carbon carried by the inorganic carbon's particles into the top of cell `k` (mmol C m⁻² s⁻¹)
+@inline hard_organic_carbon_flux_into(i, j, k, grid, inorganic_carbon, ::NutrientsPlanktonDetritus{FT}) where FT = zero(FT)
+
 # the iron the plankton put into sinking particles (mmol Fe m⁻³ s⁻¹)
 @inline particulate_iron_production(i, j, k, grid, plankton, ::NutrientsPlanktonDetritus{FT}, fields, auxiliary_fields) where FT = zero(FT)
 
