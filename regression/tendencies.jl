@@ -73,14 +73,14 @@ const dust_iron_ratio = 0.035 / 55.845 * 1e9
 end
 
 """
-    tendency_regression(arch, case; tolerance = 1e-11, tolerances = (Fe = 1e-9, Lig = 1e-9, coccoCaCO₃ = 1e-10), relative_threshold = 1e-9)
+    tendency_regression(arch, case; tolerance = 1e-11, tolerances = (Fe = 1e-9, Lig = 1e-9), relative_threshold = 1e-9)
 
 Compare the tendency of every tracer of a `NutrientsPlanktonDetritus` model with `ManyPhytoZoo` plankton, set up
 as MARBL and given MARBL's state and forcing, with MARBL's `J_<tracer>` in every column of `case`, separately in the
 cells above the floor cell (`J_<tracer>`) and in the floor cell (`J_<tracer> floor`). The relative difference is only
 measured where `J` exceeds `relative_threshold` times its largest magnitude in the column.
 """
-function tendency_regression(arch, case; tolerance = 1e-11, tolerances = (Fe = 1e-9, Lig = 1e-9, coccoCaCO₃ = 1e-10), relative_threshold = 1e-9)
+function tendency_regression(arch, case; tolerance = 1e-11, tolerances = (Fe = 1e-9, Lig = 1e-9), relative_threshold = 1e-9)
     shortwave = marbl_variable(case, "QSW_BIN"; file = "initial_conditions") # W/m²
     area_fraction = marbl_variable(case, "FRACR_BIN"; file = "initial_conditions")
     dust_flux = marbl_variable(case, "dust_flux"; file = "initial_conditions") # kg/m²/s
