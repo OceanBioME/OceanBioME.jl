@@ -2,6 +2,7 @@ import OceanBioME: conserved_tracers
 using OceanBioME: ImplicitSinking
 
 using .InorganicCarbonModels: AbstractInorganicCarbon
+using .OxygenModels: nitrification_oxygen_nitrogen_ratio
 
 # possible conservations are N/P/Fe/Si/C/O
 # when a nutrient class is nothing it is implicitly conserved so we will not include that in the conservations
@@ -186,22 +187,23 @@ for thing in (PhytoZoo, Detritus, DissolvedParticulate)
 end
 
 group_element_tracers(::Nutrients{<:NitrateAmmonia}, bgc::NPD{<:Any, <:Any, <:Any, <:Any, <:Any, <:Oxygen}, ::Val{:oxygen}) =
-    (; NO₃ = carbon_ratio(bgc.plankton, bgc) / nitrogen_ratio(bgc.plankton, bgc) * bgc.oxygen.nitrification_oxygen_carbon_ratio)
+    (; NO₃ = nitrification_oxygen_nitrogen_ratio(bgc.oxygen, carbon_ratio(bgc.plankton, bgc) / nitrogen_ratio(bgc.plankton, bgc)))
 
 # got to give up on dispatch for this
 function group_element_tracers(nutrients::Nutrients, bgc::NPD{<:Any, <:Any, <:Any, <:Any, <:Any, <:Oxygen}, ::Val{:oxygen})
+    carbon_nitrogen_ratio = carbon_ratio(bgc.plankton, bgc) / nitrogen_ratio(bgc.plankton, bgc)
+
+    # mol O₂ per unit of the plankton
+    rO = nitrogen_ratio(bgc.plankton, bgc) * nitrification_oxygen_nitrogen_ratio(bgc.oxygen, carbon_nitrogen_ratio)
+
     if nutrients.nitrogen isa SingleTracerNutrient
-        return (; N = carbon_ratio(bgc.plankton, bgc) /
-                      nitrogen_ratio(bgc.plankton, bgc) * bgc.oxygen.nitrification_oxygen_carbon_ratio)
+        return (; N = rO / nitrogen_ratio(bgc.plankton, bgc))
     elseif nutrients.phosphate isa SingleTracerNutrient
-        return (; PO₄ = carbon_ratio(bgc.plankton, bgc) /
-                        phosphate_ratio(bgc.plankton, bgc) * bgc.oxygen.nitrification_oxygen_carbon_ratio)
+        return (; PO₄ = rO / phosphate_ratio(bgc.plankton, bgc))
     elseif nutrients.iron isa SingleTracerNutrient || nutrients.iron isa SimpleIron
-        return (; Fe = carbon_ratio(bgc.plankton, bgc) /
-                       iron_ratio(bgc.plankton, bgc) * bgc.oxygen.nitrification_oxygen_carbon_ratio)
+        return (; Fe = rO / iron_ratio(bgc.plankton, bgc))
     elseif nutrients.silicate isa SingleTracerNutrient
-        return (; Si = carbon_ratio(bgc.plankton, bgc) /
-                       silicon_ratio(bgc.plankton, bgc) * bgc.oxygen.nitrification_oxygen_carbon_ratio)
+        return (; Si = rO / silicon_ratio(bgc.plankton, bgc))
     else
         return NamedTuple()
     end
@@ -280,6 +282,12 @@ group_element_tracers(detritus::MultiElementRefractoryDissolvedParticulate, bgc:
 
 group_element_tracers(detritus::MultiElementRefractoryDissolvedParticulate, bgc::NPD{FT}, ::Val{:silicate}) where FT =
     detritus_tracers(detritus, (; PSi = one(FT)))
+
+function group_element_tracers(detritus::MultiElementRefractoryDissolvedParticulate, bgc, ::Val{:oxygen})
+    rO = - bgc.oxygen.production_oxygen_carbon_ratio
+
+    return detritus_tracers(detritus, (DOC = rO, rDOC = rO, POC = rO))
+end
 
 group_element_tracers(detritus::MultiElementRefractoryDissolvedParticulate, bgc, ::Val{:iron}) =
     detritus_tracers(detritus, (; POC = iron_ratio(bgc.plankton, bgc) / carbon_ratio(bgc.plankton, bgc)))
