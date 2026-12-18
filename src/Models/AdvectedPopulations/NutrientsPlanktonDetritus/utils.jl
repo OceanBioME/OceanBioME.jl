@@ -184,7 +184,7 @@ for thing in (PhytoZoo, Detritus, DissolvedParticulate)
 end
 
 group_element_tracers(::Nutrients{<:NitrateAmmonia}, bgc::NPD{<:Any, <:Any, <:Any, <:Any, <:Any, <:Oxygen}, ::Val{:oxygen}) =
-    (; NO₃ = carbon_ratio(bgc.plankton, bgc) * bgc.oxygen.nitrification_oxygen_carbon_ratio)
+    (; NO₃ = carbon_ratio(bgc.plankton, bgc) / nitrogen_ratio(bgc.plankton, bgc) * bgc.oxygen.nitrification_oxygen_carbon_ratio)
 
 # got to give up on dispatch for this
 function group_element_tracers(nutrients::Nutrients, bgc::NPD{<:Any, <:Any, <:Any, <:Any, <:Any, <:Oxygen}, ::Val{:oxygen})

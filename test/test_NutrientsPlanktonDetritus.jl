@@ -16,7 +16,7 @@ light_attenuation = PrescribedPhotosyntheticallyActiveRadiation(ConstantField(10
 using CUDA
 using OceanBioME: conserved_tracers
 
-function get_conservation_values(bgc, fields)
+function get_conservation_values(bgc, fields, transform = identity)
     tracer_groups = conserved_tracers(bgc)
 
     conserved_values = NamedTuple()
@@ -25,7 +25,7 @@ function get_conservation_values(bgc, fields)
         value = 0.0
 
         for (name, sf) in pairs(group)
-            value += sf * (CUDA.@allowscalar first(Field(Integral(fields[name]))))
+            value += transform(sf * (CUDA.@allowscalar first(Field(Integral(fields[name])))))
         end
 
         conserved_values = merge(conserved_values, NamedTuple{(group_name,)}((value, )))
@@ -55,6 +55,8 @@ function check_conservations(model, n_timesteps = 100)
     set_default!(model)
 
     initial_values = get_conservation_values(model.biogeochemistry, model.tracers)
+    # a group's sum can cancel to far less than its terms, but its round-off error scales with the terms
+    scales = get_conservation_values(model.biogeochemistry, model.tracers, abs)
 
     for _ in 1:n_timesteps
         time_step!(model, 1)
@@ -64,7 +66,7 @@ function check_conservations(model, n_timesteps = 100)
 
     for (name, value) in pairs(initial_values)
         @info "Checking conservation of $(name)"
-        @test isapprox(final_values[name], value, atol = n_timesteps*eps(value))
+        @test isapprox(final_values[name], value, atol = n_timesteps*eps(scales[name]))
     end
 end
 
@@ -526,6 +528,40 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels.OxygenModels: oxygen_con
         @test change(5.0, 3.0) == 0
         @test change(5.0, 7.5) ≈ change(nothing, 7.5) / 2 rtol = 1e-3
         @test change(5.0, 200.0) == change(nothing, 200.0)
+    end
+end
+
+using OceanBioME.Models.NutrientsPlanktonDetritusModels: carbon_ratio, nitrogen_ratio
+
+@testset "Nitrification takes nitrification_oxygen_carbon_ratio × C:N of O₂ per nitrogen nitrified" begin
+    grid = RectilinearGrid(architecture; size = (1, 1, 1), extent = (1, 1, 2))
+    dark = PrescribedPhotosyntheticallyActiveRadiation(ConstantField(0))
+    nitrification_rate = 1e-6 # 1/s
+    nutrient_half_saturations = (phosphate = 1, nitrate = 0.5, ammonia = 0.1)
+
+    # nothing is taken up or remineralised in the dark with no organic matter, so ammonium is only nitrified
+    function oxygen_change(plankton, nitrification_oxygen_carbon_ratio)
+        biogeochemistry = NutrientsPlanktonDetritus(grid;
+                                                    plankton,
+                                                    nutrients = Nutrients(; nitrogen = NitrateAmmonia(; nitrification_rate), phosphate = OceanBioME.PO₄),
+                                                    detritus = DissolvedParticulate(grid, :DOP, :POP),
+                                                    oxygen = Oxygen(; nitrification_oxygen_carbon_ratio),
+                                                    light_attenuation = dark)
+
+        model = NonhydrostaticModel(grid; biogeochemistry, advection = nothing)
+        set!(model; NO₃ = 1, NH₄ = 1, PO₄ = 1, DOP = 0, POP = 0, O₂ = 200)
+        time_step!(model, 60)
+
+        return CUDA.@allowscalar model.tracers.O₂[1, 1, 1] - 200, biogeochemistry.underlying_biogeochemistry
+    end
+
+    # ImplicitProductivity's nitrogen ratio (N:P) is not one
+    for plankton in (PhytoZoo, ImplicitProductivity)
+        change, underlying = oxygen_change(plankton(; nutrient_half_saturations), 0.3)
+        nitrogen_nitrified = nitrification_rate * 1 * 60
+        carbon_to_nitrogen = carbon_ratio(underlying.plankton, underlying) / nitrogen_ratio(underlying.plankton, underlying)
+
+        @test change ≈ -0.3 * carbon_to_nitrogen * nitrogen_nitrified rtol = 1e-3
     end
 end
 
