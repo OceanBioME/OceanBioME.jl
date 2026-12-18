@@ -13,6 +13,7 @@ using Printf: @sprintf
 include("marbl_cases.jl")
 include("carbonate_chemistry.jl")
 include("light.jl")
+include("tendencies.jl")
 
 settings = ArgParseSettings(description = "Compare OceanBioME against MARBL Fortran driver output.")
 
@@ -21,7 +22,7 @@ settings = ArgParseSettings(description = "Compare OceanBioME against MARBL Fort
         help = "Comma separated cases: cesm2.1, cesm2.1+cocco, general2, general5"
         default = "cesm2.1, cesm2.1+cocco, general2, general5"
     "--check"
-        help = "Comma separated checks: carbonate_chemistry, light"
+        help = "Comma separated checks: carbonate_chemistry, light, tendencies (not for cesm2.1+cocco)"
         default = "carbonate_chemistry, light"
     "--output"
         help = "Markdown file the results table is written to"
@@ -35,6 +36,7 @@ checks = strip.(split(arguments["check"], ","))
 
 run_check(::Val{:carbonate_chemistry}, arch, case) = carbonate_chemistry_regression(arch, case)
 run_check(::Val{:light}, arch, case) = light_regression(arch, case)
+run_check(::Val{:tendencies}, arch, case) = tendency_regression(arch, case)
 
 lines = ["| case | check | quantity | max abs difference | max rel difference | tolerance | |",
          "|---|---|---|---|---|---|---|"]

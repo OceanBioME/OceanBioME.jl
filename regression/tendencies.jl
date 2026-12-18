@@ -1,4 +1,4 @@
-using OceanBioME: NutrientsPlanktonDetritus, Nutrients, NitrateAmmonia, SimpleIron, ManyPhytoZoo, Autotroph, Heterotroph, Grazing,
+using OceanBioME: OceanBioME, NutrientsPlanktonDetritus, Nutrients, NitrateAmmonia, SimpleIron, ManyPhytoZoo, Autotroph, Heterotroph, Grazing,
                   MultiElementRefractoryDissolvedParticulate, ImplicitCalciumCarbonate, Oxygen, ImplicitSinking,
                   DepthOxygenDependentDissolutionLength, UndecayedProduction
 using OceanBioME.Models.NutrientsPlanktonDetritusModels.PlanktonModels: small_phytoplankton, diatoms, diazotrophs, zooplankton
@@ -57,13 +57,13 @@ function gated(case, name, plankton_names)
 end
 
 """
-    tendency_regression(arch, case; tolerance = 1e-10, relative_threshold = 1e-9)
+    tendency_regression(arch, case; tolerance = 1e-11, relative_threshold = 1e-9)
 
 Compare the tendency of every tracer of a `NutrientsPlanktonDetritus` model with `ManyPhytoZoo` plankton, set up
 as MARBL and given MARBL's state and forcing, with MARBL's `J_<tracer>` in every column of `case`. The relative
 difference is only measured where `J` exceeds `relative_threshold` times its largest magnitude in the column.
 """
-function tendency_regression(arch, case; tolerance = 1e-10, relative_threshold = 1e-9)
+function tendency_regression(arch, case; tolerance = 1e-11, relative_threshold = 1e-9)
     shortwave = marbl_variable(case, "QSW_BIN"; file = "initial_conditions") # W/m²
     area_fraction = marbl_variable(case, "FRACR_BIN"; file = "initial_conditions")
     dust_flux = marbl_variable(case, "dust_flux"; file = "initial_conditions") # kg/m²/s
@@ -77,8 +77,10 @@ function tendency_regression(arch, case; tolerance = 1e-10, relative_threshold =
     for column in axes(salinity, 2)
         grid = marbl_column_grid(arch, case, column)
 
-        area_fractions = Tuple(area_fraction[:, column])
-        mean_shortwave = sum(area_fractions .* shortwave[:, column])
+        mean_shortwave = sum(area_fraction[:, column] .* shortwave[:, column])
+
+        # MARBL makes a column without light one dark sub-column covering all of it
+        area_fractions = mean_shortwave > 0 ? Tuple(area_fraction[:, column]) : ntuple(n -> n == 1 ? 1.0 : 0.0, size(area_fraction, 1))
         shortwave_ratios = mean_shortwave > 0 ? Tuple(shortwave[:, column] ./ mean_shortwave) : map(one, area_fractions)
 
         light_attenuation = SingleBandPhotosyntheticallyActiveRadiation(grid, 0.45 * mean_shortwave;
