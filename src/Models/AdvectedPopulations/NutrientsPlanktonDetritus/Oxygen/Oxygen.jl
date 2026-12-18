@@ -106,7 +106,7 @@ const OxygenNPD{FT, NUT} = NutrientsPlanktonDetritus{FT, <:Any, <:Any, <:Any, <:
 end
 
 @inline function (bgc::OxygenNPD{<:Any, <:Nutrients{<:NitrateAmmonia}})(i, j, k, grid, ::Val{:O₂}, clock, fields, auxiliary_fields)
-    rC = carbon_ratio(i, j, k, grid,bgc.plankton, bgc,fields)
+    rC = carbon_ratio(i, j, k, grid,bgc.plankton, bgc,fields) / nitrogen_ratio(i, j, k, grid,bgc.plankton, bgc,fields)
 
     rP = bgc.oxygen.production_oxygen_carbon_ratio
     rN = bgc.oxygen.nitrification_oxygen_carbon_ratio
