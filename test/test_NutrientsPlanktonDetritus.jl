@@ -496,6 +496,57 @@ using Oceananigans.Biogeochemistry: biogeochemical_auxiliary_fields
         @test tendency(model, :PO₄) ≈ remineralisation.DOP + remineralisation.rDOP rtol = 1e-12
     end
 
+    @testset "Dissolved remineralisation with sub-columns" begin
+        # no nutrients, so there is no production and the dissolved pools only remineralise
+        function no_production_model(subcolumns)
+            light_attenuation = SingleBandPhotosyntheticallyActiveRadiation(grid, 2; interface_field = ZFaceField(grid), subcolumns)
+
+            biogeochemistry = NutrientsPlanktonDetritus(grid;
+                                                        nutrients = Nutrients(; nitrogen = OceanBioME.N, phosphate = OceanBioME.PO₄),
+                                                        plankton = ImplicitProductivity(; nutrient_half_saturations = (phosphate = 0.5, nitrate = 7.17)),
+                                                        detritus = MultiElementRefractoryDissolvedParticulate(grid),
+                                                        light_attenuation)
+
+            model = NonhydrostaticModel(grid; advection = nothing, biogeochemistry)
+            set!(model, N = 0, PO₄ = 0, DOC = 2, DON = 3, DOP = 5, rDOC = 7, rDON = 11, rDOP = 13)
+
+            return model
+        end
+
+        pools = (:DOC, :DON, :DOP, :rDOC, :rDON, :rDOP)
+
+        # the first sub-column is lit and the second dark, both in the cell and at its top face
+        model = no_production_model(SubcolumnPAR(area_fractions = (0.25, 0.75), shortwave_ratios = (3.4, 0.2)))
+
+        PAR = CUDA.@allowscalar model.biogeochemistry.light_attenuation.field[1, 1, 1]
+        PAR⁰ = 2
+
+        @test 3.4 * PAR > 1 > 0.2 * PAR
+        @test 3.4 * PAR⁰ > 1 > 0.2 * PAR⁰
+
+        semi_labile_rates = (DOC = 0.25 / (15year) + 0.75 / (6year),
+                             DON = 0.25 / (15year) + 0.75 / (5.5year),
+                             DOP = 0.25 / (60year) + 0.75 / (4.5year))
+
+        photodegradation = 0.25 / (18year) * 0.4373 * log(3.4 * PAR⁰) * 10 / 2
+
+        refractory_rates = (rDOC = 1 / (16000year) + photodegradation,
+                            rDON = 1 / (9500year) + photodegradation,
+                            rDOP = 1 / (5500year) + photodegradation)
+
+        for (name, rate) in pairs(merge(semi_labile_rates, refractory_rates))
+            @test tendency(model, name) ≈ -rate * CUDA.@allowscalar(model.tracers[name][1, 1, 1]) rtol = 1e-12
+        end
+
+        # sub-columns which all receive the mean light change nothing
+        split_model = no_production_model(SubcolumnPAR(area_fractions = (0.5, 0.5), shortwave_ratios = (1, 1)))
+        unsplit_model = no_production_model(nothing)
+
+        for name in pools
+            @test tendency(split_model, name) ≈ tendency(unsplit_model, name) rtol = 1e-14
+        end
+    end
+
     @testset "Production of the dissolved and particulate pools" begin
         plankton = PhytoZoo(grid)
 
