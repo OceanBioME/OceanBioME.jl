@@ -90,7 +90,7 @@ function tendency_regression(arch, case; tolerance = 1e-11, tolerances = (Fe = 1
     oxygen_consumption_scale_factor = marbl_variable(case, "o2_consumption_scalef"; file = "initial_conditions")
     salinity = marbl_variable(case, "salinity"; file = "initial_conditions")
 
-    scaled_oxygen_consumption = occursin("lo2_consumption_scalef = .true.", read(joinpath(MARBL_REGRESSION_DATA, "$case.settings"), String))
+    scaled_oxygen_consumption = occursin("lo2_consumption_scalef = .true.", read(joinpath(datadep"marbl_regression", "$case.settings"), String))
 
     plankton = marbl_plankton(Val(Symbol(case)))
     plankton_names = filter(!=(:T), required_biogeochemical_tracers(plankton))
