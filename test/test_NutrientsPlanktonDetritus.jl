@@ -981,6 +981,13 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels: SingleTracerNutrient
                                                          detritus = MultiElementRefractoryDissolvedParticulate(grid),
                                                          light_attenuation = SingleBandPhotosyntheticallyActiveRadiation(grid, 100))
 
+    @test_throws ArgumentError NutrientsPlanktonDetritus(grid;
+                                                         nutrients = Nutrients(; phosphate = OceanBioME.PO₄),
+                                                         plankton = PhytoZoo(grid),
+                                                         detritus = MultiElementRefractoryDissolvedParticulate(grid),
+                                                         oxygen = Oxygen(),
+                                                         light_attenuation = SingleBandPhotosyntheticallyActiveRadiation(grid, 100; interface_field = ZFaceField(grid)))
+
     # oxygen (carbonate system doesn't carry any numbers)
     @test lobster.underlying_biogeochemistry.oxygen |> ((::Oxygen{FT}) where FT) -> FT == Float32
 end
@@ -1162,8 +1169,8 @@ end
         @test sum(coefficient * tendency(model, name) for (name, coefficient) in pairs(nitrogen)) ≈ -denitrification atol = 1e-12 * nitrification
 
         # denitrification moves no phosphate, so the alkalinity rises by one for each nitrate lost
-        for alkalinity_includes_phosphate in (true, false)
-            inorganic_carbon = CarbonateSystem(; alkalinity_includes_phosphate)
+        for nitrogen_only_alkalinity in (true, false)
+            inorganic_carbon = CarbonateSystem(; nitrogen_only_alkalinity)
 
             reference = dark_model(; oxygen, O₂, inorganic_carbon)
             model = dark_model(; oxygen = denitrifying_oxygen, O₂, inorganic_carbon)
@@ -1179,8 +1186,15 @@ end
         @test tendency(dark_model(; oxygen, O₂ = 2, NO₃ = 20), :NO₃) ≈ nitrification - remineralised_carbon / (117 / 136) rtol = 1e-12
     end
 
+    @testset "Denitrification without a low oxygen limit (O₂ $O₂)" for (O₂, anoxic_fraction) in ((-1, 1), (0, 1), (1, 0))
+        oxygen = Oxygen(; denitrification_carbon_nitrogen_ratio = 117 / 136)
+
+        @test tendency(dark_model(; oxygen, O₂), :NO₃) ≈ nitrification - anoxic_fraction * remineralised_carbon / (117 / 136) rtol = 1e-12
+        @test tendency(dark_model(; oxygen = Oxygen(), O₂), :NO₃) ≈ nitrification rtol = 1e-12
+    end
+
     @testset "Alkalinity without phosphate" begin
-        model = dark_model(; oxygen = Oxygen(), O₂ = 200, inorganic_carbon = CarbonateSystem(; alkalinity_includes_phosphate = false))
+        model = dark_model(; oxygen = Oxygen(), O₂ = 200, inorganic_carbon = CarbonateSystem(; nitrogen_only_alkalinity = true))
 
         calcium_carbonate_dissolution = tendency(model, :DIC) - remineralised_carbon
 
@@ -1196,6 +1210,7 @@ end
          ("nitrification per nitrogen", (; nitrification_oxygen_nitrogen_ratio = 2), 200, rP * remineralised_carbon + 2 * nitrification),
          ("low oxygen", (; low_oxygen_limit = 5), 7.5, rP * remineralised_carbon / 2 + rN * nitrification),
          ("low oxygen with a width", (low_oxygen_limit = 4, low_oxygen_width = 8), 10, rP * remineralised_carbon * 3 / 4 + rN * nitrification),
+         ("low oxygen width without a limit", (; low_oxygen_width = 8), 2, rP * remineralised_carbon / 4 + rN * nitrification),
          ("low oxygen limiting nitrification", (low_oxygen_limit = 5, limit_nitrification_oxygen = true), 7.5, (rP * remineralised_carbon + rN * nitrification) / 2),
          ("scale factor", (; oxygen_consumption_scale_factor = 0.7), 200, 0.7 * (rP * remineralised_carbon + rN * nitrification)))
 
