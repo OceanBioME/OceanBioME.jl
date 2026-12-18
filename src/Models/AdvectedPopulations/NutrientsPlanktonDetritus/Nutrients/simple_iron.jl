@@ -35,8 +35,17 @@ SimpleIron (:Fe)
 └── Particulate iron: sinks with ImplicitSinking(ℓ=(PFe = 300.0,) m)
 ```
 
-External iron sources (aeolian dust deposition, sediment flux, etc.) should be applied through
-Oceananigans `Forcing` on the `Fe` tracer.
+With an implicitly sinking [`MultiElementRefractoryDissolvedParticulate`](@ref) the scavenged iron is not allowed to
+be lost, so `ParticleScavenging` needs a `sinking`, and its `PFe` can be released with the detritus' particulate
+organic carbon as MARBL's `P_iron` is, with MARBL's `parm_Fe_desorption_rate0` and `parm_Red_Fe_C`:
+
+    ImplicitSinking(grid, (; PFe = ProportionalRemineralisation(:POC; desorption_rate = 1e-4, reference_ratio = 3e-6)); store_flux = true)
+
+The particulate iron of plankton with a fixed iron to carbon ratio is carried by that detritus' `POC`, and the `PFe`
+is then the scavenged iron alone.
+
+External iron sources (aeolian dust deposition, the iron of dissolving dust, sediment flux, etc.) should be applied
+through Oceananigans `Forcing` on the `Fe` tracer.
 
 Keyword Arguments
 =================
@@ -64,15 +73,15 @@ ligand-bound (`FeL`) iron are removed at
     (free_rate × Fe′ + bound_rate × FeL) × M  per year of 365 days,
 
 where `M` (ng cm⁻² s⁻¹) is the mass flux of sinking particles into the top of the cell, which is zero in the
-top cell. As in MARBL it counts the organic matter as 3 × 12.01 g per mol C and calcium carbonate as
-100.09 g mol⁻¹, with the organic matter it carries.
+top cell without dust. As in MARBL it counts the organic matter as 3 × 12.01 g per mol C and calcium carbonate as
+100.09 g mol⁻¹, with the organic matter it carries, and with a [`MultiElementRefractoryDissolvedParticulate`](@ref)
+its biogenic silica as 60.08 g mol⁻¹ and its dust, which also enters the top cell.
 
 `M` is taken from the implicit sinking fluxes stored with `store_flux = true`: the detritus must be a
-[`Detritus`](@ref) or `DissolvedParticulate` which sinks implicitly and stores its flux, and an
-`ImplicitCalciumCarbonate` must store its flux too.
+[`Detritus`](@ref) or `DissolvedParticulate` which sinks implicitly and stores its flux, or an implicitly sinking
+`MultiElementRefractoryDissolvedParticulate`, and an `ImplicitCalciumCarbonate` must store its flux too.
 
-Unlike MARBL, biogenic silica and dust are not counted in `M`, and the default `ligand_stability` of `SimpleIron`
-is 1e5 m³/mmol where MARBL's (`KFeLig1`) is 1e8 m³/mmol.
+The default `ligand_stability` of `SimpleIron` is 1e5 m³/mmol where MARBL's (`KFeLig1`) is 1e8 m³/mmol.
 
 Keyword Arguments
 =================
@@ -180,6 +189,9 @@ end
 @inline implicit_sinking_production(i, j, k, grid, iron::SimpleIron, bgc, fields, auxiliary_fields, ::Val{:PFe}) =
     iron_scavenging(i, j, k, grid, iron.scavenging, bgc, fields) +
     particulate_iron_production(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields)
+
+# a `ProportionalRemineralisation` particulate iron follows a class of the detritus
+@inline followed_sinking(::SimpleIron, bgc) = bgc.detritus.sinking
 
 update_biogeochemical_state!(model, iron::SimpleIron{<:Any, <:Any, <:ImplicitSinking}, npd::NutrientsPlanktonDetritus) =
     compute_implicit_sinking!(model, iron.sinking, iron, npd)

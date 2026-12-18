@@ -530,6 +530,24 @@ Adapt.adapt_structure(to, component::SurfaceFluxes) = SurfaceFluxes(Adapt.adapt(
         @test column(sinking.flux.carbon)[4] == 10
         @test column(sinking.remineralisation.phosphorus) ≈ 0.1 * column(sinking.remineralisation.carbon) rtol = 1e-12
         @test column(sinking.flux.phosphorus) ≈ 0.1 * column(sinking.flux.carbon) rtol = 1e-12
+
+        # with a reference ratio the iron remineralises at that ratio to the carbon where no carbon enters, and with a
+        # desorption rate that fraction of the iron entering a cell is also remineralised per metre
+        desorption_rate, reference_ratio = 0.01, 0.2
+
+        sinking = sink_tracer_production(three_cell_faces,
+                                         (carbon = ℓ, iron = ProportionalRemineralisation(:carbon; desorption_rate, reference_ratio));
+                                         carbon = (x, y, z) -> z > -10 ? 1 : z > -30 ? 0 : 4,
+                                         iron = (x, y, z) -> z > -10 ? 0.3 : 0)
+
+        top_iron_flux = (0.3 - reference_ratio * R₃) * 10
+        middle_iron_remineralisation = top_iron_flux / F₃ * R₂ + desorption_rate * top_iron_flux
+        middle_iron_flux = top_iron_flux - middle_iron_remineralisation * 20
+
+        @test (middle_iron_flux / F₂ * R₁ + desorption_rate * middle_iron_flux) * 30 > middle_iron_flux > 0
+
+        @test column(sinking.remineralisation.iron) ≈ [middle_iron_flux / 30, middle_iron_remineralisation, reference_ratio * R₃] rtol = 1e-12
+        @test column(sinking.flux.iron)[1:3] ≈ [0, middle_iron_flux, top_iron_flux] rtol = 1e-12
     end
 
     @testset "Depth and oxygen dependent dissolution length ($name)" for (name, oxygen, oxygen_stretch) in
@@ -1392,7 +1410,8 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels: solid_waste, particulat
     top    = CUDA.@allowscalar bgc(1, 1, 2, grid, Val(:Lig), model.clock, model.tracers, aux)
 
     @test bottom ≈ Lₜ.production_ratio * R_C - Lₜ.scavenging_rate * M * FeL / (365 * 86400) - ramp * Lₜ.degradation_ratio * R_C
-    @test top ≈ Lₜ.production_ratio * R_C - Lₜ.photodegradation_rate * log(PAR) * Lₜ.photodegradation_depth / Δz * Lig -
+    @test top ≈ Lₜ.production_ratio * R_C -
+                Lₜ.photodegradation_rate * Lₜ.photodegradation_light_coefficient * log(PAR) * Lₜ.photodegradation_depth / Δz * Lig -
                 ramp * Lₜ.degradation_ratio * R_C
 
     # the uptake and bacterial degradation are not reduced above the low ligand threshold
@@ -1572,6 +1591,176 @@ end
     # the quota has nothing to act on, and the model runs as it does with a fixed ratio
     @test CUDA.@allowscalar model.tracers.PO₄[1, 1, 4] < 1
     @test total_phosphorus() ≈ initial_phosphorus rtol = 1e-12
+end
+
+using OceanBioME.Models.NutrientsPlanktonDetritusModels: nutrient_uptake
+
+@testset "MARBL's iron and ligand with MultiElementRefractoryDissolvedParticulate" begin
+    year = 365days
+    Nz, Δz = 20, 100
+    dust_deposition = 1e-8 # kg m⁻² s⁻¹
+
+    # the parameters of MARBL (cesm2.2)
+    marbl_particulate_iron = ProportionalRemineralisation(:POC; desorption_rate = 1e-4, reference_ratio = 3e-6)
+
+    marbl_ligand() = PrognosticLigand(; uptake_ratio = 0.2, photodegradation_rate = 4 / year,
+                                        low_ligand_threshold = nothing, interface_light = true)
+
+    interface_light(grid, surface_PAR = 100; kwargs...) =
+        SingleBandPhotosyntheticallyActiveRadiation(grid, surface_PAR; interface_field = ZFaceField(grid), kwargs...)
+
+    # a column with silicon, calcium carbonate and dust whose organic matter and minerals cannot leave, after one update
+    # of the state
+    function iron_column(FT = Float64; total_ligand = 1e-3, open_bottom = false, surface_PAR = 100, subcolumns = nothing,
+                                       initial_conditions...)
+
+        grid = RectilinearGrid(architecture, FT; size = (1, 1, Nz), extent = (1, 1, Nz * Δz))
+
+        iron = SimpleIron{FT}(; scavenging = ParticleScavenging(), ligand_stability = 1e8, total_ligand,
+                                sinking = ImplicitSinking(grid, (; PFe = marbl_particulate_iron); open_bottom, store_flux = true))
+
+        biogeochemistry = NutrientsPlanktonDetritus(grid;
+                                                    nutrients = Nutrients(; nitrogen = OceanBioME.N, phosphate = OceanBioME.PO₄,
+                                                                            iron, silicate = OceanBioME.Si),
+                                                    plankton = SiliceousPlankton(),
+                                                    detritus = MultiElementRefractoryDissolvedParticulate(grid; implicit_sinking = true, dust_deposition,
+                                                                                                          open_bottom = false),
+                                                    inorganic_carbon = ImplicitCalciumCarbonate(grid; store_flux = true, open_bottom = false),
+                                                    light_attenuation = interface_light(grid, surface_PAR; subcolumns))
+
+        model = NonhydrostaticModel(grid; biogeochemistry, advection = nothing)
+        set!(model; N = 10, PO₄ = 1, Fe = 1e-3, Si = 20, DIC = 2000, Alk = 2300, initial_conditions...)
+
+        return model, biogeochemistry.underlying_biogeochemistry
+    end
+
+    cpu_column(field) = vec(on_architecture(CPU(), interior(field)))
+    flux_into(flux) = cpu_column(flux)[2:end]
+
+    column_tendency(model, bgc, name) =
+        CUDA.@allowscalar [bgc(1, 1, k, model.grid, Val(name), model.clock, fields(model), biogeochemical_auxiliary_fields(model.biogeochemistry))
+                           for k in 1:Nz]
+
+    # MARBL's `sinking_mass` in `compute_scavenging` (ng cm⁻² s⁻¹), into the top of each cell
+    function sinking_particle_mass(bgc)
+        detritus_flux = bgc.detritus.sinking.flux
+        calcium_carbonate_flux = bgc.inorganic_carbon.sinking.flux
+
+        dust = flux_into(detritus_flux.soft_dust) .+ flux_into(detritus_flux.hard_dust)
+        dust[Nz] = dust_deposition
+
+        organic_matter = 100 * 3 * 12.01 .* flux_into(detritus_flux.POC)
+        opal = 100 * 60.08 .* flux_into(detritus_flux.PSi)
+        calcium_carbonate = 100 * 100.09 .* (flux_into(calcium_carbonate_flux.soft_CaCO₃) .+ flux_into(calcium_carbonate_flux.hard_CaCO₃))
+
+        # 1 kg m⁻² is 0.1 g cm⁻², which MARBL's `dust_Fe_scavenge_scale` turns into ng cm⁻²
+        return organic_matter, opal, calcium_carbonate, 1e9 * 0.1 .* dust
+    end
+
+    @testset "Sinking particle mass" begin
+        model, bgc = iron_column()
+        auxiliary_fields = biogeochemical_auxiliary_fields(model.biogeochemistry)
+
+        masses = sinking_particle_mass(bgc)
+        Fe′, FeL = free_and_bound_iron(1e-3, 1e-3, 1e8)
+
+        scavenging = CUDA.@allowscalar [OceanBioME.implicit_sinking_production(1, 1, k, model.grid, bgc.nutrients.iron, bgc, fields(model),
+                                                                              auxiliary_fields, Val(:PFe)) for k in 1:Nz]
+
+        # only the dust enters the surface cell, and all four sink into the floor cell
+        @test sum(masses)[Nz] == last(masses)[Nz] > 0
+        @test all(mass -> first(mass) > 0, masses)
+
+        @test all(isapprox.(scavenging, sum(masses) .* (22 * Fe′ + 1.2 * FeL) ./ year, rtol = 1e-10))
+    end
+
+    @testset "Particulate iron remineralises with the particulate organic carbon" begin
+        model, bgc = iron_column(; open_bottom = true)
+        iron_sinking = bgc.nutrients.iron.sinking
+        detritus_sinking = bgc.detritus.sinking
+
+        iron_flux = flux_into(iron_sinking.flux.PFe)
+        carbon_flux = flux_into(detritus_sinking.flux.POC)
+        carbon_remineralisation = cpu_column(detritus_sinking.remineralisation.POC)
+
+        # nothing enters the surface cell
+        proportional = [carbon_remineralisation[1:Nz-1] .* iron_flux[1:Nz-1] ./ carbon_flux[1:Nz-1]; 3e-6 * carbon_remineralisation[Nz]]
+
+        @test all(cpu_column(iron_sinking.flux.PFe)[1:Nz] .> 0)
+        @test all(isapprox.(cpu_column(iron_sinking.remineralisation.PFe), proportional .+ 1e-4 .* iron_flux, rtol = 1e-10))
+
+        # the scavenged iron leaves only through the floor
+        floor_flux = first(cpu_column(iron_sinking.floor_flux.PFe))
+
+        @test floor_flux > 0
+        @test sum(column_tendency(model, bgc, :Fe)) * Δz ≈ -floor_flux rtol = 1e-8
+    end
+
+    @testset "Iron is conserved with a closed bottom ($FT)" for FT in (Float64, Float32)
+        model, bgc = iron_column(FT; total_ligand = marbl_ligand(), Lig = 1e-3)
+
+        initial_iron = sum(cpu_column(model.tracers.Fe))
+
+        for _ in 1:10
+            time_step!(model, 600)
+        end
+
+        @test maximum(cpu_column(bgc.nutrients.iron.sinking.remineralisation.PFe)) > 0
+        @test cpu_column(model.tracers.Fe)[Nz] < 1e-3
+        @test sum(cpu_column(model.tracers.Fe)) ≈ initial_iron rtol = (FT == Float64 ? 1e-12 : 1e-5)
+    end
+
+    @testset "Ligand" begin
+        surface_PAR, Lig = 2, 1e-3
+
+        # the first sub-column is lit at the top face of the surface cell and the second dark
+        @test 3.4 * surface_PAR > 1 > 0.2 * surface_PAR
+
+        model, bgc = iron_column(; total_ligand = marbl_ligand(), surface_PAR, Lig,
+                                   subcolumns = SubcolumnPAR(area_fractions = (0.25, 0.75), shortwave_ratios = (3.4, 0.2)))
+
+        auxiliary_fields = biogeochemical_auxiliary_fields(model.biogeochemistry)
+
+        plankton_column(rate) = CUDA.@allowscalar [rate(1, 1, k, model.grid, bgc.plankton, bgc, fields(model), auxiliary_fields) for k in 1:Nz]
+
+        particulate_remineralisation = cpu_column(bgc.detritus.sinking.remineralisation.POC)
+        dissolved_production = carbon_ratio(bgc.plankton, bgc) .* plankton_column(dissolved_waste)
+        iron_uptake = iron_ratio(bgc.plankton, bgc) .* plankton_column(nutrient_uptake)
+
+        M = sum(sinking_particle_mass(bgc))
+        FeL = last(free_and_bound_iron(1e-3, Lig, 1e8))
+
+        production = 1e-4 .* (particulate_remineralisation .+ dissolved_production)
+        scavenging = 0.015 .* M .* FeL ./ year
+        uptake = 0.2 .* iron_uptake
+        degradation = 9.4e-5 .* particulate_remineralisation
+
+        photodegradation = zeros(Nz)
+        photodegradation[Nz] = 0.25 * log(3.4 * surface_PAR) * 0.4373 * (10 / Δz) * (4 / year) * Lig
+
+        @test all(term -> all(term .> 0), (production, scavenging, uptake, degradation))
+
+        @test all(isapprox.(column_tendency(model, bgc, :Lig), production .- scavenging .- uptake .- photodegradation .- degradation, rtol = 1e-8))
+    end
+
+    @testset "Construction" begin
+        grid = RectilinearGrid(architecture; size = (1, 1, Nz), extent = (1, 1, Nz * Δz))
+
+        # the scavenged iron needs a sinking class
+        @test_throws ArgumentError NutrientsPlanktonDetritus(grid;
+                                                             nutrients = Nutrients(; nitrogen = OceanBioME.N, phosphate = OceanBioME.PO₄,
+                                                                                     iron = SimpleIron(; scavenging = ParticleScavenging())),
+                                                             detritus = MultiElementRefractoryDissolvedParticulate(grid; implicit_sinking = true),
+                                                             light_attenuation = interface_light(grid))
+
+        # and the ligand's `interface_light` a light attenuation model which records the light at the cell faces
+        @test_throws ArgumentError NutrientsPlanktonDetritus(grid;
+                                                             nutrients = Nutrients(; phosphate = OceanBioME.PO₄,
+                                                                                     iron = SimpleIron(; scavenging = ParticleScavenging(),
+                                                                                                         total_ligand = marbl_ligand())),
+                                                             detritus = DissolvedParticulate(grid, :DOP, :POP; implicit_sinking = true, store_flux = true),
+                                                             light_attenuation)
+    end
 end
 
 @testset "MITgcmDIC stepping" begin

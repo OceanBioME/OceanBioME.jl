@@ -30,8 +30,9 @@ using ..NutrientsPlanktonDetritusModels:
 using Oceananigans.Operators: Δzᶜᶜᶜ
 
 using OceanBioME: ImplicitSinking, compute_implicit_sinking!
+using OceanBioME.Light: subcolumn_light, subcolumn_average
 
-import OceanBioME: implicit_sinking_production
+import OceanBioME: implicit_sinking_production, followed_sinking
 
 import ..NutrientsPlanktonDetritusModels: implicit_floor_fluxes
 
