@@ -1,4 +1,4 @@
-struct SingleBandPhotosyntheticallyActiveRadiation{FT, FF, F, SPAR} <: AbstractSingleBandExponentialLightAttenuation{1, FF, F, SPAR}
+struct SingleBandPhotosyntheticallyActiveRadiation{FT, FF, F, SPAR, S} <: AbstractSingleBandExponentialLightAttenuation{1, FF, F, SPAR}
      low_chlorophyll_attenuation :: FT
         low_chlorophyll_exponent :: FT
     high_chlorophyll_attenuation :: FT
@@ -10,6 +10,8 @@ struct SingleBandPhotosyntheticallyActiveRadiation{FT, FF, F, SPAR} <: AbstractS
                  interface_field :: FF
 
                      surface_PAR :: SPAR
+
+                      subcolumns :: S
 end
 
 @inline function attenuation(i, j, k, grid, la::SingleBandPhotosyntheticallyActiveRadiation, clock, Chl)
@@ -31,7 +33,8 @@ end
                                                 minimum_chlorophyll = 0.02, # mgChl/m³
                                                 discrete_form = false,
                                                 parameters = nothing,
-                                                interface_field = nothing)
+                                                interface_field = nothing,
+                                                subcolumns = nothing)
 
 A single band light attenuation model whose attenuation coefficient is a two branch power law in
 the total chlorophyll, `χ = max(Chl, minimum_chlorophyll)`:
@@ -62,6 +65,8 @@ Keyword Arguments
 - `parameters`, `discrete_form`: parameters and form for `surface_PAR` when it is a function
 - `interface_field`: optional field (e.g. `ZFaceField(grid)`) on which to record `PAR` at cell
   faces, exposed as the `PAR_interface` auxiliary field
+- `subcolumns`: optional [`SubcolumnPAR`](@ref) splitting the light between sub-columns, which
+  makes the `PAR` and `PAR_interface` auxiliary fields `SubcolumnPAR`s holding the mean light
 
 Example
 =========
@@ -84,7 +89,8 @@ function SingleBandPhotosyntheticallyActiveRadiation(grid::AbstractGrid{FT}, sur
                                                      minimum_chlorophyll = 0.02, # mgChl/m³
                                                      discrete_form = false,
                                                      parameters = nothing,
-                                                     interface_field = nothing) where FT
+                                                     interface_field = nothing,
+                                                     subcolumns = nothing) where FT
 
     field, surface_PAR = PAR_field(grid, surface_PAR, parameters, discrete_form)
 
@@ -96,14 +102,18 @@ function SingleBandPhotosyntheticallyActiveRadiation(grid::AbstractGrid{FT}, sur
                                                        convert(FT, minimum_chlorophyll),
                                                        field,
                                                        interface_field,
-                                                       surface_PAR)
+                                                       surface_PAR,
+                                                       subcolumns)
 end
 
 summary(::SingleBandPhotosyntheticallyActiveRadiation{FT}) where FT = string("SingleBandPhotosyntheticallyActiveRadiation{$FT}")
 show(io::IO, model::SingleBandPhotosyntheticallyActiveRadiation) = print(io, summary(model))
 
-biogeochemical_auxiliary_fields(par::SingleBandPhotosyntheticallyActiveRadiation) = (PAR = par.field, PAR_interface = par.interface_field)
-biogeochemical_auxiliary_fields(par::SingleBandPhotosyntheticallyActiveRadiation{<:Any, Nothing}) = (PAR = par.field, )
+biogeochemical_auxiliary_fields(par::SingleBandPhotosyntheticallyActiveRadiation) =
+    (PAR = with_subcolumns(par.field, par.subcolumns), PAR_interface = with_subcolumns(par.interface_field, par.subcolumns))
+
+biogeochemical_auxiliary_fields(par::SingleBandPhotosyntheticallyActiveRadiation{<:Any, Nothing}) =
+    (PAR = with_subcolumns(par.field, par.subcolumns), )
 
 adapt_structure(to, par::SingleBandPhotosyntheticallyActiveRadiation) =
     SingleBandPhotosyntheticallyActiveRadiation(par.low_chlorophyll_attenuation,
@@ -114,4 +124,5 @@ adapt_structure(to, par::SingleBandPhotosyntheticallyActiveRadiation) =
                                                 par.minimum_chlorophyll,
                                                 adapt(to, par.field),
                                                 adapt(to, par.interface_field),
-                                                adapt(to, par.surface_PAR))
+                                                adapt(to, par.surface_PAR),
+                                                adapt(to, par.subcolumns))

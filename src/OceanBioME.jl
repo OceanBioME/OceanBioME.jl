@@ -40,7 +40,8 @@ export TwoBandPhotosyntheticallyActiveRadiation,
        MultiBandPhotosyntheticallyActiveRadiation,
        PrescribedAttenuationPAR,
        PARFromShortwave,
-       SingleBandPhotosyntheticallyActiveRadiation
+       SingleBandPhotosyntheticallyActiveRadiation,
+       SubcolumnPAR
 
 # airsea flux
 export GasExchange, CarbonDioxideGasExchangeBoundaryCondition, OxygenGasExchangeBoundaryCondition, GasExchangeBoundaryCondition,
