@@ -17,6 +17,8 @@ export Abiotic, ImplicitProductivity, IronQuota, GrowthDependentRainRatio, Phyto
 using Adapt
 using Oceananigans.Units
 using Oceananigans.Grids: AbstractGrid
+using Oceananigans.Fields: CenterField
+using OceanBioME.Models.CarbonChemistryModel: CarbonChemistry
 using OceanBioME: setup_velocity_fields
 
 using ..NutrientsPlanktonDetritusModels:
@@ -31,6 +33,8 @@ using ..NutrientsPlanktonDetritusModels.NutrientsModels:
 
 using OceanBioME: ImplicitSinking
 
+using ..NutrientsPlanktonDetritusModels.InorganicCarbonModels: compute_carbonate_system!
+
 using ..NutrientsPlanktonDetritusModels.DetritusModels:
     Detritus,
     DissolvedParticulate,
@@ -44,7 +48,9 @@ import Base: show, summary
 import Oceananigans.Biogeochemistry:
     required_biogeochemical_tracers,
     required_biogeochemical_auxiliary_fields,
-    biogeochemical_drift_velocity
+    biogeochemical_auxiliary_fields,
+    biogeochemical_drift_velocity,
+    update_biogeochemical_state!
 
 import OceanBioME: chlorophyll
 
