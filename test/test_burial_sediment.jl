@@ -367,12 +367,40 @@ using Oceananigans.TimeSteppers: update_state!
                   silicate = min(1, 1.53 * (F_Si * day > 2 ? 0.2 : 0.04)) * F_Si,
                   iron = isnothing(bgc.nutrients.iron) ? 0.0 : Float64(value(bgc.nutrients.iron.sinking.floor_flux.PFe)))
 
+        diagnostics = map(value, burial_diagnostics(model))
+        has_iron = !isnothing(bgc.nutrients.iron)
+
+        @test keys(diagnostics) == (:POC_floor_flux, :POC_burial, :PON_floor_flux, :PON_burial, :POP_floor_flux, :POP_burial,
+                                    :PSi_floor_flux, :PSi_burial, (has_iron ? (:PFe_floor_flux, :Fe_burial) : ())...,
+                                    :sedimentary_denitrification, :other_remineralisation, :CaCO₃_floor_flux, :CaCO₃_burial, :Ω_calcite)
+
+        rtol = FT == Float64 ? 1e-10 : 1e-4
+
+        @test diagnostics.POC_floor_flux ≈ F_C rtol = rtol
+        @test diagnostics.PON_floor_flux ≈ R_NC * F_C rtol = rtol
+        @test diagnostics.POP_floor_flux ≈ F_P rtol = rtol
+        @test diagnostics.PSi_floor_flux ≈ F_Si rtol = rtol
+        @test diagnostics.CaCO₃_floor_flux ≈ F_CaCO₃ rtol = rtol
+        @test diagnostics.POC_burial ≈ buried_carbon rtol = rtol
+        @test diagnostics.CaCO₃_burial ≈ (Ω > 0.89) * F_CaCO₃ rtol = rtol
+        @test diagnostics.sedimentary_denitrification ≈ F_C * (0.06 + 0.19 * 0.99^(O₂ - NO₃)) rtol = rtol
+
+        # what the diagnostics say is buried is what each element's column loses
+        diagnosed = (carbon = diagnostics.POC_burial + diagnostics.CaCO₃_burial,
+                     nitrogen = diagnostics.PON_burial + diagnostics.sedimentary_denitrification,
+                     phosphate = diagnostics.POP_burial,
+                     silicate = diagnostics.PSi_burial,
+                     iron = has_iron ? diagnostics.Fe_burial : 0)
+
+        has_iron && @test diagnostics.PFe_floor_flux ≈ buried.iron rtol = rtol
+
         for (element, group) in pairs(conserved_tracers(bgc))
             element in keys(buried) || continue
 
             column_tendency = sum(coefficient * sum(Float64, on_architecture(CPU(), interior(Gⁿ[name]))) * Δz for (name, coefficient) in pairs(group))
 
-            @test column_tendency ≈ -buried[element] rtol = (FT == Float64 ? 1e-10 : 1e-4)
+            @test column_tendency ≈ -buried[element] rtol = rtol
+            @test diagnosed[element] ≈ buried[element] rtol = rtol
         end
     end
 
@@ -403,7 +431,12 @@ using Oceananigans.TimeSteppers: update_state!
             o2_consumption_change = -clamp((O₂ - 5) / 5, 0, 1) * (sed_denitrif * C_N + other_remin) * 138 / 117
 
             G = sediment_tendencies(model)
+            diagnostics = burial_diagnostics(model)
 
+            @test value(diagnostics.sedimentary_denitrification) ≈ sed_denitrif
+            @test value(diagnostics.other_remineralisation) ≈ other_remin
+            @test value(diagnostics.POC_burial) ≈ B
+            @test value(diagnostics.PON_burial) ≈ nitrogen
             @test G.NO₃ ≈ (-denitrif_change - sed_denitrif) / Δz
             @test G.O₂ ≈ -o2_consumption_change / Δz
             @test G.NH₄ ≈ (1 - refractory) * nitrogen / Δz

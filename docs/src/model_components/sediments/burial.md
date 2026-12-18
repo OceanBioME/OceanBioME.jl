@@ -120,6 +120,21 @@ The parameters are stored as `Ref`s, so they can be changed while a simulation r
 
 Phosphorus, carbon, alkalinity and iron leave the model only through the burial, which [`burial_diagnostics`](@ref) returns as maps along with the floor fluxes and the floor ``\Omega_{calcite}``.
 
+With multi-element detritus carbon, nitrogen, phosphorus, silicon and iron leave only through the burial and, for nitrogen, the sedimentary denitrification.
+[`burial_diagnostics`](@ref) then returns, in mmol m⁻² s⁻¹, positive out of the ocean:
+
+| Diagnostic | Flux |
+|------------|------|
+| `POC_floor_flux`, `POC_burial` | ``F_{POC}``, ``B_{POC}`` |
+| `PON_floor_flux`, `PON_burial` | ``R_{NC}F_{POC}``, ``c_N R_{NC}B_{POC}`` |
+| `POP_floor_flux`, `POP_burial` | ``F_{POP}``, ``B_{POP}`` |
+| `PSi_floor_flux`, `PSi_burial` | ``F_{PSi}``, ``B_{PSi}`` |
+| `PFe_floor_flux`, `Fe_burial` | ``F_{PFe}``, ``(1 - f_{Fe})(R_{FeC}B_{POC} + F_{PFe})``, where the model has iron |
+| `sedimentary_denitrification`, `other_remineralisation` | ``D`` and ``R``, with a `sedimentary_denitrification_coefficient` |
+| `CaCO₃_floor_flux`, `CaCO₃_burial`, `Ω_calcite` | as for the phosphorus based configuration, for each replicate |
+
+The buried fluxes are computed by the same functions as the tendencies, so the sum of an element's buried fluxes is what its column inventory loses.
+
 ## Model compatibility
 
 The sediment needs:
