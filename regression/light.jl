@@ -1,5 +1,6 @@
 using NCDatasets: NCDataset
 using OceanBioME: NPZD, SingleBandPhotosyntheticallyActiveRadiation, SubcolumnPAR
+using Oceananigans.Biogeochemistry: biogeochemical_auxiliary_fields
 using Oceananigans.TimeSteppers: update_state!
 
 """
@@ -39,7 +40,7 @@ function light_regression(arch, case; tolerance = 1e-13, threshold = 1e-12)
         set_from_marbl!(model.tracers.P, total_chlorophyll ./ biogeochemistry.underlying_biogeochemistry.plankton.chlorophyll_ratio, column)
         update_state!(model)
 
-        column_absolute, column_relative = marbl_difference(light_attenuation.field, PAR_avg, column; threshold)
+        column_absolute, column_relative = marbl_difference(biogeochemical_auxiliary_fields(light_attenuation).PAR, PAR_avg, column; threshold)
         absolute = max(absolute, column_absolute)
         relative = max(relative, column_relative)
     end

@@ -18,7 +18,7 @@ using Oceananigans.Architectures: device, architecture, on_architecture
 using Oceananigans.Utils: launch!
 using Oceananigans: Oceananigans, Center, Face, fields
 using Oceananigans.Grids: node, znodes, znode, AbstractGrid
-using Oceananigans.Fields: CenterField, TracerFields, location, ConstantField
+using Oceananigans.Fields: AbstractField, CenterField, ConstantField, Field, TracerFields, interior, location
 using Oceananigans.BoundaryConditions: fill_halo_regions!, 
                                        ValueBoundaryCondition, 
                                        FieldBoundaryConditions, 

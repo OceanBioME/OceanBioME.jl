@@ -1,6 +1,7 @@
 include("dependencies_for_runtests.jl")
 
 using CUDA: @allowscalar
+using NCDatasets: NCDataset
 
 using OceanBioME: TwoBandPhotosyntheticallyActiveRadiation,
                   PrescribedAttenuationPAR,
@@ -16,7 +17,7 @@ using Oceananigans.Biogeochemistry: update_biogeochemical_state!,
 using Oceananigans.Fields: ZFaceField
 using Oceananigans.Grids: znode
 
-using OceanBioME.Light: compute_euphotic_depth!, subcolumn_average, subcolumn_values
+using OceanBioME.Light: compute_euphotic_depth!, subcolumn_average, subcolumn_light
 
 Pᵢ(x,y,z) = 2.5 + z
 
@@ -326,12 +327,14 @@ end
 @inline nonlinear_rate(PAR) = PAR / (PAR + 10)
 @inline face_rate(PAR_top, PAR_bottom) = PAR_top * PAR_bottom / (PAR_top + PAR_bottom + 10)
 
-@inline averaged_rate(i, j, k, grid, rate, PAR) = subcolumn_average(rate, subcolumn_values(PAR, i, j, k))
+@inline averaged_rate(i, j, k, grid, rate, PAR) = subcolumn_average(rate, subcolumn_light(PAR, i, j, k))
 
 @inline averaged_face_rate(i, j, k, grid, PAR_interface) =
-    subcolumn_average(face_rate, subcolumn_values(PAR_interface, i, j, k + 1), subcolumn_values(PAR_interface, i, j, k))
+    subcolumn_average(face_rate, subcolumn_light(PAR_interface, i, j, k + 1), subcolumn_light(PAR_interface, i, j, k))
 
 @inline mean_PAR(i, j, k, grid, PAR) = PAR[i, j, k]
+
+@inline has_grid_float_type(i, j, k, grid, PAR) = subcolumn_average(nonlinear_rate, subcolumn_light(PAR, i, j, k)) isa eltype(grid)
 
 @testset "SubcolumnPAR" begin
     for FT in (Float64, Float32), weights in (:numbers, :fields)
@@ -341,7 +344,7 @@ end
         if weights == :numbers
             φ = (FT[1/4, 1/4], FT[3/4, 3/4])
             r = (FT[3.4, 3.4], FT[0.2, 0.2])
-            area_fractions, shortwave_ratios = map(first, φ), map(first, r)
+            area_fractions, shortwave_ratios = (0.25, 0.75), (3.4, 0.2)
         else
             φ = (FT[1/4, 1/2], FT[3/4, 1/2])
             r = (FT[3.4, 1.5], FT[0.2, 0.5])
@@ -384,6 +387,47 @@ end
         @test evaluate(averaged_face_rate, PAR_interface) ≈ expected_face
 
         @test evaluate(averaged_rate, nonlinear_rate, light.field) ≈ nonlinear_rate.(mean)
+        @test all(evaluate(has_grid_float_type, PAR) .== 1)
+    end
+end
+
+@testset "SubcolumnPAR auxiliary fields are fields" begin
+    grid = RectilinearGrid(architecture; size = (2, 1, 3), extent = (2, 1, 30))
+    subcolumns = SubcolumnPAR(area_fractions = (0.25, 0.75), shortwave_ratios = (3.4, 0.2))
+
+    for model_type in (NonhydrostaticModel, HydrostaticFreeSurfaceModel)
+        light_attenuation = SingleBandPhotosyntheticallyActiveRadiation(grid, 100; interface_field = ZFaceField(grid), subcolumns)
+        biogeochemistry = NPZD(grid; light_attenuation)
+
+        model = model_type(grid; biogeochemistry, buoyancy = nothing,
+                           tracers = unique((required_biogeochemical_tracers(biogeochemistry)..., :T, :S)))
+
+        set!(model, P = 1)
+
+        PAR = Oceananigans.fields(model).PAR
+        PAR_interface = Oceananigans.fields(model).PAR_interface
+
+        outputs = (; PAR, PAR_interface)
+        schedule = IterationInterval(1)
+        array_type = Array{Float64}
+
+        filename = tempname()
+        simulation = Simulation(model; Δt = 1, stop_iteration = 2)
+        simulation.output_writers[:jld2] = JLD2Writer(model, outputs; filename = filename * ".jld2", schedule, array_type)
+        simulation.output_writers[:netcdf] = NetCDFWriter(model, outputs; filename = filename * ".nc", schedule, array_type)
+        run!(simulation)
+
+        mean = Array(interior(light_attenuation.field))
+        mean_interface = Array(interior(light_attenuation.interface_field))
+
+        @test Array(interior(PAR)) == mean
+        @test FieldTimeSeries(filename * ".jld2", "PAR")[end] == mean
+        @test FieldTimeSeries(filename * ".jld2", "PAR_interface")[end] == mean_interface
+
+        NCDataset(filename * ".nc") do dataset
+            @test dataset["PAR"][:, :, :, end] == mean
+            @test dataset["PAR_interface"][:, :, :, end] == mean_interface
+        end
     end
 end
 

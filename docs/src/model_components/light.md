@@ -80,13 +80,13 @@ subcolumns = SubcolumnPAR(area_fractions = (0.25, 0.75), shortwave_ratios = (3.4
 light_attenuation = SingleBandPhotosyntheticallyActiveRadiation(grid, 100; interface_field = ZFaceField(grid), subcolumns)
 ```
 
-The `PAR` and `PAR_interface` auxiliary fields are then `SubcolumnPAR`s, which index as the mean light, so a rate which is linear in light is unchanged. A rate ``f`` which is not linear is instead averaged over the sub-columns,
+The `PAR` and `PAR_interface` auxiliary fields are then `SubcolumnPAR` fields, which index, and are output, as the mean light, so a rate which is linear in light is unchanged. A rate ``f`` which is not linear is instead averaged over the sub-columns,
 
 ```math
 \overline{f} = \sum_n \phi_n f(r_n PAR),
 ```
 
-by `subcolumn_average(f, subcolumn_values(PAR, i, j, k))`, which, when the light is not split, is `f(PAR[i, j, k])`. A rate of several light values, such as the ``PAR`` at the two faces of a cell, is given each of them, and they are all taken in the same sub-column.
+by `subcolumn_average(f, subcolumn_light(PAR, i, j, k))`, which, when the light is not split, is `f(PAR[i, j, k])`. A rate of several light values, such as the ``PAR`` at the two faces of a cell, is given each of them, and they are all taken in the same sub-column.
 
 ## Recording PAR at cell faces
 

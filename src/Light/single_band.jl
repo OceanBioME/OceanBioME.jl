@@ -93,6 +93,7 @@ function SingleBandPhotosyntheticallyActiveRadiation(grid::AbstractGrid{FT}, sur
                                                      subcolumns = nothing) where FT
 
     field, surface_PAR = PAR_field(grid, surface_PAR, parameters, discrete_form)
+    subcolumns = convert_weights(FT, subcolumns)
 
     return SingleBandPhotosyntheticallyActiveRadiation(convert(FT, low_chlorophyll_attenuation),
                                                        convert(FT, low_chlorophyll_exponent),
