@@ -4,16 +4,15 @@ using OceanBioME.Light: subcolumn_light, subcolumn_average
 """
     ImplicitCalcification([FT = Float64;] kwargs...)
 
-The calcification of an [`Autotroph`](@ref) after MARBL's implicit calcifiers (`compute_autotroph_calcification`
-in `marbl_interior_tendency_mod.F90`, cesm2.2): calcium carbonate is formed at `production_fraction` of the
-photosynthesis times the square of the nutrient limitation, tapered to nothing between `full_temperature` and
-`minimum_temperature`, and raised in proportion to the carbon biomass above `bloom_threshold` up to
-`maximum_production_fraction` of the photosynthesis. The fraction of its grazed carbon which goes to sinking
+The calcification of an [`Autotroph`](@ref) after MARBL's implicit calcifiers: calcium carbonate is formed at
+`production_fraction` of the photosynthesis times the square of the nutrient limitation, tapered to nothing from
+`full_temperature` down to `minimum_temperature`, and raised in proportion to the carbon above `bloom_threshold` up
+to `maximum_production_fraction` of the photosynthesis. The fraction of its grazed carbon which goes to sinking
 particles is
 
     max(minimum_grazed_particulate_ratio × Q, min(grazed_particulate_factor × (P′ + 0.6)^1.6, maximum_grazed_particulate_fraction)),
 
-where `Q` is its calcium carbonate quota and `P′` (mmol C/m³) its biomass above the loss threshold.
+where `Q` is its calcium carbonate quota and `P′` (mmol C/m³) its carbon above its loss threshold.
 
 Keyword Arguments
 =================
@@ -27,13 +26,13 @@ Keyword Arguments
 - `maximum_grazed_particulate_fraction`: dimensionless (`f_graze_sp_poc_lim`)
 """
 struct ImplicitCalcification{FT}
-                    production_fraction :: FT
-            maximum_production_fraction :: FT
-                        bloom_threshold :: FT
-                       full_temperature :: FT
-                    minimum_temperature :: FT
-       minimum_grazed_particulate_ratio :: FT
-              grazed_particulate_factor :: FT
+                    production_fraction :: FT # mol CaCO₃ / mol C
+            maximum_production_fraction :: FT # mol CaCO₃ / mol C
+                        bloom_threshold :: FT # mmol C/m³
+                       full_temperature :: FT # °C
+                    minimum_temperature :: FT # °C
+       minimum_grazed_particulate_ratio :: FT # mol C / mol CaCO₃
+              grazed_particulate_factor :: FT # (mmol C/m³)^-1.6
     maximum_grazed_particulate_fraction :: FT
 end
 
@@ -53,30 +52,30 @@ ImplicitCalcification(FT = Float64;
 """
     Autotroph([FT = Float64;] kwargs...)
 
-A phytoplankton of a [`ManyPhytoZoo`](@ref), after MARBL's autotrophs (cesm2.2): carbon, chlorophyll, phosphorus
-and iron tracers with variable quotas (nitrogen follows the carbon), a silicon tracer when its
-`nutrient_half_saturations` have an `Si` (a silicifier), and a calcium carbonate tracer when it has a
-`calcification`. `ManyPhytoZoo` names the tracers after the autotroph: `sp` has `spC`, `spChl`, `spP`, `spFe`,
-`spSi` and `spCaCO₃`. The defaults are those of MARBL's small phytoplankton in CESM2.1, without their calcification.
+A phytoplankton of a [`ManyPhytoZoo`](@ref), after MARBL's autotrophs: carbon, chlorophyll, phosphorus and iron
+tracers, with nitrogen at a fixed ratio to the carbon, a silicon tracer when its `nutrient_half_saturations` have an
+`Si` (a silicifier), and a calcium carbonate tracer when it has a `calcification`. The tracers are named after the
+autotroph's key in the `ManyPhytoZoo`: `sp` has `spC`, `spChl`, `spP`, `spFe`, `spSi` and `spCaCO₃`. The defaults
+are those of MARBL's small phytoplankton in CESM2.1, without its calcification.
 
 Keyword Arguments
 =================
 
-- `nutrient_half_saturations`: a `NamedTuple` `(NO₃ = …, NH₄ = …, PO₄ = …, DOP = …, Fe = …)`, and `Si` for a
+- `nutrient_half_saturations`: a `NamedTuple` `(NO₃ = …, NH₄ = …, PO₄ = …, DOP = …, Fe = …)`, with `Si` for a
   silicifier (mmol/m³; MARBL's `kNO3`, `kNH4`, `kPO4`, `kDOP`, `kFe`, `kSiO3`)
 - `calcification`: `nothing` or an [`ImplicitCalcification`](@ref)
-- `nitrogen_fixer`: whether nitrogen does not limit growth, the nitrogen not taken up being fixed (`Nfixer`)
+- `nitrogen_fixer`: whether it fixes the nitrogen it needs, so that nitrogen does not limit its growth (`Nfixer`)
 - `maximum_growth_rate`: at the reference temperature (1/s; `PCref`)
-- `initial_light_slope`: of the photosynthesis-light curve (mmol C m² / (mg Chl W s); `alphaPI`)
+- `initial_light_slope`: of the photosynthesis to light curve (mmol C m² / (mg Chl W s); `alphaPI`)
 - `maximum_chlorophyll_nitrogen_ratio`: mg Chl / mmol N (`thetaN_max`)
-- `temperature_threshold`: the temperature below which it does not grow and has its `cold_loss_threshold` (°C; `temp_thres`)
+- `temperature_threshold`: below which it does not grow and keeps `cold_loss_threshold` (°C; `temp_thres`)
 - `mortality_rate`: at the reference temperature (1/s; `mort`)
-- `quadratic_mortality_rate`: of the aggregation (1/s per (mmol C/m³)^0.75; `mort2`)
-- `maximum_aggregation_rate`, `minimum_aggregation_rate`: the bounds of the aggregation (1/s; `agg_rate_max`, `agg_rate_min`)
-- `particulate_loss_fraction`: the fraction of the mortality which goes to sinking particles (`loss_poc`); a
-  calcifier's is its calcium carbonate quota
-- `loss_threshold`, `cold_loss_threshold`: the biomass which is not lost (mmol C/m³; `loss_thres`, `loss_thres2`)
-- `maximum_iron_quota`, `minimum_iron_quota`: of the growth (mol Fe / mol C; `gQfe_0`, `gQfe_min`)
+- `quadratic_mortality_rate`: of its aggregation (1/s / (mmol C/m³)^0.75; `mort2`)
+- `maximum_aggregation_rate`, `minimum_aggregation_rate`: 1/s (`agg_rate_max`, `agg_rate_min`)
+- `particulate_loss_fraction`: of the mortality which goes to sinking particles (`loss_poc`); a calcifier's is its
+  calcium carbonate quota
+- `loss_threshold`, `cold_loss_threshold`: the carbon which is not lost (mmol C/m³; `loss_thres`, `loss_thres2`)
+- `maximum_iron_quota`, `minimum_iron_quota`: of its growth (mol Fe / mol C; `gQfe_0`, `gQfe_min`)
 
 Example
 =======
@@ -143,24 +142,22 @@ end
 """
     Grazing([FT = Float64;] prey, kwargs...)
 
-The grazing of a [`Heterotroph`](@ref) on one class of prey, after MARBL's grazing relationships (cesm2.2). The
-prey are grazed as one pool, `maximum_grazing_rate × Z × P′ / (P′ + grazing_half_saturation)` at the reference
-temperature (or with `P′²` and the half saturation squared when `sigmoidal`), where `Z` is the grazer's carbon and
-`P′` the prey's total biomass above their loss thresholds, and each loses in proportion to its share of `P′`.
+The grazing of a [`Heterotroph`](@ref) on one class of prey, after MARBL's grazing relationships. The class is
+grazed as one pool, at `maximum_grazing_rate × Z × P′ / (P′ + grazing_half_saturation)` at the reference temperature
+(or with `P′²` and the half saturation squared when `sigmoidal`), where `Z` (mmol C/m³) is the grazer's carbon and
+`P′` the total carbon of the prey above their loss thresholds, and each prey loses its share of `P′`.
 
 Keyword Arguments
 =================
 
-- `prey`: the name of an autotroph or zooplankton of the [`ManyPhytoZoo`](@ref), or a tuple of them
+- `prey`: the key of an autotroph or zooplankton of the [`ManyPhytoZoo`](@ref), or a tuple of them
 - `maximum_grazing_rate`: at the reference temperature (1/s; MARBL's `z_umax_0`)
 - `grazing_half_saturation`: mmol C/m³ (`z_grz`)
-- `zooplankton_fraction`: the fraction of the grazed carbon which the grazer keeps (`graze_zoo`)
-- `particulate_fraction`: the fraction which goes to sinking particles (`graze_poc`); not used for prey with an
-  [`ImplicitCalcification`](@ref)
-- `dissolved_fraction`: the fraction which goes to dissolved organic carbon (`graze_doc`); the rest is respired
-- `detritus_fraction`: the fraction of the grazer's losses which goes to sinking particles when this is all it
-  grazes (`f_zoo_detr`)
-- `sigmoidal`: whether the grazing is sigmoidal in the prey (`grazing_function`)
+- `zooplankton_fraction`: of the grazed carbon which the grazer keeps (`graze_zoo`)
+- `particulate_fraction`: which goes to sinking particles (`graze_poc`), except from an [`ImplicitCalcification`](@ref)
+- `dissolved_fraction`: which goes to dissolved organic carbon (`graze_doc`); the rest is respired
+- `detritus_fraction`: of the grazer's losses which goes to sinking particles, weighted by what it grazes (`f_zoo_detr`)
+- `sigmoidal`: whether the grazing is sigmoidal in `P′` (`grazing_function`)
 
 Example
 =======
@@ -201,8 +198,9 @@ Grazing(FT = Float64;
 """
     Heterotroph([FT = Float64;] grazing, kwargs...)
 
-A zooplankton of a [`ManyPhytoZoo`](@ref), after MARBL's zooplankton (cesm2.2): one carbon tracer, named after it
-(`zoo` has `zooC`), with nitrogen, phosphorus and iron at fixed ratios to the carbon. The defaults are MARBL's.
+A zooplankton of a [`ManyPhytoZoo`](@ref), after MARBL's zooplankton: one carbon tracer, named after its key in the
+`ManyPhytoZoo` (`zoo` has `zooC`), with nitrogen, phosphorus and iron at fixed ratios to the carbon. The defaults are
+MARBL's.
 
 Keyword Arguments
 =================
@@ -210,7 +208,7 @@ Keyword Arguments
 - `grazing`: a tuple of the [`Grazing`](@ref) of each class of its prey
 - `mortality_rate`: at the reference temperature (1/s; MARBL's `z_mort_0`)
 - `quadratic_mortality_rate`: at the reference temperature (1/s / (mmol C/m³)^0.5; `z_mort2_0`)
-- `loss_threshold`: the biomass which is not lost (mmol C/m³; `loss_thres`)
+- `loss_threshold`: the carbon which is not lost (mmol C/m³; `loss_thres`)
 
 Example
 =======
@@ -299,18 +297,13 @@ struct ZeroConsistency end
     ManyPhytoZoo([FT = Float64;] autotrophs, zooplankton, zero_consistency = true, kwargs...)
 
 A plankton component for the `plankton` slot of a [`NutrientsPlanktonDetritus`](@ref) model with any number of
-phytoplankton and zooplankton, after MARBL (cesm2.2, `marbl_interior_tendency_mod.F90`). Its units are carbon:
-each [`Autotroph`](@ref) has carbon, chlorophyll, phosphorus and iron tracers (and silicon or calcium carbonate for
-silicifiers and calcifiers) and each [`Heterotroph`](@ref) a carbon tracer, named after the keys of `autotrophs` and
-`zooplankton`. It also needs the temperature tracer `T` (°C), nitrate and ammonium ([`NitrateAmmonia`](@ref)),
-`PO₄` and `Fe`, `Si` for silicifiers, and detritus with dissolved organic phosphorus `DOP`
-([`MultiElementRefractoryDissolvedParticulate`](@ref)).
-
-The autotrophs photosynthesise at `PCmax × (1 - exp(-α θ PAR / PCmax))`, where `PCmax` is their maximum growth
-rate limited by the scarcest nutrient and by temperature, `α` their initial light slope and `θ` their chlorophyll
-to carbon ratio, averaged over the sub-columns of the light when it has them, and take up nutrients at quotas which
-depend on the nutrients. They are lost to mortality, aggregation and the [`Grazing`](@ref) of the zooplankton, which
-goes to the zooplankton, sinking particles, dissolved organic matter and the nutrients.
+phytoplankton and zooplankton, after MARBL (`marbl_interior_tendency_mod.F90`, tag `cesm2.2-n00`). Its unit is
+carbon. Each [`Autotroph`](@ref) has carbon, chlorophyll, phosphorus and iron tracers (and silicon and calcium
+carbonate for silicifiers and calcifiers) and each [`Heterotroph`](@ref) a carbon tracer, named after their keys in
+`autotrophs` and `zooplankton`. It needs the temperature `T` (°C), nitrate and ammonium ([`NitrateAmmonia`](@ref)),
+`PO₄`, `Fe`, `Si` for silicifiers, and the dissolved organic phosphorus `DOP` of a
+[`MultiElementRefractoryDissolvedParticulate`](@ref); calcifiers need an [`ImplicitCalciumCarbonate`](@ref) with
+`particulate_fraction = nothing`.
 
 The defaults are MARBL's in CESM2.1: small phytoplankton `sp`, diatoms `diat`, diazotrophs `diaz` and one
 zooplankton `zoo`.
@@ -326,23 +319,23 @@ Keyword Arguments
 - `zooplankton_phosphorus_ratio`, `zooplankton_iron_ratio`: mol P / mol C and mol Fe / mol C (`Qp_zoo`, `Qfe_zoo`)
 - `temperature_coefficient`: the factor by which the rates rise over 10 °C (`Q_10`)
 - `reference_temperature`: °C (`Tref`)
-- `minimum_carbon`: added to the carbon in the quotas (mmol C/m³; `epsC`)
-- `minimum_rate`: added to the growth rate in the light limitation (1/s; `epsTinv`)
-- `labile_fraction`: the fraction of the non-particulate losses which is respired (`parm_labile_ratio`)
-- `dissolved_organic_nitrogen_fraction`: the fraction of the nitrogen of the dissolved organic carbon production
-  which goes to dissolved organic nitrogen (`f_toDON`)
-- `dissolved_organic_phosphorus_fraction`: the fraction of the autotrophs' phosphorus which neither sinks nor is
-  kept by the zooplankton that goes to dissolved organic phosphorus (`f_toDOP`)
+- `carbon_regularisation`: added to the carbon in the quotas (mmol C/m³; `epsC`)
+- `rate_regularisation`: added to the growth rate in the light limitation (1/s; `epsTinv`)
+- `labile_fraction`: of the mortality not lost to sinking particles which is respired (`parm_labile_ratio`)
+- `dissolved_organic_nitrogen_fraction`: of the nitrogen of the dissolved organic carbon production which is
+  dissolved organic nitrogen (`f_toDON`)
+- `dissolved_organic_phosphorus_fraction`: of the phosphorus the autotrophs lose to neither the zooplankton nor
+  sinking particles which is dissolved organic phosphorus (`f_toDOP`)
 - `autotroph_mortality_exponent`, `zooplankton_mortality_exponent`: of the quadratic mortalities (`auto_mort2_exp`, `zoo_mort2_exp`)
-- `phosphorus_quota_slope`: of the growth phosphorus quota with phosphate ((mol P / mol C) / (mmol P/m³); 0.001 `PquotaSlope`)
+- `phosphorus_quota_slope`: of the growth phosphorus quota with `PO₄` ((mol P / mol C) / (mmol P/m³); 0.001 `PquotaSlope`)
 - `phosphorus_quota_intercept`, `maximum_phosphorus_quota`: mol P / mol C (0.001 `PquotaIntercept`, `PquotaMinNP`)
 - `iron_quota_threshold`: the growth iron quota falls below this many iron half saturations (`gQ_Fe_kFe_thres`)
 - `silicon_quota_threshold`: the growth silicon quota falls below this many silicate half saturations (`gQ_Si_kSi_thres`)
 - `silicon_quota`, `maximum_silicon_quota`, `minimum_silicon_quota`: mol Si / mol C (`gQsi_0`, `gQsi_max`, `gQsi_min`)
 - `maximum_calcium_carbonate_quota`: mol CaCO₃ / mol C (`QCaCO3_max`)
-- `nitrogen_fixation_ratio`: the nitrogen a nitrogen fixer takes up and fixes per nitrogen it needs (`r_Nfix_photo`)
-- `autotroph_loss_threshold_depths`, `zooplankton_loss_threshold_depths`: the depths above which the loss
-  thresholds are whole and below which there are none (m; `thres_z1_auto`, `thres_z2_auto`, `thres_z1_zoo`, `thres_z2_zoo`)
+- `nitrogen_fixation_ratio`: the nitrogen a nitrogen fixer fixes per nitrogen it needs (`r_Nfix_photo`)
+- `autotroph_loss_threshold_depths`, `zooplankton_loss_threshold_depths`: above the first the loss thresholds are
+  whole and below the second there are none (m; `thres_z1_auto`, `thres_z2_auto`, `thres_z1_zoo`, `thres_z2_zoo`)
 - `grazed_calcium_carbonate_dissolution`, `grazed_silicon_dissolution`: the fractions of the grazed calcium
   carbonate and silicon which dissolve (`f_graze_CaCO3_remin`, `f_graze_si_remin`)
 
@@ -367,8 +360,8 @@ struct ManyPhytoZoo{FT, A, Z, ZC}
                    zooplankton_iron_ratio :: FT               # mol Fe / mol C
                   temperature_coefficient :: FT
                     reference_temperature :: FT               # °C
-                           minimum_carbon :: FT               # mmol C/m³
-                             minimum_rate :: FT               # 1/s
+                    carbon_regularisation :: FT               # mmol C/m³
+                      rate_regularisation :: FT               # 1/s
                           labile_fraction :: FT
       dissolved_organic_nitrogen_fraction :: FT
     dissolved_organic_phosphorus_fraction :: FT
@@ -399,8 +392,8 @@ function ManyPhytoZoo(FT = Float64;
                       zooplankton_iron_ratio = 3e-6,                # mol Fe / mol C (Qfe_zoo)
                       temperature_coefficient = 1.7,                # (Q_10)
                       reference_temperature = 30,                   # °C (Tref)
-                      minimum_carbon = 1e-8,                        # mmol C/m³ (epsC)
-                      minimum_rate = 3.17e-8,                       # 1/s (epsTinv)
+                      carbon_regularisation = 1e-8,                 # mmol C/m³ (epsC)
+                      rate_regularisation = 3.17e-8,                # 1/s (epsTinv)
                       labile_fraction = 0.94,                       # (parm_labile_ratio)
                       dissolved_organic_nitrogen_fraction = 0.7,    # (f_toDON)
                       dissolved_organic_phosphorus_fraction = 0.15, # (f_toDOP)
@@ -425,10 +418,10 @@ function ManyPhytoZoo(FT = Float64;
     zooplankton = NamedTuple{keys(zooplankton)}(map(named, values(zooplankton), keys(zooplankton)))
 
     parameters = (nitrogen_ratio, zooplankton_phosphorus_ratio, zooplankton_iron_ratio, temperature_coefficient,
-                  reference_temperature, minimum_carbon, minimum_rate, labile_fraction, dissolved_organic_nitrogen_fraction,
-                  dissolved_organic_phosphorus_fraction, autotroph_mortality_exponent, zooplankton_mortality_exponent,
-                  phosphorus_quota_slope, phosphorus_quota_intercept, maximum_phosphorus_quota, iron_quota_threshold,
-                  silicon_quota_threshold, silicon_quota, maximum_silicon_quota, minimum_silicon_quota,
+                  reference_temperature, carbon_regularisation, rate_regularisation, labile_fraction,
+                  dissolved_organic_nitrogen_fraction, dissolved_organic_phosphorus_fraction, autotroph_mortality_exponent,
+                  zooplankton_mortality_exponent, phosphorus_quota_slope, phosphorus_quota_intercept, maximum_phosphorus_quota,
+                  iron_quota_threshold, silicon_quota_threshold, silicon_quota, maximum_silicon_quota, minimum_silicon_quota,
                   maximum_calcium_carbonate_quota, nitrogen_fixation_ratio, grazed_calcium_carbonate_dissolution,
                   grazed_silicon_dissolution)
 
@@ -451,14 +444,13 @@ named(z::Heterotroph, name) =
                 map(r -> Grazing(map(prey -> Val(Symbol(prey, :C)), r.prey), ntuple(n -> getfield(r, n + 1), fieldcount(Grazing) - 1)...), z.grazing),
                 z.mortality_rate, z.quadratic_mortality_rate, z.loss_threshold)
 
-tracer_names(member) = Tuple(name for name in map(tracer_name, values(member.tracers)) if !isnothing(name))
-
 tracer_name(::Val{name}) where name = name
-tracer_name(::Nothing) = nothing
 
 members(p::ManyPhytoZoo) = (values(p.autotrophs)..., values(p.zooplankton)...)
 
-required_biogeochemical_tracers(p::ManyPhytoZoo) = (mapreduce(tracer_names, (a, b) -> (a..., b...), members(p); init = ())..., :T)
+required_biogeochemical_tracers(p::ManyPhytoZoo) =
+    (map(tracer_name, filter(!isnothing, mapreduce(member -> values(member.tracers), (a, b) -> (a..., b...), members(p))))..., :T)
+
 required_biogeochemical_auxiliary_fields(::ManyPhytoZoo) = (:PAR, )
 
 @inline carbon_ratio(::ManyPhytoZoo, ::NPD{FT}) where FT = one(FT)
@@ -472,15 +464,24 @@ chlorophyll(p::ManyPhytoZoo, model) = sum(map(a -> model.tracers[tracer_name(a.t
 
 @inline nutrient_half_saturations(a::Autotroph, ::Val{name}) where name = getproperty(a.nutrient_half_saturations, name)
 
-# The tracers of the autotrophs and zooplankton are named when the component is constructed, so the tendency of
-# `name` is generated from the tracers held in the types of the members.
+# The tracers of the members are named when the component is constructed, so the tendency of `name` is generated
+# from the names held in the types of the members.
 @inline @generated function component_tendency(i, j, k, grid, p::ManyPhytoZoo{FT, A, Z}, ::Val{name}, bgc::NPD, clock, fields, auxiliary_fields) where {FT, A, Z, name}
     for (n, autotroph) in enumerate(fieldtypes(A)), (element, tracer) in zip(fieldnames(fieldtype(autotroph, :tracers)), fieldtypes(fieldtype(autotroph, :tracers)))
-        tracer === Val{name} && return :($(Expr(:meta, :inline)); autotroph_tendency(i, j, k, grid, p.autotrophs[$n], Val($(QuoteNode(element))), bgc, fields, auxiliary_fields))
+        tracer === Val{name} && return quote
+            $(Expr(:meta, :inline))
+            a = p.autotrophs[$n]
+            return growth(i, j, k, grid, a, bgc, fields, auxiliary_fields).$element -
+                   quotas(i, j, k, a, p, fields).$element * losses(i, j, k, grid, a, p, fields).total
+        end
     end
 
     for (n, zooplankton) in enumerate(fieldtypes(Z))
-        fieldtype(zooplankton, :tracers) === typeof((; C = Val(name))) && return :($(Expr(:meta, :inline)); zooplankton_tendency(i, j, k, grid, p.zooplankton[$n], p, fields))
+        fieldtype(zooplankton, :tracers) === typeof((; C = Val(name))) && return quote
+            $(Expr(:meta, :inline))
+            z = p.zooplankton[$n]
+            return first(ingestion(i, j, k, grid, z, p, fields)) - losses(i, j, k, grid, z, p, fields).total
+        end
     end
 
     return :(zero($FT))
@@ -490,19 +491,14 @@ end
 ##### MARBL's `setup_local_tracers` and `autotroph_zero_consistency_enforce`
 #####
 
-struct NonNegativeFields{F}
-    fields :: F
-end
-
 struct NonNegativeField{F}
     field :: F
 end
 
-@inline Base.getproperty(nonnegative::NonNegativeFields, name::Symbol) = NonNegativeField(getproperty(getfield(nonnegative, :fields), name))
-Base.@propagate_inbounds Base.getindex(nonnegative::NonNegativeField, i, j, k) = max(0, nonnegative.field[i, j, k])
+@inline Base.getindex(tracer::NonNegativeField, i, j, k) = max(0, @inbounds tracer.field[i, j, k])
 
 @inline local_tracers(::Nothing, fields) = fields
-@inline local_tracers(::ZeroConsistency, fields) = NonNegativeFields(fields)
+@inline local_tracers(::ZeroConsistency, fields) = map(NonNegativeField, fields)
 
 @inline concentration(i, j, k, tracers, ::Val{name}) where name = @inbounds getproperty(tracers, name)[i, j, k]
 @inline concentration(i, j, k, tracers, ::Nothing) = 0
@@ -510,17 +506,21 @@ Base.@propagate_inbounds Base.getindex(nonnegative::NonNegativeField, i, j, k) =
 @inline is_zero(::Val, concentration) = concentration == 0
 @inline is_zero(::Nothing, concentration) = false
 
-# (C, Chl, P, Fe, Si, CaCO₃), with zeros for the tracers the autotroph does not have
-@inline biomass(i, j, k, a::Autotroph, tracers) = map(name -> concentration(i, j, k, tracers, name), a.tracers)
+@inline absent_as_zero(::Nothing, B, a) = B
 
-@inline function biomass(i, j, k, a::Autotroph, tracers::NonNegativeFields)
-    B = map(name -> concentration(i, j, k, tracers, name), a.tracers)
+@inline function absent_as_zero(::ZeroConsistency, B, a)
     absent = (B.C == 0) | (B.Chl == 0) | (B.P == 0) | (B.Fe == 0) | is_zero(a.tracers.Si, B.Si)
 
-    return map(c -> ifelse(absent, zero(c), c), B)
+    return NamedTuple{keys(B)}(map(c -> ifelse(absent, zero(c), c), values(B)))
 end
 
-@inline biomass(i, j, k, a::Autotroph, p::ManyPhytoZoo, fields) = biomass(i, j, k, a, local_tracers(p.zero_consistency, fields))
+# (C, Chl, P, Fe, Si, CaCO₃), zero for the tracers the autotroph does not have
+@inline function biomass(i, j, k, a::Autotroph, p, fields)
+    tracers = local_tracers(p.zero_consistency, fields)
+    B = map(name -> concentration(i, j, k, tracers, name), values(a.tracers))
+
+    return absent_as_zero(p.zero_consistency, NamedTuple{keys(a.tracers)}(B), a)
+end
 
 #####
 ##### Growth
@@ -534,13 +534,10 @@ end
     return (PO₄ + DOP) / (1 + PO₄ + DOP)
 end
 
-@inline plankton_temperature_limitation(i, j, k, p, fields) =
-    temperature_limitation(p.temperature_coefficient, i, j, k, fields, p.reference_temperature)
-
-# MARBL's `compute_autotroph_elemental_ratios`: the quotas of the biomass
+# MARBL's `compute_autotroph_elemental_ratios`
 @inline function quotas(i, j, k, a::Autotroph, p, fields)
     B = biomass(i, j, k, a, p, fields)
-    C = B.C + p.minimum_carbon
+    C = B.C + p.carbon_regularisation
 
     return (C = 1, Chl = B.Chl / C, P = B.P / C, Fe = B.Fe / C,
             Si = min(B.Si / C, p.maximum_silicon_quota),
@@ -577,13 +574,13 @@ end
 
 # MARBL's `compute_autotroph_uptake`, `compute_autotroph_photosynthesis`, `compute_autotroph_calcification`,
 # `compute_autotroph_nfixation` and `compute_autotroph_nutrient_uptake`: the production of each of the autotroph's
-# tracers, its uptake of each nutrient and the nitrogen a nitrogen fixer excretes
+# tracers, its uptake of each nutrient and the fixed nitrogen it excretes
 @inline function growth(i, j, k, grid, a::Autotroph, bgc, fields, auxiliary_fields)
     p = bgc.plankton
     tracers = local_tracers(p.zero_consistency, fields)
     kₙ = a.nutrient_half_saturations
 
-    B = biomass(i, j, k, a, tracers)
+    B = biomass(i, j, k, a, p, fields)
     θ = quotas(i, j, k, a, p, fields).Chl
     T = @inbounds fields.T[i, j, k]
 
@@ -595,14 +592,14 @@ end
             iron_limitation(i, j, k, grid, bgc.nutrients.iron, a, bgc, tracers, auxiliary_fields),
             silicate_limitation(i, j, k, grid, bgc.nutrients.silicate, a, bgc, tracers, auxiliary_fields))
 
-    PCmax = ifelse(T < a.temperature_threshold, zero(L), a.maximum_growth_rate * L * plankton_temperature_limitation(i, j, k, p, fields))
+    Tf = temperature_limitation(p.temperature_coefficient, i, j, k, fields, p.reference_temperature)
+    PCmax = ifelse(T < a.temperature_threshold, zero(L), a.maximum_growth_rate * L * Tf)
 
     α = a.initial_light_slope
     PAR = subcolumn_light(auxiliary_fields.PAR, i, j, k)
 
-    @inline specific_photosynthesis(PAR) = ifelse(α * θ * PAR > 0, PCmax * (1 - exp(-α * θ * PAR / (PCmax + p.minimum_rate))), zero(PCmax))
+    @inline specific_photosynthesis(PAR) = ifelse(α * θ * PAR > 0, PCmax * (1 - exp(-α * θ * PAR / (PCmax + p.rate_regularisation))), zero(PCmax))
 
-    # Geider et al. (1998) chlorophyll synthesis, as in MARBL
     @inline function specific_photoacclimation(PAR)
         PC = specific_photosynthesis(PAR)
         ρ = a.maximum_chlorophyll_nitrogen_ratio * PC / (α * θ * PAR)
@@ -656,18 +653,20 @@ end
 @inline function active_biomass(i, j, k, grid, a::Autotroph, p, fields)
     T = @inbounds fields.T[i, j, k]
     threshold = ifelse(T < a.temperature_threshold, a.cold_loss_threshold, a.loss_threshold)
+    C = biomass(i, j, k, a, p, fields).C
 
-    return max(biomass(i, j, k, a, p, fields).C - loss_threshold_fraction(i, j, k, grid, p.autotroph_loss_threshold_depths) * threshold, 0)
+    return max(C - loss_threshold_fraction(i, j, k, grid, p.autotroph_loss_threshold_depths) * threshold, 0)
 end
 
 @inline active_biomass(i, j, k, grid, z::Heterotroph, p, fields) =
     max(concentration(i, j, k, local_tracers(p.zero_consistency, fields), z.tracers.C) -
         loss_threshold_fraction(i, j, k, grid, p.zooplankton_loss_threshold_depths) * z.loss_threshold, 0)
 
-@inline is_prey(member, relationship::Grazing) = mapreduce(prey -> prey === member.tracers.C, |, relationship.prey)
+@inline is_prey(member, relationship) = any(prey -> prey === member.tracers.C, relationship.prey)
 
-# MARBL's `compute_grazing`: the carbon of `prey` which `predator` grazes through `relationship`
-@inline function grazing(i, j, k, grid, prey, relationship::Grazing, predator, p, fields)
+# MARBL's `compute_grazing`: the carbon of the prey of `relationship` above their loss thresholds, and the carbon
+# `predator` grazes from them
+@inline function class_grazing(i, j, k, grid, relationship, predator, p, fields)
     P′ = sum(map(members(p)) do member
         B = active_biomass(i, j, k, grid, member, p, fields)
         ifelse(is_prey(member, relationship), B, zero(B))
@@ -675,62 +674,72 @@ end
 
     Z = concentration(i, j, k, local_tracers(p.zero_consistency, fields), predator.tracers.C)
     K = relationship.grazing_half_saturation
+    Tf = temperature_limitation(p.temperature_coefficient, i, j, k, fields, p.reference_temperature)
 
     limitation = ifelse(relationship.sigmoidal, P′^2 / (P′^2 + K^2), P′ / (P′ + K))
-    class_grazing = relationship.maximum_grazing_rate * plankton_temperature_limitation(i, j, k, p, fields) * Z * limitation
 
-    return ifelse(is_prey(prey, relationship) & (P′ > 0), active_biomass(i, j, k, grid, prey, p, fields) / P′ * class_grazing, zero(class_grazing))
+    return P′, relationship.maximum_grazing_rate * Tf * Z * limitation
 end
 
-@inline grazed_particulate_fraction(i, j, k, grid, prey, relationship, p, fields) = relationship.particulate_fraction
+@inline add(a::NamedTuple, b::NamedTuple) = NamedTuple{keys(a)}(map(+, values(a), values(b)))
 
-@inline function grazed_particulate_fraction(i, j, k, grid, prey::Autotroph{<:Any, <:Any, <:Any, <:Any, <:ImplicitCalcification}, relationship, p, fields)
-    c = prey.calcification
-    P′ = active_biomass(i, j, k, grid, prey, p, fields)
-    Q = quotas(i, j, k, prey, p, fields).CaCO₃
+# the sum of a tuple of `NamedTuple`s
+@inline summed(terms::Tuple{Any}) = first(terms)
+@inline summed(terms::Tuple) = add(first(terms), summed(Base.tail(terms)))
 
-    return max(c.minimum_grazed_particulate_ratio * Q,
-               min(c.grazed_particulate_factor * (P′ + convert(typeof(P′), 0.6))^convert(typeof(P′), 1.6), c.maximum_grazed_particulate_fraction))
-end
-
-@inline add(a::NamedTuple, b::NamedTuple) = map(+, a, b)
-
-# the carbon of `prey` grazed by all the zooplankton, and how much of it goes to them, sinking particles and dissolved organic carbon
+# the carbon of `prey` grazed by all the zooplankton, and how much of it goes to them, sinking particles and dissolved
+# organic carbon
 @inline function grazing_loss(i, j, k, grid, prey, p, fields)
-    none = (total = 0, zooplankton = 0, particulate = 0, dissolved = 0)
+    B′ = active_biomass(i, j, k, grid, prey, p, fields)
+    none = (total = zero(B′), zooplankton = zero(B′), particulate = zero(B′), dissolved = zero(B′))
 
-    return mapreduce(add, values(p.zooplankton); init = none) do predator
-        mapreduce(add, predator.grazing; init = none) do relationship
-            G = grazing(i, j, k, grid, prey, relationship, predator, p, fields)
+    by_predator = map(values(p.zooplankton)) do predator
+        by_relationship = map(predator.grazing) do relationship
+            P′, G = class_grazing(i, j, k, grid, relationship, predator, p, fields)
+            grazed = ifelse(is_prey(prey, relationship) & (P′ > 0), B′ / P′ * G, zero(G))
 
-            (total = G,
-             zooplankton = relationship.zooplankton_fraction * G,
-             particulate = grazed_particulate_fraction(i, j, k, grid, prey, relationship, p, fields) * G,
-             dissolved = relationship.dissolved_fraction * G)
+            (total = grazed,
+             zooplankton = relationship.zooplankton_fraction * grazed,
+             particulate = relationship.particulate_fraction * grazed,
+             dissolved = relationship.dissolved_fraction * grazed)
         end
+
+        summed((none, by_relationship...))
     end
+
+    return summed((none, by_predator...))
 end
 
-@inline particulate_loss_fraction(::Nothing, a, QCaCO₃) = a.particulate_loss_fraction
-@inline particulate_loss_fraction(calcification, a, QCaCO₃) = QCaCO₃
+# the carbon of the mortality and of the grazing which goes to sinking particles
+@inline particulate_losses(::Nothing, a, mortality, grazed, P′, Q) = (a.particulate_loss_fraction * mortality, grazed.particulate)
+
+@inline function particulate_losses(c::ImplicitCalcification, a, mortality, grazed, P′, Q)
+    fraction = max(c.minimum_grazed_particulate_ratio * Q,
+                   min(c.grazed_particulate_factor * (P′ + convert(typeof(P′), 0.6))^convert(typeof(P′), 1.6),
+                       c.maximum_grazed_particulate_fraction))
+
+    return Q * mortality, fraction * grazed.total
+end
 
 # MARBL's `compute_autotroph_loss`, `compute_routing` and `compute_large_detritus_prod`: all the carbon the
-# autotroph loses, and where it and the other elements go
+# autotroph loses, and where it and its other elements go
 @inline function losses(i, j, k, grid, a::Autotroph, p, fields)
     Q = quotas(i, j, k, a, p, fields)
     P′ = active_biomass(i, j, k, grid, a, p, fields)
     grazed = grazing_loss(i, j, k, grid, a, p, fields)
+    Tf = temperature_limitation(p.temperature_coefficient, i, j, k, fields, p.reference_temperature)
 
-    mortality = a.mortality_rate * P′ * plankton_temperature_limitation(i, j, k, p, fields)
+    mortality = a.mortality_rate * P′ * Tf
     aggregation = max(a.minimum_aggregation_rate * P′,
                       min(a.maximum_aggregation_rate * P′, a.quadratic_mortality_rate * P′^p.autotroph_mortality_exponent))
-    particulate_mortality = particulate_loss_fraction(a.calcification, a, Q.CaCO₃) * mortality
+
+    particulate_mortality, particulate_grazing = particulate_losses(a.calcification, a, mortality, grazed, P′, Q.CaCO₃)
 
     total = grazed.total + mortality + aggregation
-    POC = grazed.particulate + particulate_mortality + aggregation
+    POC = particulate_grazing + particulate_mortality + aggregation
     DOC = (1 - p.labile_fraction) * (mortality - particulate_mortality) + grazed.dissolved
     DIC = p.labile_fraction * (mortality - particulate_mortality) +
-          grazed.total - (grazed.zooplankton + grazed.particulate + grazed.dissolved)
+          grazed.total - (grazed.zooplankton + particulate_grazing + grazed.dissolved)
 
     # the zooplankton take their phosphorus first, then the particles, and the dissolved pools share the rest
     remaining_phosphorus = total * Q.P - grazed.zooplankton * p.zooplankton_phosphorus_ratio - POC * Q.P
@@ -751,18 +760,16 @@ end
             dissolved_CaCO₃ = Q.CaCO₃ * fᶜᵃ * grazed.total)
 end
 
-# the carbon `predator` keeps of what it grazes, and the fraction of its mortality which goes to sinking particles
+# the carbon `predator` keeps of what it grazes, and the fraction of its losses which goes to sinking particles
 @inline function ingestion(i, j, k, grid, predator::Heterotroph, p, fields)
-    ε = p.minimum_carbon * p.minimum_rate
+    ε = p.carbon_regularisation * p.rate_regularisation
 
-    eaten = mapreduce(add, predator.grazing; init = (kept = 0, detritus = 0, weight = 0)) do relationship
-        mapreduce(add, members(p)) do prey
-            G = grazing(i, j, k, grid, prey, relationship, predator, p, fields)
-            weight = ifelse(is_prey(prey, relationship), G + ε, zero(G))
+    eaten = summed(map(predator.grazing) do relationship
+        G = last(class_grazing(i, j, k, grid, relationship, predator, p, fields))
+        weight = G + length(relationship.prey) * ε
 
-            (kept = relationship.zooplankton_fraction * G, detritus = relationship.detritus_fraction * weight, weight = weight)
-        end
-    end
+        (kept = relationship.zooplankton_fraction * G, detritus = relationship.detritus_fraction * weight, weight = weight)
+    end)
 
     return eaten.kept, eaten.detritus / eaten.weight
 end
@@ -771,10 +778,10 @@ end
 @inline function losses(i, j, k, grid, z::Heterotroph, p, fields)
     Z′ = active_biomass(i, j, k, grid, z, p, fields)
     grazed = grazing_loss(i, j, k, grid, z, p, fields)
-    _, detritus_fraction = ingestion(i, j, k, grid, z, p, fields)
+    detritus_fraction = last(ingestion(i, j, k, grid, z, p, fields))
+    Tf = temperature_limitation(p.temperature_coefficient, i, j, k, fields, p.reference_temperature)
 
-    mortality = (z.quadratic_mortality_rate * Z′^p.zooplankton_mortality_exponent + z.mortality_rate * Z′) *
-                plankton_temperature_limitation(i, j, k, p, fields)
+    mortality = (z.quadratic_mortality_rate * Z′^p.zooplankton_mortality_exponent + z.mortality_rate * Z′) * Tf
 
     POC = detritus_fraction * mortality + grazed.particulate
     DOC = (1 - p.labile_fraction) * (1 - detritus_fraction) * mortality + grazed.dissolved
@@ -788,32 +795,25 @@ end
             PSi = zero(POC), Si = zero(POC), sinking_CaCO₃ = zero(POC), dissolved_CaCO₃ = zero(POC))
 end
 
-@inline autotroph_tendency(i, j, k, grid, a, ::Val{element}, bgc, fields, auxiliary_fields) where element =
-    getproperty(growth(i, j, k, grid, a, bgc, fields, auxiliary_fields), element) -
-    getproperty(quotas(i, j, k, a, bgc.plankton, fields), element) * losses(i, j, k, grid, a, bgc.plankton, fields).total
-
-@inline zooplankton_tendency(i, j, k, grid, z, p, fields) =
-    first(ingestion(i, j, k, grid, z, p, fields)) - losses(i, j, k, grid, z, p, fields).total
-
 #####
 ##### What the plankton give to and take from the rest of the model
 #####
 
 @inline total_losses(i, j, k, grid, p::ManyPhytoZoo, fields) =
-    mapreduce(member -> losses(i, j, k, grid, member, p, fields), add, members(p))
+    summed(map(member -> losses(i, j, k, grid, member, p, fields), members(p)))
 
 @inline total_growth(i, j, k, grid, p::ManyPhytoZoo, bgc, fields, auxiliary_fields) =
-    mapreduce(a -> growth(i, j, k, grid, a, bgc, fields, auxiliary_fields), add, values(p.autotrophs))
+    summed(map(a -> growth(i, j, k, grid, a, bgc, fields, auxiliary_fields), values(p.autotrophs)))
 
-@inline primary_production(i, j, k, grid, p::ManyPhytoZoo, bgc, fields, auxiliary_fields) =
-    total_growth(i, j, k, grid, p, bgc, fields, auxiliary_fields).C
+@inline primary_production(i, j, k, grid, p::ManyPhytoZoo, bgc, fields, auxiliary_fields) = total_growth(i, j, k, grid, p, bgc, fields, auxiliary_fields).C
 
-for name in (:NO₃, :NH₄, :PO₄, :Fe, :Si)
-    @eval @inline nutrient_uptake(i, j, k, grid, ::Val{$(QuoteNode(name))}, p::ManyPhytoZoo, bgc, fields, auxiliary_fields) =
-        total_growth(i, j, k, grid, p, bgc, fields, auxiliary_fields).$name
-end
+@inline nutrient_uptake(i, j, k, grid, ::Val{:NO₃}, p::ManyPhytoZoo, bgc, fields, auxiliary_fields) = total_growth(i, j, k, grid, p, bgc, fields, auxiliary_fields).NO₃
+@inline nutrient_uptake(i, j, k, grid, ::Val{:NH₄}, p::ManyPhytoZoo, bgc, fields, auxiliary_fields) = total_growth(i, j, k, grid, p, bgc, fields, auxiliary_fields).NH₄
+@inline nutrient_uptake(i, j, k, grid, ::Val{:PO₄}, p::ManyPhytoZoo, bgc, fields, auxiliary_fields) = total_growth(i, j, k, grid, p, bgc, fields, auxiliary_fields).PO₄
+@inline nutrient_uptake(i, j, k, grid, ::Val{:Fe},  p::ManyPhytoZoo, bgc, fields, auxiliary_fields) = total_growth(i, j, k, grid, p, bgc, fields, auxiliary_fields).Fe
+@inline nutrient_uptake(i, j, k, grid, ::Val{:Si},  p::ManyPhytoZoo, bgc, fields, auxiliary_fields) = total_growth(i, j, k, grid, p, bgc, fields, auxiliary_fields).Si
 
-# with what MARBL takes from the dissolved organic phosphorus where the particulate phosphorus production would be negative (`DOP_loss_P_bal`)
+# with MARBL's `DOP_loss_P_bal`, the phosphorus taken where the particulate phosphorus production would be negative
 @inline nutrient_uptake(i, j, k, grid, ::Val{:DOP}, p::ManyPhytoZoo, bgc, fields, auxiliary_fields) =
     total_growth(i, j, k, grid, p, bgc, fields, auxiliary_fields).DOP + max(-total_losses(i, j, k, grid, p, fields).POP, 0)
 
@@ -837,7 +837,7 @@ end
 
 @inline particulate_iron_production(i, j, k, grid, p::ManyPhytoZoo, bgc::NPD, fields, auxiliary_fields) = total_losses(i, j, k, grid, p, fields).PFe
 
-# all the iron the plankton lose, of which the iron takes `particulate_iron_production` for its particles
+# the particulate iron too, since the iron nutrient takes `particulate_iron_production` from the dissolved iron
 @inline function inorganic_iron_waste(i, j, k, grid, p::ManyPhytoZoo, bgc, fields, auxiliary_fields)
     lost = total_losses(i, j, k, grid, p, fields)
 
@@ -857,7 +857,7 @@ end
     total_losses(i, j, k, grid, p, fields).dissolved_CaCO₃
 
 #####
-##### Admin
+##### Show
 #####
 
 Base.summary(a::Autotroph{LN}) where LN = string("Autotroph limited by ", LN)

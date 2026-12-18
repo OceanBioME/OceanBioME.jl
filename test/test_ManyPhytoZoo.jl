@@ -1,0 +1,143 @@
+include("dependencies_for_runtests.jl")
+
+using OceanBioME: conserved_tracers
+using OceanBioME.Models.NutrientsPlanktonDetritusModels: component_tendency
+using OceanBioME.Models.NutrientsPlanktonDetritusModels.PlanktonModels: small_phytoplankton, diatoms, diazotrophs
+using Oceananigans: fields
+using Oceananigans.Biogeochemistry: required_biogeochemical_tracers, biogeochemical_auxiliary_fields
+
+# two autotrophs (one a silicifier grazed together with a calcifier), and a zooplankton which eats the other
+two_by_two(FT = Float64) =
+    ManyPhytoZoo(FT; autotrophs = (flagellate = small_phytoplankton(FT), diatom = diatoms(FT)),
+                     zooplankton = (micro = Heterotroph(FT; grazing = (Grazing(FT; prey = (:flagellate, :diatom)), )),
+                                    meso = Heterotroph(FT; grazing = (Grazing(FT; prey = :diatom),
+                                                                      Grazing(FT; prey = :micro, sigmoidal = true)))))
+
+function many_phyto_zoo_column(grid; plankton = ManyPhytoZoo(eltype(grid)), inorganic_carbon = nothing)
+    FT = eltype(grid)
+
+    inorganic_carbon = something(inorganic_carbon, ImplicitCalciumCarbonate(grid; particulate_fraction = nothing, store_flux = true, open_bottom = false))
+
+    biogeochemistry =
+        NutrientsPlanktonDetritus(grid;
+                                  nutrients = Nutrients(NitrateAmmonia{FT}(), OceanBioME.PO₄,
+                                                        SimpleIron{FT}(scavenging = 0, sinking = ImplicitSinking(grid, (; PFe = 100); open_bottom = false)),
+                                                        OceanBioME.Si),
+                                  plankton,
+                                  detritus = MultiElementRefractoryDissolvedParticulate(grid; implicit_sinking = true, open_bottom = false),
+                                  inorganic_carbon,
+                                  light_attenuation = SingleBandPhotosyntheticallyActiveRadiation(grid, 100; interface_field = ZFaceField(grid)))
+
+    model = NonhydrostaticModel(grid; biogeochemistry)
+
+    plankton_state = map(required_biogeochemical_tracers(plankton)) do name
+        name == :T ? 20 :
+        endswith(string(name), "Chl") ? 0.2 :
+        endswith(string(name), "Fe") ? 2e-5 :
+        endswith(string(name), "P") ? 0.008 :
+        endswith(string(name), "Si") || endswith(string(name), "CaCO₃") ? 0.1 : 1
+    end
+
+    set!(model; NamedTuple{required_biogeochemical_tracers(plankton)}(plankton_state)...,
+         NO₃ = 5, NH₄ = 0.5, PO₄ = 0.5, Fe = 5e-4, Si = 5, DOC = 10, DON = 1, DOP = 0.1, DIC = 2000, Alk = 2300)
+
+    return model
+end
+
+total(model, group) = sum(coefficient * sum(Array(interior(model.tracers[name]))) for (name, coefficient) in pairs(group))
+
+tendency(model, name, k = 1) =
+    CUDA.@allowscalar model.biogeochemistry(1, 1, k, model.grid, Val(name), model.clock, fields(model))
+
+@testset "ManyPhytoZoo" begin
+    @testset "Tracers" begin
+        @test required_biogeochemical_tracers(ManyPhytoZoo()) ==
+            (:spC, :spChl, :spP, :spFe, :spCaCO₃, :diatC, :diatChl, :diatP, :diatFe, :diatSi,
+             :diazC, :diazChl, :diazP, :diazFe, :zooC, :T)
+
+        plankton = two_by_two()
+
+        @test required_biogeochemical_tracers(plankton) ==
+            (:flagellateC, :flagellateChl, :flagellateP, :flagellateFe, :flagellateCaCO₃,
+             :diatomC, :diatomChl, :diatomP, :diatomFe, :diatomSi, :microC, :mesoC, :T)
+
+        @test sprint(show, plankton) == """
+            ManyPhytoZoo $(required_biogeochemical_tracers(plankton))
+            ├── Autotrophs: flagellate, diatom
+            └── Zooplankton: micro grazing (:flagellate, :diatom), meso grazing (:diatom,), (:micro,)"""
+
+        @test isbits(plankton)
+    end
+
+    # the model is built and stepped inside a function, which sees every tendency method
+    function steps(plankton)
+        grid = RectilinearGrid(architecture; size = (1, 1, 4), extent = (1, 1, 200))
+        model = many_phyto_zoo_column(grid; plankton)
+        time_step!(model, 600)
+
+        return all(name -> any(!iszero, Array(interior(model.timestepper.Gⁿ[name]))), filter(!=(:T), required_biogeochemical_tracers(plankton)))
+    end
+
+    @testset "Built and stepped inside a function ($name)" for (name, plankton) in (("CESM2.1", ManyPhytoZoo()), ("two by two", two_by_two()))
+        @test steps(plankton)
+    end
+
+    # nitrogen too where no autotroph fixes it
+    @testset "Elements are conserved in a closed column ($name, $FT)" for FT in (Float64, Float32),
+        (name, plankton, elements) in (("CESM2.1", ManyPhytoZoo, (:carbon, :phosphate, :iron, :silicate)),
+                                       ("two by two", two_by_two, (:carbon, :nitrogen, :phosphate, :iron, :silicate)))
+
+        grid = RectilinearGrid(architecture, FT; size = (1, 1, 8), extent = (1, 1, 400))
+        model = many_phyto_zoo_column(grid; plankton = plankton(FT))
+        groups = conserved_tracers(model.biogeochemistry.underlying_biogeochemistry)
+
+        initial = map(group -> total(model, group), groups)
+
+        for _ in 1:10
+            time_step!(model, 3600)
+        end
+
+        for element in elements
+            @test total(model, groups[element]) ≈ initial[element] rtol = (FT == Float64 ? 1e-12 : 1e-5)
+        end
+    end
+
+    @testset "Zero consistency ($zero_consistency)" for zero_consistency in (true, false)
+        grid = RectilinearGrid(architecture; size = (1, 1, 1), extent = (1, 1, 10))
+        model = many_phyto_zoo_column(grid; plankton = ManyPhytoZoo(; zero_consistency))
+
+        # without silicon the diatoms are absent
+        set!(model, diatSi = 0)
+        @test (tendency(model, :diatC) == 0) == zero_consistency
+
+        # and negative zooplankton are read as none
+        set!(model, zooC = 0)
+        ungrazed = tendency(model, :spC)
+        set!(model, zooC = -0.1)
+        @test (tendency(model, :spC) == ungrazed) == zero_consistency
+    end
+
+    @testset "Tendencies are inferred and do not allocate" begin
+        grid = RectilinearGrid(architecture; size = (1, 1, 1), extent = (1, 1, 10))
+        model = many_phyto_zoo_column(grid; plankton = two_by_two())
+        bgc = model.biogeochemistry.underlying_biogeochemistry
+        model_fields = fields(model)
+        auxiliary_fields = biogeochemical_auxiliary_fields(model.biogeochemistry)
+
+        allocations(tracer) = @allocated bgc(1, 1, 1, grid, tracer, model.clock, model_fields, auxiliary_fields)
+
+        for name in (:diatomSi, :mesoC, :DOP, :Fe)
+            @test @inferred(bgc(1, 1, 1, grid, Val(name), model.clock, model_fields, auxiliary_fields)) isa Float64
+            @test allocations(Val(name)) == 0
+        end
+    end
+
+    @testset "A calcifier needs calcium carbonate" begin
+        grid = RectilinearGrid(architecture; size = (1, 1, 1), extent = (1, 1, 10))
+
+        @test_throws ArgumentError many_phyto_zoo_column(grid; inorganic_carbon = CarbonateSystem())
+
+        without_calcifier = ManyPhytoZoo(; autotrophs = (; diat = diatoms()), zooplankton = (; zoo = Heterotroph(grazing = (Grazing(prey = :diat), ))))
+        @test many_phyto_zoo_column(grid; plankton = without_calcifier, inorganic_carbon = CarbonateSystem()) isa NonhydrostaticModel
+    end
+end
