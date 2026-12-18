@@ -72,6 +72,7 @@ bgc_pages = [
     "LOBSTER" => "model_components/biogeochemical/LOBSTER.md",
     "NPZD" => "model_components/biogeochemical/NPZ.md",
     "ImplicitBiology" => "model_components/biogeochemical/ImplicitBiology.md",
+    "Multi-element detritus" => "model_components/biogeochemical/multi_element_detritus.md",
     "PISCES" => pisces_pages
 ]
 

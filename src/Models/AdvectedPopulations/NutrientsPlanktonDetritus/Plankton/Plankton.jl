@@ -35,7 +35,8 @@ using ..NutrientsPlanktonDetritusModels.DetritusModels:
     Detritus,
     DissolvedParticulate,
     InstantRemineralisationDetritus,
-    CarbonNitrogenDissolvedParticulate
+    CarbonNitrogenDissolvedParticulate,
+    MultiElementRefractoryDissolvedParticulate
 
 import Adapt: adapt_structure
 import Base: show, summary
