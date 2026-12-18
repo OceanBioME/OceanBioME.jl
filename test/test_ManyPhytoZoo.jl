@@ -2,7 +2,8 @@ include("dependencies_for_runtests.jl")
 
 using OceanBioME: conserved_tracers
 using OceanBioME.Models.NutrientsPlanktonDetritusModels: dinitrogen_fixation_carbon
-using OceanBioME.Models.NutrientsPlanktonDetritusModels.PlanktonModels: small_phytoplankton, diatoms, diazotrophs
+using OceanBioME.Models.NutrientsPlanktonDetritusModels.PlanktonModels: small_phytoplankton, diatoms, diazotrophs, zooplankton,
+                                                                       coccolithophores, calcification, member_temperature_limitation
 using Oceananigans: fields
 using Oceananigans.Biogeochemistry: required_biogeochemical_tracers, biogeochemical_auxiliary_fields
 
@@ -17,7 +18,15 @@ two_by_two(FT = Float64) =
 marbl_oxygen(FT; nitrogen_fixation_oxygen_carbon_ratio = 150 / 117) =
     Oxygen(FT; production_oxygen_carbon_ratio = 138 / 117, nitrogen_fixation_oxygen_carbon_ratio, nitrification_oxygen_nitrogen_ratio = 2)
 
-function many_phyto_zoo_column(grid; plankton = ManyPhytoZoo(eltype(grid)), inorganic_carbon = nothing, oxygen = marbl_oxygen(eltype(grid)))
+# CESM2.1 with coccolithophores, and a second diatom grazed by a second zooplankton which also eats the first
+five_by_two(grid) =
+    ManyPhytoZoo(grid; coccolithophores = true,
+                       autotrophs = (sp = small_phytoplankton(; coccolithophores = true), diat = diatoms(; coccolithophores = true),
+                                     diaz = diazotrophs(; coccolithophores = true), cocco = coccolithophores(), diat2 = diatoms()),
+                       zooplankton = (zoo = zooplankton(; coccolithophores = true),
+                                      zoo2 = Heterotroph(grazing = (Grazing(prey = :diat2), Grazing(prey = :zoo)))))
+
+function many_phyto_zoo_column(grid; plankton = ManyPhytoZoo(grid), inorganic_carbon = nothing, oxygen = marbl_oxygen(eltype(grid)))
     FT = eltype(grid)
 
     inorganic_carbon = something(inorganic_carbon, ImplicitCalciumCarbonate(grid; particulate_fraction = nothing, store_flux = true, open_bottom = false))
@@ -33,7 +42,7 @@ function many_phyto_zoo_column(grid; plankton = ManyPhytoZoo(eltype(grid)), inor
                                   oxygen,
                                   light_attenuation = SingleBandPhotosyntheticallyActiveRadiation(grid, 100; interface_field = ZFaceField(grid)))
 
-    model = NonhydrostaticModel(grid; biogeochemistry, tracers = :T)
+    model = NonhydrostaticModel(grid; biogeochemistry, tracers = (:T, :S))
 
     plankton_state = map(required_biogeochemical_tracers(plankton)) do name
         endswith(string(name), "Chl") ? 0.2 :
@@ -43,7 +52,7 @@ function many_phyto_zoo_column(grid; plankton = ManyPhytoZoo(eltype(grid)), inor
     end
 
     set!(model; NamedTuple{required_biogeochemical_tracers(plankton)}(plankton_state)...,
-         T = 20, NO₃ = 5, NH₄ = 0.5, PO₄ = 0.5, Fe = 5e-4, Si = 5, DOC = 10, DON = 1, DOP = 0.1, DIC = 2000, Alk = 2300, O₂ = 200)
+         T = 20, S = 35, NO₃ = 5, NH₄ = 0.5, PO₄ = 0.5, Fe = 5e-4, Si = 5, DOC = 10, DON = 1, DOP = 0.1, DIC = 2000, Alk = 2300, O₂ = 200)
 
     return model
 end
@@ -74,25 +83,31 @@ tendency(model, name, k = 1) =
     end
 
     # the model is built and stepped inside a function, which sees every tendency method
-    function steps(plankton)
+    function steps(build_plankton)
         grid = RectilinearGrid(architecture; size = (1, 1, 4), extent = (1, 1, 200))
+        plankton = build_plankton(grid)
         model = many_phyto_zoo_column(grid; plankton)
         time_step!(model, 600)
 
         return all(name -> any(!iszero, Array(interior(model.timestepper.Gⁿ[name]))), required_biogeochemical_tracers(plankton))
     end
 
-    @testset "Built and stepped inside a function ($name)" for (name, plankton) in (("CESM2.1", ManyPhytoZoo()), ("two by two", two_by_two()))
-        @test steps(plankton)
+    @testset "Built and stepped inside a function ($name)" for (name, build_plankton) in
+        (("CESM2.1", ManyPhytoZoo), ("two by two", grid -> two_by_two(eltype(grid))),
+         ("CESM2.1 with coccolithophores", grid -> ManyPhytoZoo(grid; coccolithophores = true)))
+
+        @test steps(build_plankton)
     end
 
     # nitrogen and oxygen too where no autotroph fixes nitrogen
     @testset "Elements are conserved in a closed column ($name, $FT)" for FT in (Float64, Float32),
-        (name, plankton, elements) in (("CESM2.1", ManyPhytoZoo, (:carbon, :phosphate, :iron, :silicate)),
-                                       ("two by two", two_by_two, (:carbon, :nitrogen, :phosphate, :iron, :silicate, :oxygen)))
+        (name, build_plankton, elements) in (("CESM2.1", ManyPhytoZoo, (:carbon, :phosphate, :iron, :silicate)),
+                                             ("two by two", grid -> two_by_two(eltype(grid)), (:carbon, :nitrogen, :phosphate, :iron, :silicate, :oxygen)),
+                                             ("CESM2.1 with coccolithophores", grid -> ManyPhytoZoo(grid; coccolithophores = true),
+                                              (:carbon, :phosphate, :iron, :silicate)))
 
         grid = RectilinearGrid(architecture, FT; size = (1, 1, 8), extent = (1, 1, 400))
-        model = many_phyto_zoo_column(grid; plankton = plankton(FT))
+        model = many_phyto_zoo_column(grid; plankton = build_plankton(grid))
         groups = conserved_tracers(model.biogeochemistry.underlying_biogeochemistry)
 
         initial = map(group -> total(model, group), groups)
@@ -141,17 +156,21 @@ tendency(model, name, k = 1) =
         @test oxygen_production(150 / 117) - oxygen_production(138 / 117) ≈ 12 / 117 * fixed_carbon rtol = 1e-8
     end
 
-    @testset "Tendencies are inferred and do not allocate" begin
+    @testset "Tendencies are inferred and do not allocate ($name)" for (name, build_plankton, tracers) in
+        (("two by two", grid -> two_by_two(), (:diatomSi, :mesoC, :DOP, :Fe)),
+         ("CESM2.1 with coccolithophores", grid -> ManyPhytoZoo(grid; coccolithophores = true), (:coccoCaCO₃, :spC, :zooC, :DIC)),
+         ("five by two", five_by_two, (:coccoC, :diat2Si, :zoo2C, :Alk)))
+
         # the tendency function is called directly, which is scalar indexing on a GPU
         grid = RectilinearGrid(CPU(); size = (1, 1, 1), extent = (1, 1, 10))
-        model = many_phyto_zoo_column(grid; plankton = two_by_two())
+        model = many_phyto_zoo_column(grid; plankton = build_plankton(grid))
         bgc = model.biogeochemistry.underlying_biogeochemistry
         model_fields = fields(model)
         auxiliary_fields = biogeochemical_auxiliary_fields(model.biogeochemistry)
 
         allocations(tracer) = @allocated bgc(1, 1, 1, grid, tracer, model.clock, model_fields, auxiliary_fields)
 
-        for name in (:diatomSi, :mesoC, :DOP, :Fe)
+        for name in tracers
             @test @inferred(bgc(1, 1, 1, grid, Val(name), model.clock, model_fields, auxiliary_fields)) isa Float64
             @test allocations(Val(name)) == 0
         end
@@ -197,5 +216,40 @@ tendency(model, name, k = 1) =
 
         # a detritus without dissolved organic phosphorus
         @test_throws ArgumentError build(Nutrients(NitrateAmmonia(), OceanBioME.PO₄, iron, OceanBioME.Si), Detritus(grid))
+    end
+
+    @testset "Coccolithophores" begin
+        grid = RectilinearGrid(architecture; size = (1, 1, 1), extent = (1, 1, 10))
+
+        plankton = ManyPhytoZoo(grid; coccolithophores = true)
+
+        @test required_biogeochemical_tracers(plankton) ==
+            (:spC, :spChl, :spP, :spFe, :diatC, :diatChl, :diatP, :diatFe, :diatSi, :diazC, :diazChl, :diazP, :diazFe,
+             :coccoC, :coccoChl, :coccoP, :coccoFe, :coccoCaCO₃, :zooC)
+
+        @test_throws ArgumentError ManyPhytoZoo(; coccolithophores = true)
+
+        # without a member which depends on the carbon dioxide there is no carbon dioxide
+        @test isnothing(ManyPhytoZoo(grid).carbon_dioxide)
+        @test isbits(ManyPhytoZoo(grid))
+
+        # MARBL's `compute_autotroph_calcification` and `compute_temperature_functional_form`
+        c = coccolithophores().calcification
+        photosynthesis, T, CO₂, VPO₄ = 2e-6, 18.0, 12.0, 0.3
+
+        picpoc = min(1, max(0, 0.0001 * T^3))
+        picpoc = max(0, -0.0136 * CO₂ + picpoc + 0.21)
+        picpoc = max(0, -0.48 * VPO₄ + picpoc + 0.48)
+
+        @test calcification(c, photosynthesis, 0.5, T, 1.0, CO₂, VPO₄) ≈ picpoc * photosynthesis
+
+        model = many_phyto_zoo_column(grid; plankton)
+        set!(model, T = T)
+
+        @test member_temperature_limitation(coccolithophores().temperature_dependence, 1, 1, 1, plankton, fields(model)) ≈
+            0.12 * max(0, min(T, 27))^0.4
+
+        # the carbon dioxide is solved for from the state
+        @test 0 < CUDA.@allowscalar(model.biogeochemistry.underlying_biogeochemistry.plankton.carbon_dioxide.CO₂[1, 1, 1]) < 100
     end
 end

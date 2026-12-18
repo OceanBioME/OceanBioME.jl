@@ -50,6 +50,57 @@ GrowthLimitedCalcification(FT = Float64;
                               maximum_grazed_particulate_fraction)
 
 """
+    CarbonDioxideDependentCalcification([FT = Float64;] kwargs...)
+
+The calcification of an [`Autotroph`](@ref) after MARBL's explicit calcifiers (its coccolithophores): calcium
+carbonate is formed at the ratio
+
+    max(0, phosphate_limitation_coefficient × (1 - VPO₄) + max(0, base_ratio - carbon_dioxide_coefficient × CO₂ + min(1, max(0, temperature_coefficient × T³))))
+
+to the photosynthesis, where `T` (°C) is the temperature, `CO₂` (mmol/m³) the dissolved carbon dioxide and `VPO₄`
+the phosphate's share of the phosphorus limitation. Its grazed carbon goes to sinking particles at the
+[`Grazing`](@ref)'s `particulate_fraction`. The defaults are MARBL's literals in `compute_autotroph_calcification`.
+
+Keyword Arguments
+=================
+
+- `temperature_coefficient`: mol CaCO₃ / mol C / °C³
+- `carbon_dioxide_coefficient`: mol CaCO₃ / mol C / (mmol CO₂/m³)
+- `base_ratio`: mol CaCO₃ / mol C
+- `phosphate_limitation_coefficient`: mol CaCO₃ / mol C
+"""
+struct CarbonDioxideDependentCalcification{FT}
+             temperature_coefficient :: FT # mol CaCO₃ / mol C / °C³
+          carbon_dioxide_coefficient :: FT # mol CaCO₃ / mol C / (mmol/m³)
+                          base_ratio :: FT # mol CaCO₃ / mol C
+    phosphate_limitation_coefficient :: FT # mol CaCO₃ / mol C
+end
+
+CarbonDioxideDependentCalcification(FT = Float64;
+                                    temperature_coefficient = 1e-4,           # mol CaCO₃ / mol C / °C³
+                                    carbon_dioxide_coefficient = 0.0136,      # mol CaCO₃ / mol C / (mmol/m³)
+                                    base_ratio = 0.21,                        # mol CaCO₃ / mol C
+                                    phosphate_limitation_coefficient = 0.48) = # mol CaCO₃ / mol C
+    CarbonDioxideDependentCalcification{FT}(temperature_coefficient, carbon_dioxide_coefficient, base_ratio,
+                                            phosphate_limitation_coefficient)
+
+"""
+    PowerLawTemperatureDependence([FT = Float64;] coefficient = 0.12, maximum_temperature = 27, exponent = 0.4)
+
+The temperature dependence of the rates of a member of a [`ManyPhytoZoo`](@ref) after MARBL's `power` form,
+`coefficient × max(0, min(T, maximum_temperature))^exponent` with `T` in °C, in place of the `ManyPhytoZoo`'s Q₁₀.
+The defaults are MARBL's literals in `compute_temperature_functional_form`.
+"""
+struct PowerLawTemperatureDependence{FT}
+            coefficient :: FT # °C^-exponent
+    maximum_temperature :: FT # °C
+               exponent :: FT
+end
+
+PowerLawTemperatureDependence(FT = Float64; coefficient = 0.12, maximum_temperature = 27, exponent = 0.4) = # °C^-exponent, °C, -
+    PowerLawTemperatureDependence{FT}(coefficient, maximum_temperature, exponent)
+
+"""
     Autotroph([FT = Float64;] kwargs...)
 
 A phytoplankton of a [`ManyPhytoZoo`](@ref), after MARBL's autotrophs: carbon, chlorophyll, phosphorus and iron
@@ -63,7 +114,11 @@ Keyword Arguments
 
 - `nutrient_half_saturations`: a `NamedTuple` `(NO₃ = …, NH₄ = …, PO₄ = …, DOP = …, Fe = …)`, with `Si` for a
   silicifier (mmol/m³; MARBL's `kNO3`, `kNH4`, `kPO4`, `kDOP`, `kFe`, `kSiO3`)
-- `calcification`: `nothing` or a [`GrowthLimitedCalcification`](@ref)
+- `calcification`: `nothing`, a [`GrowthLimitedCalcification`](@ref) or a [`CarbonDioxideDependentCalcification`](@ref)
+- `temperature_dependence`: `nothing` for the `ManyPhytoZoo`'s Q₁₀, or a [`PowerLawTemperatureDependence`](@ref)
+  (MARBL's `temp_func_form_opt`)
+- `carbon_dioxide_half_saturation`: `nothing` for growth which is not limited by the dissolved carbon dioxide, or its
+  half saturation (mmol CO₂/m³; `kCO2` of MARBL's `is_carbon_limited` autotrophs)
 - `nitrogen_fixer`: whether it fixes the nitrogen it needs, so that nitrogen does not limit its growth (`Nfixer`)
 - `maximum_growth_rate`: at the reference temperature (1/s; `PCref`)
 - `initial_light_slope`: of the photosynthesis to light curve (mmol C m² / (mg Chl W s); `alphaPI`)
@@ -87,10 +142,12 @@ julia> Autotroph(nutrient_half_saturations = (NO₃ = 0.5, NH₄ = 0.05, PO₄ =
 Autotroph limited by (:nitrate, :ammonia, :phosphate, :iron, :silicate)
 ```
 """
-struct Autotroph{LN, FT, TR, K, CA} <: AbstractPlankton{LN}
+struct Autotroph{LN, FT, TR, K, CA, TD, KC} <: AbstractPlankton{LN}
                                tracers :: TR
              nutrient_half_saturations :: K  # mmol/m³
                          calcification :: CA
+                temperature_dependence :: TD
+        carbon_dioxide_half_saturation :: KC # mmol/m³
                         nitrogen_fixer :: Bool
                    maximum_growth_rate :: FT # 1/s
                    initial_light_slope :: FT # mmol C m² / (mg Chl W s)
@@ -106,14 +163,17 @@ struct Autotroph{LN, FT, TR, K, CA} <: AbstractPlankton{LN}
                     maximum_iron_quota :: FT # mol Fe / mol C
                     minimum_iron_quota :: FT # mol Fe / mol C
 
-    Autotroph{LN}(tracers::TR, nutrient_half_saturations::K, calcification::CA, nitrogen_fixer,
-                  parameters::Vararg{FT}) where {LN, FT, TR, K, CA} =
-        new{LN, FT, TR, K, CA}(tracers, nutrient_half_saturations, calcification, nitrogen_fixer, parameters...)
+    Autotroph{LN}(tracers::TR, nutrient_half_saturations::K, calcification::CA, temperature_dependence::TD,
+                  carbon_dioxide_half_saturation::KC, nitrogen_fixer, parameters::Vararg{FT}) where {LN, FT, TR, K, CA, TD, KC} =
+        new{LN, FT, TR, K, CA, TD, KC}(tracers, nutrient_half_saturations, calcification, temperature_dependence,
+                                       carbon_dioxide_half_saturation, nitrogen_fixer, parameters...)
 end
 
 function Autotroph(FT = Float64;
                    nutrient_half_saturations = (NO₃ = 0.25, NH₄ = 0.01, PO₄ = 0.01, DOP = 0.3, Fe = 3e-5), # mmol/m³ (kNO3, kNH4, kPO4, kDOP, kFe)
                    calcification = nothing,
+                   temperature_dependence = nothing,         # (temp_func_form_opt)
+                   carbon_dioxide_half_saturation = nothing, # mmol/m³ (kCO2)
                    nitrogen_fixer = false,                   # (Nfixer)
                    maximum_growth_rate = 5 / day,            # 1/s (PCref)
                    initial_light_slope = 0.39 / day,         # mmol C m² / (mg Chl W s) (alphaPI)
@@ -135,8 +195,9 @@ function Autotroph(FT = Float64;
                   mortality_rate, quadratic_mortality_rate, maximum_aggregation_rate, minimum_aggregation_rate,
                   particulate_loss_fraction, loss_threshold, cold_loss_threshold, maximum_iron_quota, minimum_iron_quota)
 
-    return Autotroph{limiting_nutrients}(nothing, map(k -> convert(FT, k), nutrient_half_saturations), calcification, nitrogen_fixer,
-                                         map(parameter -> convert(FT, parameter), parameters)...)
+    return Autotroph{limiting_nutrients}(nothing, map(k -> convert(FT, k), nutrient_half_saturations), calcification,
+                                         temperature_dependence, convert(Union{Nothing, FT}, carbon_dioxide_half_saturation),
+                                         nitrogen_fixer, map(parameter -> convert(FT, parameter), parameters)...)
 end
 
 """
@@ -154,7 +215,8 @@ Keyword Arguments
 - `maximum_grazing_rate`: at the reference temperature (1/s; MARBL's `z_umax_0`)
 - `grazing_half_saturation`: mmol C/m³ (`z_grz`)
 - `zooplankton_fraction`: of the grazed carbon which the grazer keeps (`graze_zoo`)
-- `particulate_fraction`: which goes to sinking particles (`graze_poc`), except from a [`GrowthLimitedCalcification`](@ref)
+- `particulate_fraction`: which goes to sinking particles (`graze_poc`), except from a prey with a
+  [`GrowthLimitedCalcification`](@ref)
 - `dissolved_fraction`: which goes to dissolved organic carbon (`graze_doc`); the rest is respired
 - `detritus_fraction`: of the grazer's losses which goes to sinking particles, weighted by what it grazes (`f_zoo_detr`)
 - `sigmoidal`: whether the grazing is sigmoidal in `P′` (`grazing_function`)
@@ -209,6 +271,8 @@ Keyword Arguments
 - `mortality_rate`: at the reference temperature (1/s; MARBL's `z_mort_0`)
 - `quadratic_mortality_rate`: at the reference temperature (1/s / (mmol C/m³)^0.5; `z_mort2_0`)
 - `loss_threshold`: the carbon which is not lost (mmol C/m³; `loss_thres`)
+- `temperature_dependence`: `nothing` for the `ManyPhytoZoo`'s Q₁₀, or a [`PowerLawTemperatureDependence`](@ref)
+  (`temp_func_form_opt`)
 
 Example
 =======
@@ -220,9 +284,10 @@ julia> Heterotroph(grazing = (Grazing(prey = :sp), Grazing(prey = :diat, particu
 Heterotroph grazing (:sp,), (:diat,)
 ```
 """
-struct Heterotroph{TR, G, FT}
+struct Heterotroph{TR, G, TD, FT}
                      tracers :: TR
                      grazing :: G
+      temperature_dependence :: TD
               mortality_rate :: FT # 1/s
     quadratic_mortality_rate :: FT # 1/s / (mmol C/m³)^0.5
               loss_threshold :: FT # mmol C/m³
@@ -232,69 +297,138 @@ Heterotroph(FT = Float64;
             grazing,
             mortality_rate = 0.1 / day,           # 1/s (z_mort_0)
             quadratic_mortality_rate = 0.4 / day, # 1/s / (mmol C/m³)^0.5 (z_mort2_0)
-            loss_threshold = 0.075) =             # mmol C/m³ (loss_thres)
-    Heterotroph(nothing, grazing, convert(FT, mortality_rate), convert(FT, quadratic_mortality_rate), convert(FT, loss_threshold))
+            loss_threshold = 0.075,               # mmol C/m³ (loss_thres)
+            temperature_dependence = nothing) =   # (temp_func_form_opt)
+    Heterotroph(nothing, grazing, temperature_dependence, convert(FT, mortality_rate), convert(FT, quadratic_mortality_rate),
+                convert(FT, loss_threshold))
 
 """
-    small_phytoplankton([FT = Float64;] kwargs...)
+    small_phytoplankton([FT = Float64;] coccolithophores = false, kwargs...)
 
-MARBL's small phytoplankton in CESM2.1: an [`Autotroph`](@ref) with a [`GrowthLimitedCalcification`](@ref).
+MARBL's small phytoplankton in CESM2.1, an [`Autotroph`](@ref) with a [`GrowthLimitedCalcification`](@ref), or with
+`coccolithophores = true` in CESM2.1 with coccolithophores, where they do not calcify.
 """
-small_phytoplankton(FT = Float64; calcification = GrowthLimitedCalcification(FT), kwargs...) = Autotroph(FT; calcification, kwargs...)
+small_phytoplankton(FT = Float64;
+                    coccolithophores = false,
+                    calcification = coccolithophores ? nothing : GrowthLimitedCalcification(FT),
+                    nutrient_half_saturations = (NO₃ = coccolithophores ? 0.2 : 0.25, NH₄ = 0.01,
+                                                 PO₄ = coccolithophores ? 0.005 : 0.01, DOP = 0.3, Fe = 3e-5), # mmol/m³ (kNO3, kNH4, kPO4, kDOP, kFe)
+                    maximum_growth_rate = (coccolithophores ? 4.4 : 5) / day,   # 1/s (PCref)
+                    initial_light_slope = (coccolithophores ? 0.35 : 0.39) / day, # mmol C m² / (mg Chl W s) (alphaPI)
+                    maximum_iron_quota = coccolithophores ? 35e-6 : 30e-6,    # mol Fe / mol C (gQfe_0)
+                    minimum_iron_quota = coccolithophores ? 3e-6 : 2.5e-6,    # mol Fe / mol C (gQfe_min)
+                    kwargs...) =
+    Autotroph(FT; calcification, nutrient_half_saturations, maximum_growth_rate, initial_light_slope, maximum_iron_quota,
+                  minimum_iron_quota, kwargs...)
 
 """
-    diatoms([FT = Float64;] kwargs...)
+    diatoms([FT = Float64;] coccolithophores = false, kwargs...)
 
-MARBL's diatoms in CESM2.1: an [`Autotroph`](@ref) which takes up silicon.
+MARBL's diatoms in CESM2.1, or with `coccolithophores = true` in CESM2.1 with coccolithophores: an
+[`Autotroph`](@ref) which takes up silicon.
 """
 diatoms(FT = Float64;
-        nutrient_half_saturations = (NO₃ = 0.5, NH₄ = 0.05, PO₄ = 0.05, DOP = 0.5, Fe = 7e-5, Si = 0.7), # mmol/m³ (kNO3, kNH4, kPO4, kDOP, kFe, kSiO3)
-        initial_light_slope = 0.28 / day,       # mmol C m² / (mg Chl W s) (alphaPI)
-        maximum_chlorophyll_nitrogen_ratio = 4, # mg Chl / mmol N (thetaN_max)
-        minimum_aggregation_rate = 0.02 / day,  # 1/s (agg_rate_min)
-        loss_threshold = 0.02,                  # mmol C/m³ (loss_thres)
+        coccolithophores = false,
+        nutrient_half_saturations = (NO₃ = 0.5, NH₄ = 0.05, PO₄ = 0.05, DOP = 0.5,
+                                     Fe = coccolithophores ? 8e-5 : 7e-5, Si = coccolithophores ? 1.8 : 0.7), # mmol/m³ (kNO3, kNH4, kPO4, kDOP, kFe, kSiO3)
+        initial_light_slope = (coccolithophores ? 0.39 : 0.28) / day, # mmol C m² / (mg Chl W s) (alphaPI)
+        maximum_chlorophyll_nitrogen_ratio = 4,                       # mg Chl / mmol N (thetaN_max)
+        minimum_aggregation_rate = 0.02 / day,                        # 1/s (agg_rate_min)
+        loss_threshold = 0.02,                                        # mmol C/m³ (loss_thres)
+        maximum_iron_quota = coccolithophores ? 35e-6 : 30e-6,        # mol Fe / mol C (gQfe_0)
+        minimum_iron_quota = coccolithophores ? 3e-6 : 2.5e-6,        # mol Fe / mol C (gQfe_min)
         kwargs...) =
     Autotroph(FT; nutrient_half_saturations, initial_light_slope, maximum_chlorophyll_nitrogen_ratio,
-                  minimum_aggregation_rate, loss_threshold, kwargs...)
+                  minimum_aggregation_rate, loss_threshold, maximum_iron_quota, minimum_iron_quota, kwargs...)
 
 """
-    diazotrophs([FT = Float64;] kwargs...)
+    diazotrophs([FT = Float64;] coccolithophores = false, kwargs...)
 
-MARBL's diazotrophs in CESM2.1: an [`Autotroph`](@ref) which fixes nitrogen.
+MARBL's diazotrophs in CESM2.1, or with `coccolithophores = true` in CESM2.1 with coccolithophores: an
+[`Autotroph`](@ref) which fixes nitrogen.
 """
 diazotrophs(FT = Float64;
-            nutrient_half_saturations = (NO₃ = 2, NH₄ = 0.2, PO₄ = 0.015, DOP = 0.075, Fe = 4.5e-5), # mmol/m³ (kNO3, kNH4, kPO4, kDOP, kFe)
-            nitrogen_fixer = true,             # (Nfixer)
-            maximum_growth_rate = 2.5 / day,   # 1/s (PCref)
-            temperature_threshold = 15,        # °C (temp_thres)
-            loss_threshold = 0.02,             # mmol C/m³ (loss_thres)
-            cold_loss_threshold = 0.001,       # mmol C/m³ (loss_thres2)
-            maximum_iron_quota = 60e-6,        # mol Fe / mol C (gQfe_0)
+            coccolithophores = false,
+            nutrient_half_saturations = (NO₃ = 2, NH₄ = 0.2, PO₄ = 0.015, DOP = coccolithophores ? 0.1 : 0.075, Fe = 4.5e-5), # mmol/m³ (kNO3, kNH4, kPO4, kDOP, kFe)
+            nitrogen_fixer = true,                                 # (Nfixer)
+            maximum_growth_rate = (coccolithophores ? 2.2 : 2.5) / day, # 1/s (PCref)
+            temperature_threshold = 15,                            # °C (temp_thres)
+            loss_threshold = 0.02,                                 # mmol C/m³ (loss_thres)
+            cold_loss_threshold = 0.001,                           # mmol C/m³ (loss_thres2)
+            maximum_iron_quota = coccolithophores ? 70e-6 : 60e-6, # mol Fe / mol C (gQfe_0)
+            minimum_iron_quota = coccolithophores ? 6e-6 : 2.5e-6, # mol Fe / mol C (gQfe_min)
             kwargs...) =
     Autotroph(FT; nutrient_half_saturations, nitrogen_fixer, maximum_growth_rate, temperature_threshold,
-                  loss_threshold, cold_loss_threshold, maximum_iron_quota, kwargs...)
+                  loss_threshold, cold_loss_threshold, maximum_iron_quota, minimum_iron_quota, kwargs...)
 
 """
-    zooplankton([FT = Float64;] kwargs...)
+    coccolithophores([FT = Float64;] kwargs...)
 
-MARBL's zooplankton in CESM2.1: a [`Heterotroph`](@ref) grazing the autotrophs `sp`, `diat` and `diaz`.
+MARBL's coccolithophores in CESM2.1 with coccolithophores: an [`Autotroph`](@ref) with a
+[`CarbonDioxideDependentCalcification`](@ref), a [`PowerLawTemperatureDependence`](@ref) and growth limited by the
+dissolved carbon dioxide.
+"""
+coccolithophores(FT = Float64;
+                 nutrient_half_saturations = (NO₃ = 0.2, NH₄ = 0.01, PO₄ = 0.006, DOP = 0.25, Fe = 3.15e-5), # mmol/m³ (kNO3, kNH4, kPO4, kDOP, kFe)
+                 calcification = CarbonDioxideDependentCalcification(FT), # (exp_calcifier)
+                 temperature_dependence = PowerLawTemperatureDependence(FT), # (temp_func_form_opt = "power")
+                 carbon_dioxide_half_saturation = 1,       # mmol/m³ (kCO2)
+                 maximum_growth_rate = 4.7 / day,          # 1/s (PCref)
+                 initial_light_slope = 0.28 / day,         # mmol C m² / (mg Chl W s) (alphaPI)
+                 maximum_chlorophyll_nitrogen_ratio = 3.5, # mg Chl / mmol N (thetaN_max)
+                 temperature_threshold = 0,                # °C (temp_thres)
+                 maximum_iron_quota = 35e-6,               # mol Fe / mol C (gQfe_0)
+                 minimum_iron_quota = 3e-6,                # mol Fe / mol C (gQfe_min)
+                 kwargs...) =
+    Autotroph(FT; nutrient_half_saturations, calcification, temperature_dependence, carbon_dioxide_half_saturation,
+                  maximum_growth_rate, initial_light_slope, maximum_chlorophyll_nitrogen_ratio, temperature_threshold,
+                  maximum_iron_quota, minimum_iron_quota, kwargs...)
+
+"""
+    zooplankton([FT = Float64;] coccolithophores = false, kwargs...)
+
+MARBL's zooplankton in CESM2.1, a [`Heterotroph`](@ref) grazing the autotrophs `sp`, `diat` and `diaz`, or with
+`coccolithophores = true` in CESM2.1 with coccolithophores, grazing `cocco` too.
 """
 zooplankton(FT = Float64;
-            grazing = (Grazing(FT; prey = :sp),
-                       Grazing(FT; prey = :diat,
-                                   maximum_grazing_rate = 3.15 / day, # 1/s (z_umax_0)
-                                   zooplankton_fraction = 0.25,       # (graze_zoo)
-                                   particulate_fraction = 0.39,       # (graze_poc)
-                                   detritus_fraction = 0.24),         # (f_zoo_detr)
-                       Grazing(FT; prey = :diaz,
-                                   particulate_fraction = 0.1)),      # (graze_poc)
+            coccolithophores = false,
+            grazing = coccolithophores ?
+                (Grazing(FT; prey = :sp,
+                             maximum_grazing_rate = 3.6 / day,   # 1/s (z_umax_0)
+                             grazing_half_saturation = 0.54,     # mmol C/m³ (z_grz)
+                             sigmoidal = true),                  # (grazing_function)
+                 Grazing(FT; prey = :diat,
+                             maximum_grazing_rate = 3.41 / day,  # 1/s (z_umax_0)
+                             grazing_half_saturation = 0.72,     # mmol C/m³ (z_grz)
+                             zooplankton_fraction = 0.25,        # (graze_zoo)
+                             particulate_fraction = 0.38,        # (graze_poc)
+                             detritus_fraction = 0.24),          # (f_zoo_detr)
+                 Grazing(FT; prey = :diaz,
+                             maximum_grazing_rate = 3.35 / day,  # 1/s (z_umax_0)
+                             grazing_half_saturation = 0.6,      # mmol C/m³ (z_grz)
+                             particulate_fraction = 0.1),        # (graze_poc)
+                 Grazing(FT; prey = :cocco,
+                             maximum_grazing_rate = 2.95 / day,  # 1/s (z_umax_0)
+                             grazing_half_saturation = 0.854,    # mmol C/m³ (z_grz)
+                             zooplankton_fraction = 0.25,        # (graze_zoo)
+                             particulate_fraction = 0.3,         # (graze_poc)
+                             detritus_fraction = 0.18)) :        # (f_zoo_detr)
+                (Grazing(FT; prey = :sp),
+                 Grazing(FT; prey = :diat,
+                             maximum_grazing_rate = 3.15 / day,  # 1/s (z_umax_0)
+                             zooplankton_fraction = 0.25,        # (graze_zoo)
+                             particulate_fraction = 0.39,        # (graze_poc)
+                             detritus_fraction = 0.24),          # (f_zoo_detr)
+                 Grazing(FT; prey = :diaz,
+                             particulate_fraction = 0.1)),       # (graze_poc)
             kwargs...) =
     Heterotroph(FT; grazing, kwargs...)
 
 struct ZeroConsistency end
 
 """
-    ManyPhytoZoo([FT = Float64;] autotrophs, zooplankton, zero_consistency = true, kwargs...)
+    ManyPhytoZoo([FT = Float64;] coccolithophores = false, autotrophs, zooplankton, zero_consistency = true, kwargs...)
+    ManyPhytoZoo(grid; carbon_chemistry = CarbonChemistry(eltype(grid)), kwargs...)
 
 A plankton component for the `plankton` slot of a [`NutrientsPlanktonDetritus`](@ref) model with any number of
 phytoplankton and zooplankton, after MARBL (`marbl_interior_tendency_mod.F90`, tag `cesm2.2-n00`). Its unit is
@@ -307,12 +441,20 @@ calcifiers need an [`ImplicitCalciumCarbonate`](@ref OceanBioME.Models.Nutrients
 
 It reads the temperature tracer `T` (°C), which the model must have and the biogeochemistry does not require.
 
+Autotrophs whose calcification or growth depends on the dissolved carbon dioxide need the `grid`: the component then
+holds a field of the carbon dioxide (mmol/m³), which it computes from `DIC`, `Alk`, `T`, the salinity tracer `S`
+(which the model must then have too), the nutrients and the pressure (the model's `pressure` field if it has one, in
+bar, and otherwise hydrostatic) with its `carbon_chemistry` (a [`CarbonChemistry`](@ref)) each time the model's state
+is updated.
+
 The defaults are MARBL's in CESM2.1: small phytoplankton `sp`, diatoms `diat`, diazotrophs `diaz` and one
-zooplankton `zoo`.
+zooplankton `zoo`, or with `coccolithophores = true` those of CESM2.1 with coccolithophores, which adds
+coccolithophores `cocco`.
 
 Keyword Arguments
 =================
 
+- `coccolithophores`: whether the defaults are those of MARBL's CESM2.1 with coccolithophores
 - `autotrophs`: a `NamedTuple` of [`Autotroph`](@ref)s
 - `zooplankton`: a `NamedTuple` of [`Heterotroph`](@ref)s
 - `zero_consistency`: whether negative tracers are read as zero and an autotroph is absent from a cell where any
@@ -353,10 +495,11 @@ ManyPhytoZoo (:spC, :spChl, :spP, :spFe, :spCaCO₃, :diatC, :diatChl, :diatP, :
 └── Zooplankton: zoo grazing (:sp,), (:diat,), (:diaz,)
 ```
 """
-struct ManyPhytoZoo{FT, A, Z, ZC}
+struct ManyPhytoZoo{FT, A, Z, ZC, CD}
                                autotrophs :: A
                               zooplankton :: Z
                          zero_consistency :: ZC
+                           carbon_dioxide :: CD
                            nitrogen_ratio :: FT               # mol N / mol C
              zooplankton_phosphorus_ratio :: FT               # mol P / mol C
                    zooplankton_iron_ratio :: FT               # mol Fe / mol C
@@ -386,9 +529,14 @@ struct ManyPhytoZoo{FT, A, Z, ZC}
 end
 
 function ManyPhytoZoo(FT = Float64;
-                      autotrophs = (sp = small_phytoplankton(FT), diat = diatoms(FT), diaz = diazotrophs(FT)),
-                      zooplankton = (; zoo = PlanktonModels.zooplankton(FT)),
+                      coccolithophores = false,
+                      autotrophs = coccolithophores ?
+                          (sp = small_phytoplankton(FT; coccolithophores), diat = diatoms(FT; coccolithophores),
+                           diaz = diazotrophs(FT; coccolithophores), cocco = PlanktonModels.coccolithophores(FT)) :
+                          (sp = small_phytoplankton(FT), diat = diatoms(FT), diaz = diazotrophs(FT)),
+                      zooplankton = (; zoo = PlanktonModels.zooplankton(FT; coccolithophores)),
                       zero_consistency = true,
+                      carbon_dioxide = nothing,
                       nitrogen_ratio = 16 / 117,                    # mol N / mol C (Q)
                       zooplankton_phosphorus_ratio = 1 / 117,       # mol P / mol C (Qp_zoo)
                       zooplankton_iron_ratio = 3e-6,                # mol Fe / mol C (Qfe_zoo)
@@ -409,9 +557,9 @@ function ManyPhytoZoo(FT = Float64;
                       silicon_quota = 0.137,                        # mol Si / mol C (gQsi_0)
                       maximum_silicon_quota = 0.822,                # mol Si / mol C (gQsi_max)
                       minimum_silicon_quota = 0.0457,               # mol Si / mol C (gQsi_min)
-                      maximum_calcium_carbonate_quota = 0.4,        # mol CaCO₃ / mol C (QCaCO3_max)
+                      maximum_calcium_carbonate_quota = coccolithophores ? 2 : 0.4, # mol CaCO₃ / mol C (QCaCO3_max)
                       nitrogen_fixation_ratio = 1.25,               # (r_Nfix_photo)
-                      grazed_calcium_carbonate_dissolution = 0.33,  # (f_graze_CaCO3_remin)
+                      grazed_calcium_carbonate_dissolution = coccolithophores ? 0.7 : 0.33, # (f_graze_CaCO3_remin)
                       grazed_silicon_dissolution = 0.5,             # (f_graze_si_remin)
                       autotroph_loss_threshold_depths = (80, 120),  # m (thres_z1_auto, thres_z2_auto)
                       zooplankton_loss_threshold_depths = (110, 150)) # m (thres_z1_zoo, thres_z2_zoo)
@@ -420,6 +568,9 @@ function ManyPhytoZoo(FT = Float64;
         prey in keys(autotrophs) || prey in keys(zooplankton) ||
             throw(ArgumentError("The prey `$prey` is not an autotroph or zooplankton of the `ManyPhytoZoo`"))
     end
+
+    any(depends_on_carbon_dioxide, autotrophs) && isnothing(carbon_dioxide) &&
+        throw(ArgumentError("A `ManyPhytoZoo` with autotrophs which depend on the carbon dioxide needs the grid, `ManyPhytoZoo(grid; ...)`"))
 
     autotrophs = NamedTuple{keys(autotrophs)}(map(named, values(autotrophs), keys(autotrophs)))
     zooplankton = NamedTuple{keys(zooplankton)}(map(named, values(zooplankton), keys(zooplankton)))
@@ -432,10 +583,18 @@ function ManyPhytoZoo(FT = Float64;
                   maximum_calcium_carbonate_quota, nitrogen_fixation_ratio, grazed_calcium_carbonate_dissolution,
                   grazed_silicon_dissolution)
 
-    return ManyPhytoZoo(autotrophs, zooplankton, zero_consistency ? ZeroConsistency() : nothing,
+    carbon_dioxide = any(depends_on_carbon_dioxide, autotrophs) ? carbon_dioxide : nothing
+
+    return ManyPhytoZoo(autotrophs, zooplankton, zero_consistency ? ZeroConsistency() : nothing, carbon_dioxide,
                         map(parameter -> convert(FT, parameter), parameters)...,
                         convert.(FT, autotroph_loss_threshold_depths), convert.(FT, zooplankton_loss_threshold_depths))
 end
+
+ManyPhytoZoo(grid::AbstractGrid{FT}; carbon_chemistry = CarbonChemistry(FT), kwargs...) where FT =
+    ManyPhytoZoo(FT; carbon_dioxide = (; carbon_chemistry, CO₂ = CenterField(grid)), kwargs...)
+
+depends_on_carbon_dioxide(a::Autotroph) =
+    a.calcification isa CarbonDioxideDependentCalcification || !isnothing(a.carbon_dioxide_half_saturation)
 
 # the member with its tracers, and those of its prey, named after it
 function named(a::Autotroph{LN}, name) where LN
@@ -449,7 +608,7 @@ end
 named(z::Heterotroph, name) =
     Heterotroph((; C = Val(Symbol(name, :C))),
                 map(r -> Grazing(map(prey -> Val(Symbol(prey, :C)), r.prey), ntuple(n -> getfield(r, n + 1), fieldcount(Grazing) - 1)...), z.grazing),
-                z.mortality_rate, z.quadratic_mortality_rate, z.loss_threshold)
+                z.temperature_dependence, z.mortality_rate, z.quadratic_mortality_rate, z.loss_threshold)
 
 tracer_name(::Val{name}) where name = name
 
@@ -458,7 +617,22 @@ members(p::ManyPhytoZoo) = (values(p.autotrophs)..., values(p.zooplankton)...)
 required_biogeochemical_tracers(p::ManyPhytoZoo) =
     map(tracer_name, filter(!isnothing, mapreduce(member -> values(member.tracers), (a, b) -> (a..., b...), members(p))))
 
-required_biogeochemical_auxiliary_fields(::ManyPhytoZoo) = (:PAR, )
+carbon_dioxide_fields(::Nothing) = NamedTuple()
+carbon_dioxide_fields(carbon_dioxide) = (; carbon_dioxide.CO₂)
+
+biogeochemical_auxiliary_fields(p::ManyPhytoZoo) = carbon_dioxide_fields(p.carbon_dioxide)
+required_biogeochemical_auxiliary_fields(p::ManyPhytoZoo) = (:PAR, keys(carbon_dioxide_fields(p.carbon_dioxide))...)
+
+update_biogeochemical_state!(model, p::ManyPhytoZoo, npd::NPD) = compute_carbon_dioxide!(p.carbon_dioxide, model)
+
+compute_carbon_dioxide!(::Nothing, model) = nothing
+
+compute_carbon_dioxide!(carbon_dioxide, model) =
+    compute_carbonate_system!(aqueous_carbon_dioxide, carbon_dioxide.carbon_chemistry, carbon_dioxide.CO₂, model, (:DIC, :Alk))
+
+@inline aqueous_carbon_dioxide(carbon_chemistry; kwargs...) = carbon_chemistry(; kwargs..., output = Val(:CO₂))
+
+Adapt.@adapt_structure ManyPhytoZoo
 
 @inline carbon_ratio(::ManyPhytoZoo, ::NPD{FT}) where FT = one(FT)
 @inline nitrogen_ratio(p::ManyPhytoZoo, ::NPD) = p.nitrogen_ratio
@@ -577,15 +751,39 @@ end
     return ifelse(Si < Siₜ, max(Q * Si / Siₜ, p.minimum_silicon_quota), Q)
 end
 
-@inline calcification(::Nothing, photosynthesis, L, T, C) = zero(photosynthesis)
+@inline calcification(::Nothing, photosynthesis, L, T, C, CO₂, VPO₄) = zero(photosynthesis)
 
-@inline function calcification(c::GrowthLimitedCalcification, photosynthesis, L, T, C)
+@inline function calcification(c::GrowthLimitedCalcification, photosynthesis, L, T, C, CO₂, VPO₄)
     T₁, T₂ = c.full_temperature, c.minimum_temperature
 
     production = c.production_fraction * photosynthesis * L * L
     cold = ifelse(T < T₁, production * max(T - T₂, 0) / (T₁ - T₂), production)
 
     return ifelse(C > c.bloom_threshold, min(cold * C / c.bloom_threshold, c.maximum_production_fraction * photosynthesis), cold)
+end
+
+@inline function calcification(c::CarbonDioxideDependentCalcification, photosynthesis, L, T, C, CO₂, VPO₄)
+    thermal = min(1, max(0, c.temperature_coefficient * T^3))
+    carbonate = max(0, c.base_ratio - c.carbon_dioxide_coefficient * CO₂ + thermal)
+    ratio = max(0, c.phosphate_limitation_coefficient * (1 - VPO₄) + carbonate)
+
+    return ratio * photosynthesis
+end
+
+@inline carbon_dioxide(i, j, k, ::Nothing, auxiliary_fields) = 0
+@inline carbon_dioxide(i, j, k, carbon_dioxide, auxiliary_fields) = @inbounds auxiliary_fields.CO₂[i, j, k]
+
+@inline carbon_dioxide_limitation(::Nothing, CO₂) = 1
+@inline carbon_dioxide_limitation(half_saturation, CO₂) = CO₂ / (CO₂ + half_saturation)
+
+# MARBL's `compute_temperature_functional_form`: the `ManyPhytoZoo`'s Q₁₀ unless the member has its own form
+@inline member_temperature_limitation(::Nothing, i, j, k, p, fields) =
+    temperature_limitation(p.temperature_coefficient, i, j, k, fields, p.reference_temperature)
+
+@inline function member_temperature_limitation(dependence::PowerLawTemperatureDependence, i, j, k, p, fields)
+    T = @inbounds fields.T[i, j, k]
+
+    return dependence.coefficient * max(0, min(T, dependence.maximum_temperature))^dependence.exponent
 end
 
 # MARBL's `compute_autotroph_uptake`, `compute_autotroph_photosynthesis`, `compute_autotroph_calcification`,
@@ -604,11 +802,14 @@ end
     VN = ifelse(a.nitrogen_fixer, one(Lₙ), Lₙ)
     VP = phosphate_limitation(i, j, k, grid, bgc.nutrients.phosphate, a, bgc, tracers, auxiliary_fields)
 
+    CO₂ = carbon_dioxide(i, j, k, p.carbon_dioxide, auxiliary_fields)
+
     L = min(VN, VP,
             iron_limitation(i, j, k, grid, bgc.nutrients.iron, a, bgc, tracers, auxiliary_fields),
-            silicate_limitation(i, j, k, grid, bgc.nutrients.silicate, a, bgc, tracers, auxiliary_fields))
+            silicate_limitation(i, j, k, grid, bgc.nutrients.silicate, a, bgc, tracers, auxiliary_fields),
+            carbon_dioxide_limitation(a.carbon_dioxide_half_saturation, CO₂))
 
-    Tf = temperature_limitation(p.temperature_coefficient, i, j, k, fields, p.reference_temperature)
+    Tf = member_temperature_limitation(a.temperature_dependence, i, j, k, p, fields)
     PCmax = ifelse(T < a.temperature_threshold, zero(L), a.maximum_growth_rate * L * Tf)
 
     α = a.initial_light_slope
@@ -644,7 +845,8 @@ end
     dinitrogen_carbon = ifelse(a.nitrogen_fixer, photosynthesis - (nitrate + ammonium) / (r * p.nitrogen_ratio), zero(nitrogen))
 
     phosphorus = photosynthesis * min(p.phosphorus_quota_slope * PO₄ + p.phosphorus_quota_intercept, p.maximum_phosphorus_quota)
-    phosphate  = ifelse(VP > 0, PO₄ / kₙ.PO₄ / (1 + PO₄ / kₙ.PO₄ + DOP) / VP * phosphorus, zero(phosphorus))
+    VPO₄ = PO₄ / kₙ.PO₄ / (1 + PO₄ / kₙ.PO₄ + DOP)
+    phosphate = ifelse(VP > 0, VPO₄ / VP * phosphorus, zero(phosphorus))
     dissolved_organic_phosphorus = ifelse(VP > 0, DOP / (1 + PO₄ / kₙ.PO₄ + DOP) / VP * phosphorus, zero(phosphorus))
 
     Feₜ = p.iron_quota_threshold * kₙ.Fe
@@ -655,7 +857,7 @@ end
             P = phosphate + dissolved_organic_phosphorus,
             Fe = photosynthesis * iron_quota,
             Si = photosynthesis * silicon_growth_quota(a.tracers.Si, i, j, k, a, p, tracers),
-            CaCO₃ = calcification(a.calcification, photosynthesis, L, T, B.C),
+            CaCO₃ = calcification(a.calcification, photosynthesis, L, T, B.C, CO₂, VPO₄),
             NO₃ = nitrate, NH₄ = ammonium, PO₄ = phosphate, DOP = dissolved_organic_phosphorus, excreted_nitrogen,
             nitrate_photosynthesis = nitrate / r, dinitrogen_carbon)
 end
@@ -695,7 +897,7 @@ end
 
     Z = concentration(i, j, k, fields, predator.tracers.C, p.zero_consistency)
     K = relationship.grazing_half_saturation
-    Tf = temperature_limitation(p.temperature_coefficient, i, j, k, fields, p.reference_temperature)
+    Tf = member_temperature_limitation(predator.temperature_dependence, i, j, k, p, fields)
 
     limitation = ifelse(relationship.sigmoidal, P′^2 / (P′^2 + K^2), P′ / (P′ + K))
 
@@ -742,13 +944,15 @@ end
     return Q * mortality, fraction * grazed.total
 end
 
+@inline particulate_losses(::CarbonDioxideDependentCalcification, a, mortality, grazed, P′, Q) = (Q * mortality, grazed.particulate)
+
 # MARBL's `compute_autotroph_loss`, `compute_routing` and `compute_large_detritus_prod`: all the carbon the
 # autotroph loses, and where it and its other elements go
 @inline function losses(i, j, k, grid, a::Autotroph, p, fields)
     Q = quotas(i, j, k, a, p, fields)
     P′ = active_biomass(i, j, k, grid, a, p, fields)
     grazed = grazing_loss(i, j, k, grid, a, p, fields)
-    Tf = temperature_limitation(p.temperature_coefficient, i, j, k, fields, p.reference_temperature)
+    Tf = member_temperature_limitation(a.temperature_dependence, i, j, k, p, fields)
 
     mortality = a.mortality_rate * P′ * Tf
     aggregation = max(a.minimum_aggregation_rate * P′,
@@ -800,7 +1004,7 @@ end
     Z′ = active_biomass(i, j, k, grid, z, p, fields)
     grazed = grazing_loss(i, j, k, grid, z, p, fields)
     detritus_fraction = last(ingestion(i, j, k, grid, z, p, fields))
-    Tf = temperature_limitation(p.temperature_coefficient, i, j, k, fields, p.reference_temperature)
+    Tf = member_temperature_limitation(z.temperature_dependence, i, j, k, p, fields)
 
     mortality = (z.quadratic_mortality_rate * Z′^p.zooplankton_mortality_exponent + z.mortality_rate * Z′) * Tf
 
