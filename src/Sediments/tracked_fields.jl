@@ -1,5 +1,5 @@
 using Oceananigans.Advection: _advective_tracer_flux_z, FluxFormAdvection, BoundsPreservingWENO,
-                              bounds_preserving_limiter, _biased_interpolate_zᵃᵃᶠ, LeftBias, RightBias,
+                              bounds_preserving_limiter, biased_interpolate_zᶜᶜᶠ, LeftBias, RightBias,
                               upwind_biased_product
 using Oceananigans.Architectures: architecture
 using Oceananigans.Biogeochemistry: biogeochemical_drift_velocity
@@ -85,8 +85,8 @@ end
     θᴸ = bounds_preserving_limiter(i, j, k-1, grid, advection, C)
     θᴿ = bounds_preserving_limiter(i, j, k,   grid, advection, C)
 
-    Cᴸ = @inbounds θᴸ * (_biased_interpolate_zᵃᵃᶠ(i, j, k, grid, advection, LeftBias,  C) - C[i, j, k-1]) + C[i, j, k-1]
-    Cᴿ = @inbounds θᴿ * (_biased_interpolate_zᵃᵃᶠ(i, j, k, grid, advection, RightBias, C) - C[i, j, k])   + C[i, j, k]
+    Cᴸ = @inbounds θᴸ * (biased_interpolate_zᶜᶜᶠ(i, j, k, grid, advection, LeftBias,  C) - C[i, j, k-1]) + C[i, j, k-1]
+    Cᴿ = @inbounds θᴿ * (biased_interpolate_zᶜᶜᶠ(i, j, k, grid, advection, RightBias, C) - C[i, j, k])   + C[i, j, k]
 
     return @inbounds - upwind_biased_product(w[i, j, k], Cᴸ, Cᴿ)
 end
