@@ -10,7 +10,7 @@ const NPD_AIC{FT} = NutrientsPlanktonDetritus{FT, <:Any, <:Any, <:Any, <:Abstrac
 
 # the phosphate is taken up and released with the nitrogen at the plankton's ratio, except by denitrification
 @inline function net_biological_alkalinity_uptake(i, j, k, grid, bgc, clock, fields, auxiliary_fields)
-    PN = bgc.inorganic_carbon.alkalinity_includes_phosphate *
+    PN = !bgc.inorganic_carbon.nitrogen_only_alkalinity *
          phosphate_ratio(i, j, k, grid, bgc.plankton, bgc, fields) / nitrogen_ratio(i, j, k, grid, bgc.plankton, bgc, fields)
 
     return (

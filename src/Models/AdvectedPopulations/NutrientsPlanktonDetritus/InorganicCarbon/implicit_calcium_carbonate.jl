@@ -1,5 +1,5 @@
 """
-    CarbonateSystem(replicates = 1; alkalinity_includes_phosphate = true)
+    CarbonateSystem(replicates = 1; nitrogen_only_alkalinity = false)
 
 The inorganic carbon component for the `inorganic_carbon` slot of a
 [`NutrientsPlanktonDetritus`](@ref) model. It adds dissolved inorganic carbon (`DIC`) and alkalinity
@@ -13,15 +13,15 @@ evolves with the same tendency as the base `DIC`/`Alk`.
 Keyword Arguments
 =================
 
-- `alkalinity_includes_phosphate`: whether the alkalinity changes with the phosphate which the plankton take up
-  and release with nitrogen, at their phosphate to nitrogen ratio. Without it the alkalinity falls by one for
-  each nitrate produced and rises by one for each ammonium, as in MARBL
+- `nitrogen_only_alkalinity`: whether the alkalinity falls by one for each nitrate produced and rises by one for
+  each ammonium, as in MARBL. Otherwise it also changes with the phosphate which the plankton take up and release
+  with nitrogen, at their phosphate to nitrogen ratio
 """
 struct CarbonateSystem{N} <: AbstractInorganicCarbon{N}
-    alkalinity_includes_phosphate :: Bool
+    nitrogen_only_alkalinity :: Bool
 end
 
-CarbonateSystem(replicates = 1; alkalinity_includes_phosphate = true) = CarbonateSystem{replicates}(alkalinity_includes_phosphate)
+CarbonateSystem(replicates = 1; nitrogen_only_alkalinity = false) = CarbonateSystem{replicates}(nitrogen_only_alkalinity)
 
 required_biogeochemical_auxiliary_fields(::CarbonateSystem) = tuple()
 

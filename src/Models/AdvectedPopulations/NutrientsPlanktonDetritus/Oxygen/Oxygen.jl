@@ -70,7 +70,8 @@ Keyword Arguments
 - `low_oxygen_limit`: a positive O₂ concentration (mmol O₂ / m³) at and below which the remineralisation of
   organic waste takes no O₂, the fraction of its demand taken rising linearly to all of it at
   `low_oxygen_limit + low_oxygen_width` (see [`oxygen_consumption_fraction`](@ref)), or `nothing` (the default)
-  for no limit. The remineralisation itself is not changed (MARBL's `parm_o2_min` is 5)
+  for no limit, which is a limit of zero when there is a `low_oxygen_width` or denitrification. The
+  remineralisation itself is not changed (MARBL's `parm_o2_min` is 5)
 - `low_oxygen_width`: the range of O₂ concentration (mmol O₂ / m³) above `low_oxygen_limit` over which the
   fraction rises (MARBL's `parm_o2_min_delta` is 5)
 - `limit_nitrification_oxygen`: whether the O₂ taken by the nitrification of [`NitrateAmmonia`](@ref) is reduced
@@ -80,15 +81,16 @@ Keyword Arguments
 - `denitrification_carbon_nitrogen_ratio`: moles of carbon remineralised by the detritus per mole of nitrate
   denitrified (mol C / mol N; MARBL's `denitrif_C_N` is 117/136), or `nothing` (the default) for no
   denitrification. The fraction of the detritus' carbon remineralisation which takes no O₂ takes nitrate
-  instead, which is lost, so it needs a `low_oxygen_limit` and [`NitrateAmmonia`](@ref) nutrients
+  instead, which is lost, so it needs [`NitrateAmmonia`](@ref) nutrients. Without a `low_oxygen_limit` it takes
+  place where the O₂ is at or below zero
 - `nitrate_depletion_timescale`: the denitrification is no more than the nitrate over this time (s; MARBL's is 10 days)
 """
-struct Oxygen{FT, C, N, L, S, D}
+struct Oxygen{FT, C, N, L, W, S, D}
            production_oxygen_carbon_ratio :: FT
         nitrification_oxygen_carbon_ratio :: C
       nitrification_oxygen_nitrogen_ratio :: N
                          low_oxygen_limit :: L
-                         low_oxygen_width :: L
+                         low_oxygen_width :: W
                limit_nitrification_oxygen :: Bool
           oxygen_consumption_scale_factor :: S
     denitrification_carbon_nitrogen_ratio :: D
@@ -109,13 +111,17 @@ function Oxygen(FT::DataType = Float64;
     isnothing(low_oxygen_limit) || low_oxygen_limit > 0 ||
         throw(ArgumentError("`low_oxygen_limit` must be positive or `nothing`, but it is $low_oxygen_limit"))
 
+    # a width or denitrification without a limit has a limit of zero
+    needs_limit = !isnothing(low_oxygen_width) || !isnothing(denitrification_carbon_nitrogen_ratio)
+    limit = isnothing(low_oxygen_limit) && needs_limit ? 0 : low_oxygen_limit
+
     scale_factor = oxygen_consumption_scale_factor isa Number ? ConstantField(convert(FT, oxygen_consumption_scale_factor)) :
                                                                  oxygen_consumption_scale_factor
 
     return Oxygen(convert(FT, production_oxygen_carbon_ratio),
                   convert(Union{Nothing, FT}, nitrification_oxygen_carbon_ratio),
                   convert(Union{Nothing, FT}, nitrification_oxygen_nitrogen_ratio),
-                  convert(Union{Nothing, FT}, low_oxygen_limit),
+                  convert(Union{Nothing, FT}, limit),
                   convert(Union{Nothing, FT}, low_oxygen_width),
                   limit_nitrification_oxygen,
                   scale_factor,
@@ -140,10 +146,12 @@ Base.summary(::Oxygen{FT}) where FT = "Oxygen{$FT} (:O₂,)"
     oxygen_consumption_fraction(limit, O₂, width = limit)
 
 The fraction of the remineralisation's oxygen demand which is taken from the O₂: none at and below `limit`,
-all of it at and above `limit + width`, linear between; all of it everywhere when `limit` is `nothing`.
+all of it at and above `limit + width`, linear between, or all of it above `limit` when `width` is `nothing`;
+all of it everywhere when `limit` and `width` are `nothing`.
 """
-@inline oxygen_consumption_fraction(::Nothing, O₂, width = nothing) = 1
+@inline oxygen_consumption_fraction(::Nothing, O₂, width::Nothing = nothing) = 1
 @inline oxygen_consumption_fraction(limit, O₂, width = limit) = clamp((O₂ - limit) / width, 0, 1)
+@inline oxygen_consumption_fraction(limit, O₂, ::Nothing) = ifelse(O₂ > limit, 1, 0)
 
 # mol O₂ per mol N nitrified, from the carbon per nitrogen (mol C / mol N) when it is given per carbon
 @inline nitrification_oxygen_nitrogen_ratio(oxygen, carbon_nitrogen_ratio) = oxygen.nitrification_oxygen_nitrogen_ratio
@@ -153,7 +161,7 @@ all of it at and above `limit + width`, linear between; all of it everywhere whe
 required_biogeochemical_tracers(::Oxygen) = (:O₂, )
 required_biogeochemical_auxiliary_fields(::Oxygen) = tuple()
 
-const DenitrifyingOxygen = Oxygen{<:Any, <:Any, <:Any, <:Any, <:Any, <:Number}
+const DenitrifyingOxygen = Oxygen{<:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Number}
 
 const OxygenNPD{FT, NUT} = NutrientsPlanktonDetritus{FT, <:Any, <:Any, <:Any, <:Any, <:Oxygen}
 
