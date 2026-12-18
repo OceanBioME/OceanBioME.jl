@@ -10,16 +10,17 @@ standalone driver (tag `cesm2.2-n00`, `call_compute_subroutines` test) for four 
 | `general2` | small phytoplankton and diatoms, one zooplankton |
 | `general5` | five phytoplankton (two calcifiers, two silicifiers), two zooplankton, one eating the other |
 
-Each case is read from `<case>.history.nc` and `<case>.initial_conditions.nc` in the directory named
-by the environment variable `MARBL_REGRESSION_DATA`.
+The MARBL output for each case (`<case>.history.nc`, `<case>.initial_conditions.nc` and
+`<case>.settings`) is published at [10.5281/zenodo.25390011](https://doi.org/10.5281/zenodo.25390011)
+and is downloaded with DataDeps on first use.
 
 ## Running
 
 ```sh
 cd regression
 julia --project -e 'using Pkg; Pkg.instantiate()'
-MARBL_REGRESSION_DATA=<data directory> julia --project run_regression.jl
-MARBL_REGRESSION_DATA=<data directory> julia --project run_regression.jl --case=general5 --check=carbonate_chemistry --output=results.md
+julia --project run_regression.jl
+julia --project run_regression.jl --case=general5 --check=carbonate_chemistry --output=results.md
 ```
 
 The script prints a markdown table of the largest absolute and relative difference for each case and
