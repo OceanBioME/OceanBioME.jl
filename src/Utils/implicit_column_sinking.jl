@@ -66,12 +66,12 @@ convert_dissolution_length(FT, ℓ::Number) = convert(FT, ℓ)
 convert_dissolution_length(FT, ℓ::NamedTuple) = map(ℓ -> convert_dissolution_length(FT, ℓ), ℓ)
 convert_dissolution_length(FT, ℓ) = ℓ
 
-requires_stored_flux(ℓ) = false
-requires_stored_flux(ℓ::NamedTuple) = any(map(requires_stored_flux, values(ℓ)))
+requires_stored_flux(ℓ, tracer_names) = false
+requires_stored_flux(ℓ::NamedTuple, tracer_names) = any(map(rule -> requires_stored_flux(rule, tracer_names), values(ℓ)))
 
 function ImplicitSinking(grid::AbstractGrid{FT}, dissolution_length; tracer_names = keys(dissolution_length), open_bottom = true, store_flux = false) where FT
-    store_flux || !requires_stored_flux(dissolution_length) ||
-        throw(ArgumentError("An `ImplicitSinking` with a `ProportionalRemineralisation` needs to store its flux (`store_flux = true`)"))
+    store_flux || !requires_stored_flux(dissolution_length, tracer_names) ||
+        throw(ArgumentError("An `ImplicitSinking` with a class following one of its own classes needs to store its flux (`store_flux = true`)"))
 
     validate_followed_classes(dissolution_length)
 
@@ -249,7 +249,8 @@ particulate organic phosphorus like this with its particulate organic carbon, an
 
 `name` is a class of the same `ImplicitSinking` and must come before the class in its `tracer_names`, except for the
 particulate iron of a [`SimpleIron`](@ref), which follows a class of the detritus. Constructing an `ImplicitSinking`
-with this rule and `store_flux = false`, or with `name` after the class, throws an `ArgumentError`.
+with this rule for a `name` among its own classes and `store_flux = false`, or with `name` after the class, throws an
+`ArgumentError`.
 
 Keyword Arguments
 =================
@@ -270,7 +271,7 @@ julia> grid = RectilinearGrid(size = (1, 1, 10), extent = (1, 1, 1000));
 julia> sinking = ImplicitSinking(grid, (POC = 100, POP = ProportionalRemineralisation(:POC)); store_flux = true);
 
 julia> summary(sinking)
-"ImplicitSinking(ℓ=(POC = 100.0, POP = ProportionalRemineralisation{:POC, Nothing, Nothing}(nothing, nothing)) m)"
+"ImplicitSinking(ℓ=(POC = 100.0, POP = ProportionalRemineralisation(:POC)) m)"
 ```
 """
 struct ProportionalRemineralisation{name, D, R}
@@ -285,12 +286,19 @@ convert_dissolution_length(FT, rule::ProportionalRemineralisation{name}) where n
     ProportionalRemineralisation(name; desorption_rate = convert_dissolution_length(FT, rule.desorption_rate),
                                        reference_ratio = convert_dissolution_length(FT, rule.reference_ratio))
 
-requires_stored_flux(::ProportionalRemineralisation) = true
+requires_stored_flux(::ProportionalRemineralisation{name}, tracer_names) where name = name in tracer_names
+
+function Base.show(io::IO, rule::ProportionalRemineralisation{name}) where name
+    keywords = filter(!isnothing, (; rule.desorption_rate, rule.reference_ratio))
+    settings = join(("$key = $value" for (key, value) in pairs(keywords)), ", ")
+
+    return print(io, "ProportionalRemineralisation(", repr(name), isempty(settings) ? "" : "; " * settings, ")")
+end
 
 followed_class(rule) = nothing
 followed_class(::ProportionalRemineralisation{name}) where name = name
 
-# the classes are sunk in order, so a class is sunk after the one it follows
+# the classes are sunk in order, so a class is sunk after the one of them it follows
 validate_followed_classes(dissolution_length) = nothing
 
 function validate_followed_classes(dissolution_length::NamedTuple)
@@ -299,7 +307,7 @@ function validate_followed_classes(dissolution_length::NamedTuple)
     for (n, rule) in enumerate(values(dissolution_length))
         followed = followed_class(rule)
 
-        isnothing(followed) || followed in names[1:n-1] ||
+        followed in names[n:end] &&
             throw(ArgumentError("The class `$followed` which `$(names[n])` remineralises with must come before it in the `ImplicitSinking`"))
     end
 
