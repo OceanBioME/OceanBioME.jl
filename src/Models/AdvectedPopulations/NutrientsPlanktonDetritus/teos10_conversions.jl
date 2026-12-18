@@ -1,18 +1,12 @@
 #####
-##### TEOS-10 conversions from the Conservative Temperature, Absolute Salinity and height of a model to the in-situ
-##### temperature and sea pressure which the carbon chemistry takes.
+##### TEOS-10 conversions from Conservative Temperature, Absolute Salinity and height to the in-situ temperature and
+##### sea pressure which the carbon chemistry takes.
 #####
-##### `sea_pressure` and `in_situ_temperature` have been translated into Julia from `gsw_p_from_z`,
-##### `gsw_enthalpy_sso_0`, `gsw_specvol_sso_0` and the first estimate of `gsw_pt0_from_t` in
-##### https://github.com/TEOS-10/GSW-C/blob/master/gsw_oceanographic_toolbox.c, with the constants from
-##### https://github.com/TEOS-10/GSW-C/blob/master/gsw_internal_const.h
-#####
-##### `θᴾ_from_Θ` is copied from SeawaterPolynomials.jl v0.4.0 (https://github.com/CliMA/SeawaterPolynomials.jl,
-##### MIT licence, `src/TEOS10/temperature_conversions.jl`), where it is a translation of `gsw_pt_from_ct`.
-#####
-##### Note: the dynamic height anomaly and the sea surface geopotential (the last two arguments of `gsw_p_from_z`)
-##### are taken to be zero, i.e. the column is the standard ocean (Sᴬ = 35.16504 g/kg, Θ = 0 °C) with its surface at
-##### z = 0.
+##### `sea_pressure` and `in_situ_temperature` are translated from `gsw_p_from_z`, `gsw_enthalpy_sso_0`,
+##### `gsw_specvol_sso_0` and the first estimate of `gsw_pt0_from_t` in `gsw_oceanographic_toolbox.c` of
+##### https://github.com/TEOS-10/GSW-C. `Θ_from_θᴾ`, `gibbs_second_temperature_derivative` and `θᴾ_from_Θ` are copied
+##### from SeawaterPolynomials.jl v0.4.0 (https://github.com/CliMA/SeawaterPolynomials.jl, MIT licence), where they
+##### are translations of `gsw_ct_from_pt`, `gsw_gibbs_pt0_pt0` and `gsw_pt_from_ct`.
 #####
 ##### Licence for the use of the Gibbs SeaWater (GSW) Oceanographic Toolbox
 #####
@@ -49,189 +43,70 @@
 ##### The software is available from http://www.TEOS-10.org
 #####
 
-module TEOS10Conversions
+# m³ kg⁻¹, of the standard ocean (Sᴬ = 35.16504 g/kg, Θ = 0 °C) at sea pressure `p` (dbar); `gsw_specvol_sso_0`
+@inline function standard_ocean_specific_volume(p::FT) where FT
+    z = p / 10000
 
-#####
-##### Constants (gsw_internal_const.h)
-#####
-
-const db2pa = 1e4     # Pa dbar⁻¹
-const γᵍ    = 2.26e-7 # m⁻¹, the vertical gradient of gravity
-
-#####
-##### Gravity at the sea surface
-#####
-
-const g₀ = 9.780327   # m s⁻²
-const g₁ = 5.2792e-3
-const g₂ = 2.32e-5
-
-@inline surface_gravity(sin²φ::FT) where FT = FT(g₀) * (1 + (FT(g₁) + FT(g₂) * sin²φ) * sin²φ)
-
-#####
-##### Specific volume of the standard ocean, `gsw_specvol_sso_0`
-#####
-
-const V₀ =  9.726613854843870e-4
-const V₁ = -4.505913211160929e-5
-const V₂ =  7.130728965927127e-6
-const V₃ = -6.657179479768312e-7
-const V₄ = -2.994054447232880e-8
-const V₅ = -1.2647261286e-8
-const V₆ =  1.9613503930e-9
-
-"""
-    specific_volume_sso_0(p)
-
-Return the specific volume of the standard ocean (Sᴬ = 35.16504 g/kg, Θ = 0 °C) at sea pressure `p`.
-
-# Inputs
-- `p`: sea pressure (absolute pressure - 10.1325 dbar) [dbar]
-
-# Output
-- specific volume [m³/kg]
-
-# References
-- `gsw_specvol_sso_0` in GSW-C, https://github.com/TEOS-10/GSW-C
-"""
-@inline function specific_volume_sso_0(p::FT) where FT
-    z = p / FT(db2pa)
-    return (((((FT(V₆) * z + FT(V₅)) * z + FT(V₄)) * z + FT(V₃)) * z + FT(V₂)) * z + FT(V₁)) * z + FT(V₀)
+    return (((((FT(1.9613503930e-9) * z + FT(-1.2647261286e-8)) * z + FT(-2.994054447232880e-8)) * z + FT(-6.657179479768312e-7)) * z +
+               FT(7.130728965927127e-6)) * z + FT(-4.505913211160929e-5)) * z + FT(9.726613854843870e-4)
 end
 
-#####
-##### Dynamic enthalpy of the standard ocean, `gsw_enthalpy_sso_0`
-#####
+# J kg⁻¹, of the standard ocean at sea pressure `p` (dbar); `gsw_enthalpy_sso_0`
+@inline function standard_ocean_dynamic_enthalpy(p::FT) where FT
+    z = p / 10000
 
-const H₁ =  9.726613854843870e-4
-const H₂ = -2.252956605630465e-5
-const H₃ =  2.376909655387404e-6
-const H₄ = -1.664294869986011e-7
-const H₅ = -5.988108894465758e-9
-const H₆ = -2.10787688100e-9
-const H₇ =  2.80192913290e-10
+    h = ((((((FT(2.80192913290e-10) * z + FT(-2.10787688100e-9)) * z + FT(-5.988108894465758e-9)) * z + FT(-1.664294869986011e-7)) * z +
+             FT(2.376909655387404e-6)) * z + FT(-2.252956605630465e-5)) * z + FT(9.726613854843870e-4)) * z
 
-"""
-    dynamic_enthalpy_sso_0(p)
-
-Return the dynamic enthalpy of the standard ocean (Sᴬ = 35.16504 g/kg, Θ = 0 °C) at sea pressure `p`.
-
-# Inputs
-- `p`: sea pressure (absolute pressure - 10.1325 dbar) [dbar]
-
-# Output
-- dynamic enthalpy [J/kg]
-
-# References
-- `gsw_enthalpy_sso_0` in GSW-C, https://github.com/TEOS-10/GSW-C
-"""
-@inline function dynamic_enthalpy_sso_0(p::FT) where FT
-    z = p / FT(db2pa)
-    h = ((((((FT(H₇) * z + FT(H₆)) * z + FT(H₅)) * z + FT(H₄)) * z + FT(H₃)) * z + FT(H₂)) * z + FT(H₁)) * z
-    return h * FT(db2pa) * FT(db2pa)
+    return h * 100000000
 end
-
-#####
-##### First estimate of pressure, from Saunders (1981) as in `gsw_p_from_z`
-#####
-
-const C₀ = 5.92e-3
-const C₁ = 5.25e-3
-const C₂ = 8.84e-6
-
-@inline function first_pressure_estimate(z::FT, sin²φ::FT) where FT
-    c = FT(C₁) * sin²φ + FT(C₀)
-    return - 2z / ((1 - c) + √((1 - c)^2 + FT(C₂) * z))
-end
-
-#####
-##### Sea pressure from height, `gsw_p_from_z(z, lat, 0, 0)`
-#####
 
 """
     sea_pressure(z, φ)
 
-Return the sea pressure at height `z` and latitude `φ` in a standard ocean column (zero dynamic height anomaly
-and sea surface geopotential), from the first estimate of Saunders (1981) refined by one modified Newton step on
-`dynamic_enthalpy_sso_0(p) + g (z - γᵍ z² / 2) = 0`.
-
-# Inputs
-- `z`: height, negative below the sea surface [m]
-- `φ`: latitude [°N]
-
-# Output
-- `p`: sea pressure (absolute pressure - 10.1325 dbar) [dbar]; divide by 10 for bar
-
-# References
-- `gsw_p_from_z` in GSW-C, https://github.com/TEOS-10/GSW-C
+Return the sea pressure (dbar) at height `z` (m, negative below the surface) and latitude `φ` (°N) in a standard
+ocean column with zero dynamic height anomaly and sea surface geopotential, as `gsw_p_from_z(z, φ, 0, 0)`.
 """
 @inline function sea_pressure(z::FT, φ::FT) where FT
     sin²φ = sind(φ)^2
-    g = surface_gravity(sin²φ)
 
-    p₀ = first_pressure_estimate(z, sin²φ)
+    # m s⁻², at the sea surface
+    g = FT(9.780327) * (1 + (FT(5.2792e-3) + FT(2.32e-5) * sin²φ) * sin²φ)
 
-    f = dynamic_enthalpy_sso_0(p₀) + g * (z - FT(γᵍ) * z^2 / 2)
+    # first estimate, of Saunders (1981)
+    c = FT(5.25e-3) * sin²φ + FT(5.92e-3)
+    p₀ = - 2z / ((1 - c) + √((1 - c)^2 + FT(8.84e-6) * z))
 
-    p = p₀ - f / (FT(db2pa) * specific_volume_sso_0(p₀))
-    p = p₀ - f / (FT(db2pa) * specific_volume_sso_0((p + p₀) / 2))
+    # one modified Newton step; 2.26e-7 m⁻¹ is the vertical gradient of gravity
+    f = standard_ocean_dynamic_enthalpy(p₀) + g * (z - FT(2.26e-7) * z^2 / 2)
 
-    return p
+    p = p₀ - f / (10000 * standard_ocean_specific_volume(p₀))
+
+    return p₀ - f / (10000 * standard_ocean_specific_volume((p + p₀) / 2))
 end
 
-#####
-##### In-situ temperature from potential temperature, from the polynomial `gsw_pt0_from_t` starts from
-#####
-
-const θ₀₀₁ =  8.65483913395442e-6
-const θ₁₀₁ = -1.41636299744881e-6
-const θ₀₀₂ = -7.38286467135737e-9
-const θ₀₁₁ = -8.38241357039698e-6
-const θ₁₁₁ =  2.83933368585534e-8
-const θ₀₂₁ =  1.77803965218656e-8
-const θ₀₁₂ =  1.71155619208233e-10
-
+# θ - t of water of practical salinity `s` and in-situ temperature `t` (°C) at sea pressure `p` (dbar), by the
+# polynomial which is the first estimate of `gsw_pt0_from_t`
 @inline potential_temperature_difference(s, t, p::FT) where FT =
-    p * (FT(θ₀₀₁) + s * FT(θ₁₀₁) + p * FT(θ₀₀₂) + t * (FT(θ₀₁₁) + s * FT(θ₁₁₁) + t * FT(θ₀₂₁) + p * FT(θ₀₁₂)))
+    p * (FT(8.65483913395442e-6) + s * FT(-1.41636299744881e-6) + p * FT(-7.38286467135737e-9) +
+         t * (FT(-8.38241357039698e-6) + s * FT(2.83933368585534e-8) + t * FT(1.77803965218656e-8) + p * FT(1.71155619208233e-10)))
 
 """
-    in_situ_temperature(Sᴬ, θ, p)
+    in_situ_temperature(Sᴬ, θᴾ, p)
 
-Return the in-situ temperature of water of Absolute Salinity `Sᴬ` and potential temperature `θ` (referenced to
-the sea surface) at sea pressure `p`, by inverting the polynomial that `gsw_pt0_from_t` takes as its first
-estimate, `θ = t + potential_temperature_difference(s, t, p)`, with two fixed-point steps from `t = θ`.
-
-# Inputs
-- `Sᴬ`: Absolute Salinity [g/kg]
-- `θ`: potential temperature [°C]
-- `p`: sea pressure [dbar]
-
-# Output
-- `t`: in-situ temperature [°C]
-
-# References
-- `gsw_pt0_from_t` in GSW-C, https://github.com/TEOS-10/GSW-C
+Return the in-situ temperature (°C) of water of Absolute Salinity `Sᴬ` (g/kg) and potential temperature `θᴾ` (°C)
+at sea pressure `p` (dbar), by two fixed-point steps on `θᴾ = t + potential_temperature_difference(s, t, p)`.
 """
-@inline function in_situ_temperature(Sᴬ, θ, p::FT) where FT
+@inline function in_situ_temperature(Sᴬ, θᴾ, p::FT) where FT
     s = Sᴬ * FT(35 / 35.16504)
-    t = θ - potential_temperature_difference(s, θ, p)
+    t = θᴾ - potential_temperature_difference(s, θᴾ, p)
 
-    return θ - potential_temperature_difference(s, t, p)
+    return θᴾ - potential_temperature_difference(s, t, p)
 end
 
-#####
-##### Potential temperature from Conservative Temperature, `gsw_pt_from_ct`
-#####
-
-const T₀  = 273.15        # K, gsw_t0
-const Sₒ  = 35.16504      # g/kg, gsw_sso
-const uₚₛ = Sₒ / 35       # gsw_ups
-const rS  = 1 / (40 * uₚₛ) # gsw_rS
-
-const teos10_reference_heat_capacity = 3991.86795711963 # J kg⁻¹ K⁻¹
-
-@inline function _∂θᴾ²_g(Sᴬ::FT, θ₀::FT) where FT
-    x² = FT(rS) * Sᴬ
+# ∂²g/∂θ² at p = 0; `gsw_gibbs_pt0_pt0`
+@inline function gibbs_second_temperature_derivative(Sᴬ::FT, θ₀::FT) where FT
+    x² = FT(1 / (40 * 35.16504 / 35)) * Sᴬ
     x  = sqrt(x²)
     y  = θ₀ * FT(0.025)
 
@@ -246,7 +121,7 @@ const teos10_reference_heat_capacity = 3991.86795711963 # J kg⁻¹ K⁻¹
           y*(FT(296.20061691375236) + y*(FT(-205.67709290374563) +
                                       y* FT(49.9394019139016)))) +
           y*(FT(-60.136422517125)   + y* FT(10.50720794170734))
-    
+
     g₈ʸ = FT(-1351.605895580406)     + y*(FT(1097.1125373015109) +
           y*(FT(-433.20648175062206) + y* FT(63.905091254154904)))
 
@@ -255,9 +130,9 @@ const teos10_reference_heat_capacity = 3991.86795711963 # J kg⁻¹ K⁻¹
     return (g₀₃ + g₀₈) * FT(0.000625)
 end
 
-@inline function _Θ_from_θᴾ(Sᴬ::FT, θᴾ::FT) where FT
-    cₚ⁰ = teos10_reference_heat_capacity
-    x² = FT(rS) * Sᴬ
+# Conservative Temperature (°C) from potential temperature (°C); `gsw_ct_from_pt`
+@inline function Θ_from_θᴾ(Sᴬ::FT, θᴾ::FT) where FT
+    x² = FT(1 / (40 * 35.16504 / 35)) * Sᴬ
     x  = sqrt(x²)
     y  = θᴾ * FT(0.025)
 
@@ -285,32 +160,16 @@ end
          y * (FT(-50.91091728474331)  - y *  FT(18.30489878927802)))))))   +
          x² * (h₂ + x * (h₃ + x * (h₄ + x * (h₅ + x * h₆))))
 
-    return h⁰ / FT(cₚ⁰)
+    return h⁰ / FT(3991.86795711963)
 end
 
 """
     θᴾ_from_Θ(Sᴬ, Θ)
 
-Return the potential temperature (referenced to the sea surface) of water of Absolute Salinity `Sᴬ` and
-Conservative Temperature `Θ`.
-
-# Inputs
-- `Sᴬ`: Absolute Salinity [g/kg]
-- `Θ`: Conservative Temperature [°C]
-
-# Output
-- `θᴾ`: potential temperature [°C]
-
-# References
-- `gsw_pt_from_ct` in GSW-C, https://github.com/TEOS-10/GSW-C
+Return the potential temperature (°C, referenced to the sea surface) of water of Absolute Salinity `Sᴬ` (g/kg) and
+Conservative Temperature `Θ` (°C), as `gsw_pt_from_ct`.
 """
-@inline function θᴾ_from_Θ(Sᴬ, Θ)
-    FT = promote_type(typeof(Sᴬ), typeof(Θ))
-    return _θᴾ_from_Θ(convert(FT, Sᴬ), convert(FT, Θ))
-end
-
-@inline function _θᴾ_from_Θ(Sᴬ::FT, Θ::FT) where FT
-    cₚ⁰ = teos10_reference_heat_capacity
+@inline function θᴾ_from_Θ(Sᴬ::FT, Θ::FT) where FT
     a₀ = FT(-1.446013646344788e-2)
     a₁ = FT(-3.305308995852924e-3)
     a₂ = FT( 1.062415929128982e-4)
@@ -322,7 +181,7 @@ end
     b₂ = FT( 3.830289486850898e-3)
     b₃ = FT( 1.247811760368034e-6)
 
-    s₁  = Sᴬ / FT(uₚₛ)
+    s₁  = Sᴬ / FT(35.16504 / 35)
     a₅Θ = a₅ * Θ
     b₃Θ = b₃ * Θ
 
@@ -337,19 +196,17 @@ end
 
     # 1.5 modified Newton–Raphson iterations on Θ_from_θᴾ; the second derivative comes from the
     # entropy-based form using ∂²g/∂(θᴾ)² at the iterate midpoint.
-    ΔΘ  = _Θ_from_θᴾ(Sᴬ, θᴾ) - Θ
+    ΔΘ  = Θ_from_θᴾ(Sᴬ, θᴾ) - Θ
     θᴾⁿ = θᴾ
     θᴾ  = θᴾⁿ - ΔΘ * dθᴾ_Θ
 
-    θᴾᵐ   = FT(0.5) * (θᴾ + θᴾⁿ)
-    dθᴾ_Θ = -FT(cₚ⁰) / ((θᴾᵐ + FT(T₀)) * _∂θᴾ²_g(Sᴬ, θᴾᵐ))
+    θᴾᵐ   = (θᴾ + θᴾⁿ) / 2
+    dθᴾ_Θ = -FT(3991.86795711963) / ((θᴾᵐ + FT(273.15)) * gibbs_second_temperature_derivative(Sᴬ, θᴾᵐ))
 
     θᴾ  = θᴾⁿ - ΔΘ * dθᴾ_Θ
-    ΔΘ  = _Θ_from_θᴾ(Sᴬ, θᴾ) - Θ
+    ΔΘ  = Θ_from_θᴾ(Sᴬ, θᴾ) - Θ
     θᴾⁿ = θᴾ
     θᴾ  = θᴾⁿ - ΔΘ * dθᴾ_Θ
 
     return θᴾ
 end
-
-end # module
