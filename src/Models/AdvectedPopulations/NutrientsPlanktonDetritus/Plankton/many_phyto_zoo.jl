@@ -2,7 +2,7 @@ using Oceananigans.Grids: znode, Center
 using OceanBioME.Light: subcolumn_light, subcolumn_average
 
 """
-    ImplicitCalcification([FT = Float64;] kwargs...)
+    GrowthLimitedCalcification([FT = Float64;] kwargs...)
 
 The calcification of an [`Autotroph`](@ref) after MARBL's implicit calcifiers: calcium carbonate is formed at
 `production_fraction` of the photosynthesis times the square of the nutrient limitation, tapered to nothing from
@@ -25,7 +25,7 @@ Keyword Arguments
 - `grazed_particulate_factor`: (mmol C/m³)^-1.6 (`spc_poc_fac`)
 - `maximum_grazed_particulate_fraction`: dimensionless (`f_graze_sp_poc_lim`)
 """
-struct ImplicitCalcification{FT}
+struct GrowthLimitedCalcification{FT}
                     production_fraction :: FT # mol CaCO₃ / mol C
             maximum_production_fraction :: FT # mol CaCO₃ / mol C
                         bloom_threshold :: FT # mmol C/m³
@@ -36,7 +36,7 @@ struct ImplicitCalcification{FT}
     maximum_grazed_particulate_fraction :: FT
 end
 
-ImplicitCalcification(FT = Float64;
+GrowthLimitedCalcification(FT = Float64;
                       production_fraction = 0.07,                 # mol CaCO₃ / mol C (parm_f_prod_sp_CaCO3)
                       maximum_production_fraction = 0.4,          # mol CaCO₃ / mol C (f_photosp_CaCO3)
                       bloom_threshold = 2.5,                      # mmol C/m³ (CaCO3_sp_thres)
@@ -45,7 +45,7 @@ ImplicitCalcification(FT = Float64;
                       minimum_grazed_particulate_ratio = 0.4,     # mol C / mol CaCO₃ (caco3_poc_min)
                       grazed_particulate_factor = 0.13,           # (mmol C/m³)^-1.6 (spc_poc_fac)
                       maximum_grazed_particulate_fraction = 0.36) = # (f_graze_sp_poc_lim)
-    ImplicitCalcification{FT}(production_fraction, maximum_production_fraction, bloom_threshold, full_temperature,
+    GrowthLimitedCalcification{FT}(production_fraction, maximum_production_fraction, bloom_threshold, full_temperature,
                               minimum_temperature, minimum_grazed_particulate_ratio, grazed_particulate_factor,
                               maximum_grazed_particulate_fraction)
 
@@ -63,7 +63,7 @@ Keyword Arguments
 
 - `nutrient_half_saturations`: a `NamedTuple` `(NO₃ = …, NH₄ = …, PO₄ = …, DOP = …, Fe = …)`, with `Si` for a
   silicifier (mmol/m³; MARBL's `kNO3`, `kNH4`, `kPO4`, `kDOP`, `kFe`, `kSiO3`)
-- `calcification`: `nothing` or an [`ImplicitCalcification`](@ref)
+- `calcification`: `nothing` or a [`GrowthLimitedCalcification`](@ref)
 - `nitrogen_fixer`: whether it fixes the nitrogen it needs, so that nitrogen does not limit its growth (`Nfixer`)
 - `maximum_growth_rate`: at the reference temperature (1/s; `PCref`)
 - `initial_light_slope`: of the photosynthesis to light curve (mmol C m² / (mg Chl W s); `alphaPI`)
@@ -154,7 +154,7 @@ Keyword Arguments
 - `maximum_grazing_rate`: at the reference temperature (1/s; MARBL's `z_umax_0`)
 - `grazing_half_saturation`: mmol C/m³ (`z_grz`)
 - `zooplankton_fraction`: of the grazed carbon which the grazer keeps (`graze_zoo`)
-- `particulate_fraction`: which goes to sinking particles (`graze_poc`), except from an [`ImplicitCalcification`](@ref)
+- `particulate_fraction`: which goes to sinking particles (`graze_poc`), except from a [`GrowthLimitedCalcification`](@ref)
 - `dissolved_fraction`: which goes to dissolved organic carbon (`graze_doc`); the rest is respired
 - `detritus_fraction`: of the grazer's losses which goes to sinking particles, weighted by what it grazes (`f_zoo_detr`)
 - `sigmoidal`: whether the grazing is sigmoidal in `P′` (`grazing_function`)
@@ -238,9 +238,9 @@ Heterotroph(FT = Float64;
 """
     small_phytoplankton([FT = Float64;] kwargs...)
 
-MARBL's small phytoplankton in CESM2.1: an [`Autotroph`](@ref) with an [`ImplicitCalcification`](@ref).
+MARBL's small phytoplankton in CESM2.1: an [`Autotroph`](@ref) with a [`GrowthLimitedCalcification`](@ref).
 """
-small_phytoplankton(FT = Float64; calcification = ImplicitCalcification(FT), kwargs...) = Autotroph(FT; calcification, kwargs...)
+small_phytoplankton(FT = Float64; calcification = GrowthLimitedCalcification(FT), kwargs...) = Autotroph(FT; calcification, kwargs...)
 
 """
     diatoms([FT = Float64;] kwargs...)
@@ -569,7 +569,7 @@ end
 
 @inline calcification(::Nothing, photosynthesis, L, T, C) = zero(photosynthesis)
 
-@inline function calcification(c::ImplicitCalcification, photosynthesis, L, T, C)
+@inline function calcification(c::GrowthLimitedCalcification, photosynthesis, L, T, C)
     T₁, T₂ = c.full_temperature, c.minimum_temperature
 
     production = c.production_fraction * photosynthesis * L * L
@@ -724,7 +724,7 @@ end
 # the carbon of the mortality and of the grazing which goes to sinking particles
 @inline particulate_losses(::Nothing, a, mortality, grazed, P′, Q) = (a.particulate_loss_fraction * mortality, grazed.particulate)
 
-@inline function particulate_losses(c::ImplicitCalcification, a, mortality, grazed, P′, Q)
+@inline function particulate_losses(c::GrowthLimitedCalcification, a, mortality, grazed, P′, Q)
     fraction = max(c.minimum_grazed_particulate_ratio * Q,
                    min(c.grazed_particulate_factor * (P′ + convert(typeof(P′), 0.6))^convert(typeof(P′), 1.6),
                        c.maximum_grazed_particulate_fraction))
@@ -885,7 +885,7 @@ Base.summary(p::ManyPhytoZoo) = string("ManyPhytoZoo ", required_biogeochemical_
 prey_name(name::Symbol) = name
 prey_name(::Val{name}) where name = Symbol(chop(string(name)))
 
-Base.show(io::IO, member::Union{Autotroph, Grazing, Heterotroph, ImplicitCalcification}) = print(io, summary(member))
+Base.show(io::IO, member::Union{Autotroph, Grazing, Heterotroph, GrowthLimitedCalcification}) = print(io, summary(member))
 
 function Base.show(io::IO, p::ManyPhytoZoo)
     zooplankton = map((name, z) -> string(name, chopprefix(summary(z), "Heterotroph")), keys(p.zooplankton), values(p.zooplankton))
