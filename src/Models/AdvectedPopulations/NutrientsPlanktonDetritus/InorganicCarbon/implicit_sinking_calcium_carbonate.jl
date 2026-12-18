@@ -30,8 +30,9 @@ detritus (in proportion to its `particulate_waste_partitioning`) and it reminera
 carbonate's dissolution like that detritus, so it needs no tracer. That particulate production is negative where
 the plankton's solid waste is less than the hard organic production. With an open bottom its floor flux (the
 ratio times the calcium carbonate floor flux) leaves the domain, and a sediment adds it to the floor fluxes of that
-detritus' particulate classes, whether they sink implicitly or as tracers. With any other detritus there is no hard
-organic matter.
+detritus' particulate classes, whether they sink implicitly or as tracers. With an implicitly sinking
+[`MultiElementRefractoryDissolvedParticulate`](@ref) the hard organic matter is part of its `POC` class, which needs
+`store_flux = true`. With any other detritus there is no hard organic matter.
 
 The production is split between the classes of `production_partitioning`, which sink independently with the
 `dissolution_lengths` of the same names. The defaults are MARBL's `parm_CaCO3_diss` (500 m), with the fraction
@@ -135,6 +136,9 @@ required_biogeochemical_auxiliary_fields(::ImplicitCalciumCarbonate) = tuple()
 @inline hard_organic_remineralisation(i, j, k, grid, ic::ImplicitCalciumCarbonate, bgc::NPD, fields, auxiliary_fields) =
     hard_organic_ratio(i, j, k, grid, ic, bgc, fields) *
     sinking_calcium_carbonate_dissolution(i, j, k, values(ic.sinking.remineralisation))
+
+@inline hard_organic_carbon_flux_into(i, j, k, grid, ic::ImplicitCalciumCarbonate, ::NPD) =
+    ic.hard_organic_carbon_ratio * sinking_flux_into(i, j, k, ic.sinking.flux)
 
 update_biogeochemical_state!(model, ic::ImplicitCalciumCarbonate, npd::NPD) =
     compute_implicit_sinking!(model, ic.sinking, ic, npd)
