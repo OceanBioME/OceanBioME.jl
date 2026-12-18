@@ -1,6 +1,6 @@
 module Models
 
-export InstantRemineralisationSediment, SimpleMultiGSediment
+export InstantRemineralisationSediment, SimpleMultiGSediment, BurialSediment, TEOS10Conversion, burial_diagnostics
 
 export NutrientsPlanktonDetritus
 
