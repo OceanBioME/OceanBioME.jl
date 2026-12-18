@@ -333,7 +333,7 @@ The chemical system described above has a large number of equilibrium constants,
 By default, this model parameterises them based on the "best practice" guidelines of [dickson2007](@citet).
 These parameterisations are:
 ```@example carbon-chem
-using OceanBioME.Models.CarbonChemistryModel: FF, K0, K1, K2, KB, KW, KS, KF, KP1, KP2, KP3, KSi, KSP_calcite, KSP_aragonite
+using OceanBioME.Models.CarbonChemistryModel: FF, K0, K1, K2, KB, KW, KS, KF, KP1, KP2, KP3, KSi, KSP_calcite, KSP_aragonite, KF_dickson_riley
 K0() # Weiss (1974, Mar. Chem., 2, 203-215)
 ```
 ```@example carbon-chem
@@ -355,7 +355,10 @@ KW() # Millero (1995, Geochim. Cosmochim. Acta, 59, 661–677)
 KS() # Dickson (1990, Chem. Thermodyn., 22, 113–127)
 ```
 ```@example carbon-chem
-KF() # Dickson and Riley (1979, Mar. Chem., 7, 89–99)
+KF() # Perez and Fraga (1987, Mar. Chem., 21, 161–168)
+```
+```@example carbon-chem
+KF_dickson_riley() # alternative: Dickson and Riley (1979, Mar. Chem., 7, 89–99)
 ```
 ```@example carbon-chem
 KP1() # Millero (1995, Geochim. Cosmochim. Acta, 59, 661–677)
