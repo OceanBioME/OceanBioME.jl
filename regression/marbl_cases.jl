@@ -1,4 +1,4 @@
-using NetCDF: ncread, ncgetatt
+using NCDatasets: NCDataset
 using Oceananigans
 using Oceananigans.Architectures: on_architecture
 
@@ -8,14 +8,11 @@ const MARBL_REGRESSION_DATA = ENV["MARBL_REGRESSION_DATA"]
     marbl_variable(case, name; file = "history")
 
 The variable `name` from the MARBL standalone driver's `history` or `initial_conditions` file for
-`case`, as a (level, column) array with levels counted down from the surface.
+`case`, as a (level, column) array with levels counted down from the surface and `NaN` below
+the sea floor.
 """
-function marbl_variable(case, name; file = "history")
-    path = joinpath(MARBL_REGRESSION_DATA, "$case.$file.nc")
-    scale_factor = something(ncgetatt(path, name, "scale_factor"), 1)
-
-    return ncread(path, name) .* scale_factor
-end
+marbl_variable(case, name; file = "history") =
+    NCDataset(dataset -> coalesce.(Array(dataset[name]), NaN), joinpath(MARBL_REGRESSION_DATA, "$case.$file.nc"))
 
 """
     marbl_column_grid(arch, case, column)
