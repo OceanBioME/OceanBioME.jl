@@ -165,6 +165,13 @@ function validate_hard_organic_carbon(::MultiElementRefractoryDissolvedParticula
     return nothing
 end
 
+function validate_rain_ratio(plankton::ManyPhytoZoo, ::CarbonateSystem)
+    any(a -> !isnothing(a.calcification), plankton.autotrophs) &&
+        throw(ArgumentError("A `ManyPhytoZoo` with a calcifying autotroph needs an `inorganic_carbon` with calcium carbonate, not a `CarbonateSystem`"))
+
+    return nothing
+end
+
 const default_light = TwoBandPhotosyntheticallyActiveRadiation
 const default_surface_PAR = 100
 

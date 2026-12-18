@@ -261,7 +261,8 @@ end
 
 @inline (bgc::NPD_MERDP)(i, j, k, grid, ::Val{:DOP}, clock, fields, auxiliary_fields) =
     (1 - bgc.detritus.refractory_production_fractions.rDOP) * dissolved_phosphate_waste(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields) -
-    semi_labile_remineralisation(i, j, k, bgc.detritus, :DOP, fields, auxiliary_fields)
+    semi_labile_remineralisation(i, j, k, bgc.detritus, :DOP, fields, auxiliary_fields) -
+    nutrient_uptake(i, j, k, grid, Val(:DOP), bgc.plankton, bgc, fields, auxiliary_fields)
 
 @inline (bgc::NPD_MERDP)(i, j, k, grid, ::Val{:rDOC}, clock, fields, auxiliary_fields) =
     bgc.detritus.refractory_production_fractions.rDOC * dissolved_carbon_waste(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields) +

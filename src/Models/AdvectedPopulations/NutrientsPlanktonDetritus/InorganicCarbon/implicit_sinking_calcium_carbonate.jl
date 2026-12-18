@@ -21,7 +21,9 @@ The fraction `particulate_fraction` of the calcium carbonate the plankton releas
 `ImplicitProductivity`, the rain ratio × primary production) is sunk down each column and dissolves
 over `dissolution_lengths`, returning `DIC` and `2×` that to `Alk`. The rest dissolves where it is released.
 The default is 1 - MARBL's `f_graze_CaCO3_remin` (0.33), which MARBL applies only to the calcium carbonate of
-grazed phytoplankton.
+grazed phytoplankton. With `particulate_fraction = nothing` the plankton split what they release: their
+particulate calcium carbonate production sinks and their biological dissolution dissolves where it is released,
+which for [`ManyPhytoZoo`](@ref) is MARBL's split.
 
 Like MARBL's hard particulate organic carbon, the sinking calcium carbonate carries organic matter with it:
 `hard_organic_carbon_ratio` (mol C / mol CaCO₃, default MARBL's `parm_hPOC_CaCO3_ratio` of 0.01 g C / g CaCO₃)
@@ -52,7 +54,8 @@ Keyword Arguments
 =================
 
 - `replicates`: the number of copies of the carbonate tracers
-- `particulate_fraction`: the fraction of the released calcium carbonate which sinks
+- `particulate_fraction`: the fraction of the released calcium carbonate which sinks, or `nothing` for the
+  plankton's own split
 - `dissolution_lengths`: a `NamedTuple` of the dissolution length of each class (m), numbers or functions of
   `(i, j, k, grid, clock, fields)`
 - `production_partitioning`: a `NamedTuple` with the same names of the fraction of the sinking calcium
@@ -63,16 +66,16 @@ Keyword Arguments
 - `nitrogen_only_alkalinity`: whether the alkalinity changes by exactly one for each nitrate or ammonium transformed,
   as in MARBL, rather than also with the phosphate which the plankton take up and release with nitrogen
 """
-struct ImplicitCalciumCarbonate{N, FT, PP, SK} <: AbstractInorganicCarbon{N}
-         particulate_fraction :: FT # –
+struct ImplicitCalciumCarbonate{N, FT, PP, SK, PF} <: AbstractInorganicCarbon{N}
+         particulate_fraction :: PF # –
       production_partitioning :: PP # –
     hard_organic_carbon_ratio :: FT # mol C / mol CaCO₃
                       sinking :: SK
      nitrogen_only_alkalinity :: Bool
 
-    ImplicitCalciumCarbonate{N}(particulate_fraction::FT, production_partitioning::PP,
-                                hard_organic_carbon_ratio::FT, sinking::SK, nitrogen_only_alkalinity) where {N, FT, PP, SK} =
-        new{N, FT, PP, SK}(particulate_fraction, production_partitioning, hard_organic_carbon_ratio, sinking, nitrogen_only_alkalinity)
+    ImplicitCalciumCarbonate{N}(particulate_fraction::PF, production_partitioning::PP,
+                                hard_organic_carbon_ratio::FT, sinking::SK, nitrogen_only_alkalinity) where {N, FT, PP, SK, PF} =
+        new{N, FT, PP, SK, PF}(particulate_fraction, production_partitioning, hard_organic_carbon_ratio, sinking, nitrogen_only_alkalinity)
 end
 
 function ImplicitCalciumCarbonate(grid::AbstractGrid{FT};
@@ -93,7 +96,7 @@ function ImplicitCalciumCarbonate(grid::AbstractGrid{FT};
 
     sinking = ImplicitSinking(grid, dissolution_lengths; open_bottom, store_flux)
 
-    return ImplicitCalciumCarbonate{replicates}(convert(FT, particulate_fraction),
+    return ImplicitCalciumCarbonate{replicates}(isnothing(particulate_fraction) ? nothing : convert(FT, particulate_fraction),
                                                 production_partitioning,
                                                 convert(FT, hard_organic_carbon_ratio),
                                                 sinking,
@@ -115,6 +118,11 @@ required_biogeochemical_auxiliary_fields(::ImplicitCalciumCarbonate) = tuple()
 @inline sinking_calcium_carbonate_production(i, j, k, grid, ic::ImplicitCalciumCarbonate, bgc, fields, auxiliary_fields) =
     ic.particulate_fraction * released_calcium_carbonate(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields)
 
+const PlanktonSplitCalciumCarbonate = ImplicitCalciumCarbonate{<:Any, <:Any, <:Any, <:Any, Nothing}
+
+@inline sinking_calcium_carbonate_production(i, j, k, grid, ::PlanktonSplitCalciumCarbonate, bgc, fields, auxiliary_fields) =
+    particulate_calcium_carbonate_production(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields)
+
 @inline implicit_sinking_production(i, j, k, grid, ic::ImplicitCalciumCarbonate, bgc, fields, auxiliary_fields, ::Val{name}) where name =
     getproperty(ic.production_partitioning, name) *
     sinking_calcium_carbonate_production(i, j, k, grid, ic, bgc, fields, auxiliary_fields)
@@ -129,6 +137,11 @@ required_biogeochemical_auxiliary_fields(::ImplicitCalciumCarbonate) = tuple()
 @inline net_calcium_carbonate_production(i, j, k, grid, bgc::NPD_ICC, fields, auxiliary_fields) =
     biological_calcium_carbonate_precipitation(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields) -
     (1 - bgc.inorganic_carbon.particulate_fraction) * released_calcium_carbonate(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields) -
+    sinking_calcium_carbonate_dissolution(i, j, k, values(bgc.inorganic_carbon.sinking.remineralisation))
+
+@inline net_calcium_carbonate_production(i, j, k, grid, bgc::NPD{<:Any, <:Any, <:Any, <:Any, <:PlanktonSplitCalciumCarbonate}, fields, auxiliary_fields) =
+    biological_calcium_carbonate_precipitation(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields) -
+    biological_calcium_carbonate_dissolution(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields) -
     sinking_calcium_carbonate_dissolution(i, j, k, values(bgc.inorganic_carbon.sinking.remineralisation))
 
 # in the plankton's units (e.g. mol P) / mol CaCO₃
