@@ -11,7 +11,7 @@ total chlorophyll of `case`, with MARBL's `PAR_avg` in every column. The relativ
 measured where `PAR_avg` exceeds `threshold` (W/m²).
 """
 function light_regression(arch, case; tolerance = 1e-13, threshold = 1e-12)
-    history = joinpath(MARBL_REGRESSION_DATA, "$case.history.nc")
+    history = joinpath(datadep"marbl_regression", "$case.history.nc")
     chlorophyll_names = filter(name -> occursin(r"^[A-Za-z0-9]+Chl$", name), NCDataset(keys, history))
     total_chlorophyll = sum(name -> marbl_variable(case, name), chlorophyll_names) # mg Chl/m³
 
