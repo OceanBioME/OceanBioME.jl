@@ -314,6 +314,8 @@ Adapt.adapt_structure(to, component::TracerProduction) = TracerProduction(Adapt.
         @test required_biogeochemical_tracers(MultiElementRefractoryDissolvedParticulate(grid; implicit_sinking = true)) ==
             (:DOC, :DON, :DOP, :rDOC, :rDON, :rDOP)
 
+        @test_throws ArgumentError MultiElementRefractoryDissolvedParticulate(grid; implicit_sinking = false, dust_deposition = 1e-9)
+
         @test :D ∉ keys(NonhydrostaticModel(grid; biogeochemistry = NPZD(grid; implicit_sinking = true)).tracers)
         @test :D ∈ keys(NonhydrostaticModel(grid; biogeochemistry = NPZD(grid)).tracers)
     end
@@ -499,6 +501,9 @@ Adapt.adapt_structure(to, component::TracerProduction) = TracerProduction(Adapt.
 
         @test all(column(sinking.remineralisation.phosphorus) .== 0)
         @test first(on_cpu(sinking.floor_flux.phosphorus)) ≈ 0.3 * 10 rtol = 1e-12
+
+        grid = RectilinearGrid(architecture; size = (1, 1, 3), x = (0, 1), y = (0, 1), z = three_cell_faces)
+        @test_throws ArgumentError ImplicitSinking(grid, (carbon = ℓ, phosphorus = ProportionalRemineralisation(:carbon)))
     end
 
     @testset "Depth and oxygen dependent dissolution length ($name)" for (name, oxygen, oxygen_stretch) in

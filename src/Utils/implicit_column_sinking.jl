@@ -66,7 +66,13 @@ convert_dissolution_length(FT, ℓ::Number) = convert(FT, ℓ)
 convert_dissolution_length(FT, ℓ::NamedTuple) = map(ℓ -> convert_dissolution_length(FT, ℓ), ℓ)
 convert_dissolution_length(FT, ℓ) = ℓ
 
+requires_stored_flux(ℓ) = false
+requires_stored_flux(ℓ::NamedTuple) = any(map(requires_stored_flux, values(ℓ)))
+
 function ImplicitSinking(grid::AbstractGrid{FT}, dissolution_length; tracer_names = keys(dissolution_length), open_bottom = true, store_flux = false) where FT
+    store_flux || !requires_stored_flux(dissolution_length) ||
+        throw(ArgumentError("An `ImplicitSinking` with a `ProportionalRemineralisation` needs to store its flux (`store_flux = true`)"))
+
     remineralisation = NamedTuple{tracer_names}(map(_ -> CenterField(grid), tracer_names))
     floor_flux = NamedTuple{tracer_names}(map(_ -> Field{Center, Center, Nothing}(grid), tracer_names))
 
@@ -237,8 +243,8 @@ flux of `name` enters, of their productions, and the flux leaving follows from w
 negative nothing leaves the cell. MARBL (`compute_particulate_terms` in `marbl_interior_tendency_mod.F90`,
 cesm2.2) sinks its particulate organic phosphorus like this with its particulate organic carbon.
 
-The `ImplicitSinking` must store its flux (`store_flux = true`) and be the `sinking` of its component, and `name`
-must come before the class in its `tracer_names`.
+The `ImplicitSinking` must be the `sinking` of its component and `name` must come before the class in its
+`tracer_names`. Constructing an `ImplicitSinking` with this rule and `store_flux = false` throws an `ArgumentError`.
 
 Example
 =======
@@ -257,6 +263,8 @@ julia> summary(sinking)
 struct ProportionalRemineralisation{name} end
 
 ProportionalRemineralisation(name::Symbol) = ProportionalRemineralisation{name}()
+
+requires_stored_flux(::ProportionalRemineralisation) = true
 
 @inline dissolution_length(ℓ::Number, i, j, k, grid, clock, fields) = ℓ
 @inline dissolution_length(ℓ, i, j, k, grid, clock, fields) = ℓ(i, j, k, grid, clock, fields)
