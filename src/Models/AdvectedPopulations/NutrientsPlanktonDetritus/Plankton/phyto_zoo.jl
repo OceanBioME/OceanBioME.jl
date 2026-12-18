@@ -402,6 +402,9 @@ end
 @inline edible_particulate_organic_matter(i, j, k, grid, ::CarbonNitrogenDissolvedParticulate{<:Any, <:ImplicitSinking}, plankton::PhytoZoo, bgc::NPD{FT}, fields) where FT =
     zero(FT)
 
+@inline edible_particulate_organic_matter(i, j, k, grid, ::MultiElementRefractoryDissolvedParticulate, plankton::PhytoZoo, bgc::NPD{FT}, fields) where FT =
+    zero(FT)
+
 # waste routing
 @inline function solid_waste(i, j, k, grid, plankton::PhytoZoo, bgc, fields, auxiliary_fields)
     αᴾ = plankton.phytoplankton_solid_waste_fraction
