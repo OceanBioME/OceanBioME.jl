@@ -39,7 +39,7 @@ With an implicitly sinking [`MultiElementRefractoryDissolvedParticulate`](@ref) 
 be lost, so `ParticleScavenging` needs a `sinking`, and its `PFe` can be released with the detritus' particulate
 organic carbon as MARBL's `P_iron` is, with MARBL's `parm_Fe_desorption_rate0` and `parm_Red_Fe_C`:
 
-    ImplicitSinking(grid, (; PFe = ProportionalRemineralisation(:POC; desorption_rate = 1e-4, reference_ratio = 3e-6)); store_flux = true)
+    ImplicitSinking(grid, (; PFe = ProportionalRemineralisation(:POC; desorption_rate = 1e-4, reference_ratio = 3e-6)))
 
 The particulate iron of plankton with a fixed iron to carbon ratio is carried by that detritus' `POC`, and the `PFe`
 is then the scavenged iron alone.
