@@ -14,7 +14,7 @@ using OceanBioME: ImplicitSinking, ExplicitSinking
 using OceanBioME.Sediments: sinking_flux, vertical_advection_scheme, calculate_bottom_indices
 using ..CarbonChemistryModel: CarbonChemistry, calcium_carbonate_saturation
 
-using .InorganicCarbonModels: AbstractInorganicCarbon
+using .InorganicCarbonModels: AbstractInorganicCarbon, hydrostatic_pressure, alkalinity_phosphate_nitrogen_ratio
 using .OxygenModels: oxygen_consumption_fraction, nitrification_oxygen_nitrogen_ratio
 
 """
@@ -26,17 +26,23 @@ takes, with the TEOS-10 sea pressure at the floor.
 """
 struct TEOS10Conversion end
 
-struct BurialSediment{P, CC, SC, FI}
-          particulate_burial_intercept :: P  # –
-        particulate_burial_coefficient :: P  # –
-    particulate_burial_half_saturation :: P  # mmol C m⁻² s⁻¹
-       maximum_organic_burial_fraction :: P  # –
-          calcite_saturation_threshold :: P  # –
-     saturated_calcite_burial_fraction :: P  # –
-                  iron_return_fraction :: P  # –
-                      carbon_chemistry :: CC
-                   seawater_conversion :: SC
-                         floor_indices :: FI
+struct BurialSediment{P, D, CC, SC, FI}
+               particulate_burial_intercept :: P  # –
+             particulate_burial_coefficient :: P  # –
+         particulate_burial_half_saturation :: P  # mmol C m⁻² s⁻¹
+            maximum_organic_burial_fraction :: P  # –
+               calcite_saturation_threshold :: P  # –
+          saturated_calcite_burial_fraction :: P  # –
+                       iron_return_fraction :: P  # –
+          organic_carbon_burial_coefficient :: P  # –
+        organic_nitrogen_burial_coefficient :: P  # –
+      organic_phosphorus_burial_coefficient :: P  # –
+                  silica_burial_coefficient :: P  # –
+             maximum_silica_burial_fraction :: P  # –
+    sedimentary_denitrification_coefficient :: D  # mol N / mol C
+                           carbon_chemistry :: CC
+                        seawater_conversion :: SC
+                              floor_indices :: FI
 end
 
 """
@@ -48,16 +54,32 @@ end
                    calcite_saturation_threshold = 0.89,
                    saturated_calcite_burial_fraction = 1,
                    iron_return_fraction = 0,
+                   organic_carbon_burial_coefficient = 1,
+                   organic_nitrogen_burial_coefficient = 1,
+                   organic_phosphorus_burial_coefficient = 1,
+                   silica_burial_coefficient = 1,
+                   maximum_silica_burial_fraction = 1,
+                   sedimentary_denitrification_coefficient = nothing,
                    carbon_chemistry = CarbonChemistry(eltype(grid)),
                    seawater_conversion = TEOS10Conversion())
 
-Return a sediment for a phosphorus based [`NutrientsPlanktonDetritus`](@ref) model with
-[`ImplicitCalciumCarbonate`](@ref) which buries part of the organic phosphorus, calcium carbonate and
-particulate iron reaching the floor as MARBL does, and returns the rest to the floor cell. It has no state:
-what is buried leaves the model.
+Return a sediment for a phosphorus based [`NutrientsPlanktonDetritus`](@ref) model, or one with implicitly sinking
+[`MultiElementRefractoryDissolvedParticulate`](@ref) detritus, with [`ImplicitCalciumCarbonate`](@ref) which buries
+part of the organic matter, calcium carbonate and particulate iron reaching the floor as MARBL does, and returns the
+rest to the floor cell. It has no state: what is buried leaves the model.
 
-The organic burial fraction is `min(maximum_organic_burial_fraction, a + b F² / (h + F)²)`, where `F` is the
-organic carbon reaching the floor. The parameters are stored in `Ref`s and can be changed while a simulation runs.
+The organic burial fraction is `min(maximum_organic_burial_fraction, c (a + b F² / (h + F)²))`, where `F` is the
+organic carbon reaching the floor and `c` the `organic_phosphorus_burial_coefficient`. With multi-element detritus
+the `POC` is buried with `c` the `organic_carbon_burial_coefficient` and the `POP` with the
+`organic_phosphorus_burial_coefficient`, `F` being the `POC` floor flux, the fraction
+`organic_nitrogen_burial_coefficient` of the nitrogen of the buried carbon is buried, and of the `PSi` the fraction
+`min(maximum_silica_burial_fraction, silica_burial_coefficient × f)`, with `f` 0.2 where its floor flux exceeds
+2 mmol Si m⁻² d⁻¹ and 0.04 elsewhere. What of them is not buried is added to the floor cell's remineralisation of
+its class. With a `sedimentary_denitrification_coefficient` the floor cell also has MARBL's sedimentary
+denitrification, no more than the nitrate over the [`Oxygen`](@ref) component's `nitrate_depletion_timescale`, and
+remineralisation by other oxidants, in place of the water column's denitrification and oxygen consumption there.
+
+The parameters are stored in `Ref`s and can be changed while a simulation runs.
 
 Keyword Arguments
 =================
@@ -70,10 +92,18 @@ Keyword Arguments
 - `saturated_calcite_burial_fraction`: the fraction of the calcium carbonate buried above that threshold
 - `iron_return_fraction`: the fraction of the particulate iron and of the buried organic matter's iron which
   is released in the floor cell
+- `organic_carbon_burial_coefficient`, `organic_phosphorus_burial_coefficient`: `c` of the organic burial fraction
+  of the carbon and phosphorus (MARBL's `POC_bury_coeff` and `POP_bury_coeff` are 2.54 and 0.36)
+- `organic_nitrogen_burial_coefficient`: the fraction of the nitrogen of the buried carbon which is buried (MARBL's
+  `PON_bury_coeff` is 0.5)
+- `silica_burial_coefficient`, `maximum_silica_burial_fraction`: the factor on, and the cap of, the opal burial
+  fraction (MARBL's `bSi_bury_coeff` and `bSi_bury_frac_max` are 1.53 and 1)
+- `sedimentary_denitrification_coefficient`: the factor on the sedimentary denitrification (mol N / mol C), or
+  `nothing` for neither it nor the remineralisation by other oxidants (MARBL's `parm_sed_denitrif_coeff` is 1)
 - `carbon_chemistry`: the `CarbonChemistry` which diagnoses Ω_calcite at the bottom face of the floor cell
 - `seawater_conversion`: [`TEOS10Conversion`](@ref) where the model's `T` and `S` are Conservative Temperature
   and Absolute Salinity, or `nothing` where they are the in-situ temperature and practical salinity, when the
-  pressure is hydrostatic
+  pressure is hydrostatic or, where the model has a `pressure` field (bar), that at the floor cell's centre
 
 Example
 =======
@@ -98,6 +128,12 @@ function BurialSediment(grid;
                         calcite_saturation_threshold = 0.89,
                         saturated_calcite_burial_fraction = 1,
                         iron_return_fraction = 0,
+                        organic_carbon_burial_coefficient = 1,
+                        organic_nitrogen_burial_coefficient = 1,
+                        organic_phosphorus_burial_coefficient = 1,
+                        silica_burial_coefficient = 1,
+                        maximum_silica_burial_fraction = 1,
+                        sedimentary_denitrification_coefficient = nothing, # mol N / mol C
                         carbon_chemistry = CarbonChemistry(eltype(grid)),
                         seawater_conversion = TEOS10Conversion())
 
@@ -110,6 +146,12 @@ function BurialSediment(grid;
                           Ref(convert(FT, calcite_saturation_threshold)),
                           Ref(convert(FT, saturated_calcite_burial_fraction)),
                           Ref(convert(FT, iron_return_fraction)),
+                          Ref(convert(FT, organic_carbon_burial_coefficient)),
+                          Ref(convert(FT, organic_nitrogen_burial_coefficient)),
+                          Ref(convert(FT, organic_phosphorus_burial_coefficient)),
+                          Ref(convert(FT, silica_burial_coefficient)),
+                          Ref(convert(FT, maximum_silica_burial_fraction)),
+                          Ref(convert(Union{Nothing, FT}, sedimentary_denitrification_coefficient)),
                           carbon_chemistry,
                           seawater_conversion,
                           calculate_bottom_indices(grid))
@@ -124,6 +166,12 @@ Adapt.adapt_structure(to, s::BurialSediment) =
                    s.calcite_saturation_threshold[],
                    s.saturated_calcite_burial_fraction[],
                    s.iron_return_fraction[],
+                   s.organic_carbon_burial_coefficient[],
+                   s.organic_nitrogen_burial_coefficient[],
+                   s.organic_phosphorus_burial_coefficient[],
+                   s.silica_burial_coefficient[],
+                   s.maximum_silica_burial_fraction[],
+                   s.sedimentary_denitrification_coefficient[],
                    adapt(to, s.carbon_chemistry),
                    s.seawater_conversion,
                    adapt(to, s.floor_indices))
@@ -142,7 +190,21 @@ function Base.show(io::IO, s::BurialSediment)
     return nothing
 end
 
-Oceananigans.Biogeochemistry.update_biogeochemical_state!(model, ::BurialSediment) = nothing
+const ImplicitMultiElementDetritus = MultiElementRefractoryDissolvedParticulate{<:Any, <:ImplicitSinking}
+const MultiElementNPD = NutrientsPlanktonDetritus{<:Any, <:Any, <:Any, <:ImplicitMultiElementDetritus}
+
+Oceananigans.Biogeochemistry.update_biogeochemical_state!(model, sediment::BurialSediment) =
+    return_unburied_floor_fluxes!(model.biogeochemistry.underlying_biogeochemistry, sediment, model)
+
+return_unburied_floor_fluxes!(npd, sediment, model) = nothing
+
+function return_unburied_floor_fluxes!(npd::MultiElementNPD, sediment, model)
+    launch!(architecture(model.grid), model.grid, :xy, _return_unburied_floor_fluxes!,
+            npd.detritus.sinking.remineralisation, model.grid, sediment, npd, floor_water_fields(model),
+            burial_floor_fluxes(npd, model, sediment))
+
+    return nothing
+end
 
 #####
 ##### Floor fluxes (mmol m⁻² s⁻¹, positive downward)
@@ -169,6 +231,22 @@ function burial_floor_fluxes(npd, model, sediment)
             particulate_iron = get(floor_fluxes, :PFe, ZeroField()))
 end
 
+function burial_floor_fluxes(npd::MultiElementNPD, model, sediment)
+    floor_fluxes = implicit_floor_fluxes(npd)
+
+    return (organic_carbon = floor_fluxes.POC,
+            organic_phosphorus = floor_fluxes.POP,
+            silica = floor_fluxes.PSi,
+            calcium_carbonate = sum(values(npd.inorganic_carbon.sinking.floor_flux)),
+            particulate_iron = get(floor_fluxes, :PFe, ZeroField()))
+end
+
+# the temperature, salinity and phosphate, and the pressure, oxygen and nitrate where the model has them
+function floor_water_fields(model)
+    model_fields = Oceananigans.fields(model)
+    return model_fields[filter(name -> name in keys(model_fields), (:T, :S, :PO₄, :pressure, :O₂, :NO₃))]
+end
+
 replicate_suffixes(::AbstractInorganicCarbon{1}) = ("", )
 replicate_suffixes(::AbstractInorganicCarbon{N}) where N = ntuple(string, N)
 
@@ -177,12 +255,12 @@ replicate_suffixes(::AbstractInorganicCarbon{N}) where N = ntuple(string, N)
 #####
 
 # lines 3068-3076
-@inline function organic_burial_fraction(sediment, carbon_flux)
+@inline function organic_burial_fraction(sediment, carbon_flux, coefficient)
     a = sediment.particulate_burial_intercept[]
     b = sediment.particulate_burial_coefficient[]
     h = sediment.particulate_burial_half_saturation[]
 
-    return min(sediment.maximum_organic_burial_fraction[], a + b * carbon_flux^2 / (h + carbon_flux)^2)
+    return min(sediment.maximum_organic_burial_fraction[], coefficient * (a + b * carbon_flux^2 / (h + carbon_flux)^2))
 end
 
 @inline function organic_phosphorus_burial(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
@@ -191,7 +269,92 @@ end
     flux = @inbounds floor_fluxes.organic_phosphorus[i, j, 1]
     carbon_flux = carbon_ratio(i, j, kf, grid, bgc.plankton, bgc, fields) * flux
 
-    return organic_burial_fraction(sediment, carbon_flux) * flux
+    return organic_burial_fraction(sediment, carbon_flux, sediment.organic_phosphorus_burial_coefficient[]) * flux
+end
+
+# lines 3074-3081, with multi-element detritus
+@inline function organic_carbon_burial(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
+    flux = @inbounds floor_fluxes.organic_carbon[i, j, 1]
+    return organic_burial_fraction(sediment, flux, sediment.organic_carbon_burial_coefficient[]) * flux
+end
+
+@inline function organic_phosphorus_burial(i, j, k, grid, sediment, bgc::MultiElementNPD, fields, floor_fluxes)
+    carbon_flux = @inbounds floor_fluxes.organic_carbon[i, j, 1]
+    flux = @inbounds floor_fluxes.organic_phosphorus[i, j, 1]
+
+    buried_fraction = organic_burial_fraction(sediment, carbon_flux, sediment.organic_phosphorus_burial_coefficient[])
+
+    return ifelse(carbon_flux > 0, buried_fraction * flux, zero(flux))
+end
+
+# mol N / mol C, at which the `POC` carries the particulate nitrogen
+@inline carried_nitrogen_ratio(i, j, k, grid, bgc, fields) =
+    nitrogen_ratio(i, j, k, grid, bgc.plankton, bgc, fields) / carbon_ratio(i, j, k, grid, bgc.plankton, bgc, fields)
+
+@inline function organic_nitrogen_burial(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
+    kf = @inbounds sediment.floor_indices[i, j, 1]
+
+    return sediment.organic_nitrogen_burial_coefficient[] * carried_nitrogen_ratio(i, j, kf, grid, bgc, fields) *
+           organic_carbon_burial(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
+end
+
+# lines 3132-3145
+@inline function silica_burial(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
+    flux = @inbounds floor_fluxes.silica[i, j, 1]
+    buried_fraction = sediment.silica_burial_coefficient[] * ifelse(flux > 2 // 86400, 1 // 5, 1 // 25)
+
+    return min(sediment.maximum_silica_burial_fraction[], buried_fraction) * flux
+end
+
+# the iron of the buried carbon, at the plankton's ratio, and the particulate iron reaching the floor
+@inline function unremineralised_iron(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
+    kf = @inbounds sediment.floor_indices[i, j, 1]
+
+    iron_carbon_ratio = iron_ratio(i, j, kf, grid, bgc.plankton, bgc, fields) / carbon_ratio(i, j, kf, grid, bgc.plankton, bgc, fields)
+
+    return iron_carbon_ratio * organic_carbon_burial(i, j, k, grid, sediment, bgc, fields, floor_fluxes) +
+           @inbounds floor_fluxes.particulate_iron[i, j, 1]
+end
+
+# lines 3101-3104 (mmol N m⁻² s⁻¹), before the nitrate available limits it
+@inline function sedimentary_denitrification_demand(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
+    kf = @inbounds sediment.floor_indices[i, j, 1]
+
+    carbon_flux = @inbounds floor_fluxes.organic_carbon[i, j, 1]
+    FT = typeof(carbon_flux)
+
+    O₂ = @inbounds fields.O₂[i, j, kf]
+    NO₃ = @inbounds fields.NO₃[i, j, kf]
+
+    return sediment.sedimentary_denitrification_coefficient[] * carbon_flux *
+           (convert(FT, 0.06) + convert(FT, 0.19) * convert(FT, 0.99)^(O₂ - NO₃))
+end
+
+# no more than the nitrate over the oxygen component's `nitrate_depletion_timescale`
+@inline function sedimentary_denitrification(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
+    kf = @inbounds sediment.floor_indices[i, j, 1]
+    NO₃ = @inbounds fields.NO₃[i, j, kf]
+
+    available_nitrate = max(0, NO₃) * Δzᶜᶜᶜ(i, j, kf, grid) / bgc.oxygen.nitrate_depletion_timescale
+
+    return min(sedimentary_denitrification_demand(i, j, k, grid, sediment, bgc, fields, floor_fluxes), available_nitrate)
+end
+
+# lines 3105-3116 (mmol C m⁻² s⁻¹)
+@inline function other_remineralisation(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
+    kf = @inbounds sediment.floor_indices[i, j, 1]
+
+    carbon_flux = @inbounds floor_fluxes.organic_carbon[i, j, 1]
+    FT = typeof(carbon_flux)
+
+    returned_carbon = carbon_flux - organic_carbon_burial(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
+    denitrified_carbon = bgc.oxygen.denitrification_carbon_nitrogen_ratio *
+                         sedimentary_denitrification_demand(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
+
+    yearly_flux = carbon_flux * convert(FT, 365 * 86400 / 10000) # mmol C cm⁻² yr⁻¹
+    capped_remineralisation = min(min(convert(FT, 0.1) + yearly_flux, convert(FT, 0.5)) * returned_carbon, returned_carbon - denitrified_carbon)
+
+    return ifelse(@inbounds(fields.O₂[i, j, kf]) < 1, returned_carbon - denitrified_carbon, capped_remineralisation)
 end
 
 # lines 3210-3220, less the returned fraction
@@ -223,7 +386,7 @@ end
 
 @inline function floor_water_state(i, j, k, grid, ::Nothing, fields, gravitational_acceleration)
     z = znode(i, j, k, grid, Center(), Center(), Face())
-    p = abs(z) * convert(eltype(grid), gravitational_acceleration * 1026 / 100000)
+    p = hydrostatic_pressure(fields, i, j, k, grid, gravitational_acceleration, z)
 
     return @inbounds fields.T[i, j, k], fields.S[i, j, k], p
 end
@@ -321,22 +484,121 @@ end
                               remineralised_carbon, remineralised_alkalinity, Δz, gravitational_acceleration)
 end
 
-function Oceananigans.Biogeochemistry.update_tendencies!(bgc, sediment::BurialSediment, model)
-    npd = bgc.underlying_biogeochemistry
-    grid = model.grid
+#####
+##### Floor cells of implicitly sinking multi-element detritus
+#####
+
+@kernel function _return_unburied_floor_fluxes!(remineralisation, grid, sediment, bgc, fields, floor_fluxes)
+    i, j = @index(Global, NTuple)
+
+    k = @inbounds sediment.floor_indices[i, j, 1]
+    Δz = Δzᶜᶜᶜ(i, j, k, grid)
+
+    buried_carbon = organic_carbon_burial(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
+    buried_phosphorus = organic_phosphorus_burial(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
+    buried_silica = silica_burial(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
+
+    @inbounds begin
+        remineralisation.POC[i, j, k] += (floor_fluxes.organic_carbon[i, j, 1] - buried_carbon) / Δz
+        remineralisation.POP[i, j, k] += (floor_fluxes.organic_phosphorus[i, j, 1] - buried_phosphorus) / Δz
+        remineralisation.PSi[i, j, k] += (floor_fluxes.silica[i, j, 1] - buried_silica) / Δz
+    end
+end
+
+@inline sedimentary_redox(::Nothing, args...) = (0, 0)
+
+# the nitrate and oxygen (mmol m⁻² s⁻¹) which the sedimentary denitrification and remineralisation by other oxidants
+# add to the floor cell, in place of the water column's denitrification and oxygen consumption (lines 3402-3403, 3530,
+# 3717-3724)
+@inline function sedimentary_redox(coefficient, i, j, k, grid, sediment, bgc, fields, floor_fluxes)
+    oxygen = bgc.oxygen
+    carbon_nitrogen_ratio = oxygen.denitrification_carbon_nitrogen_ratio
+
+    denitrification = sedimentary_denitrification(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
+    remineralisation = other_remineralisation(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
+
+    consumed = @inbounds oxygen_consumption_fraction(oxygen.low_oxygen_limit, fields.O₂[i, j, k], oxygen.low_oxygen_width)
+    scale_factor = @inbounds oxygen.oxygen_consumption_scale_factor[i, j, k]
+
+    nitrate = (1 - consumed) * (remineralisation / carbon_nitrogen_ratio + denitrification) - denitrification
+    released_oxygen = scale_factor * consumed * oxygen.production_oxygen_carbon_ratio *
+                      (carbon_nitrogen_ratio * denitrification + remineralisation)
+
+    return nitrate, released_oxygen
+end
+
+@inline add_floor_tendency!(::Nothing, args...) = nothing
+@inline add_floor_tendency!(tendency, i, j, k, value) = @inbounds tendency[i, j, k] += value
+
+@kernel function _add_multi_element_floor_tendencies!(tendencies, carbonates, grid, sediment, bgc, fields, floor_fluxes,
+                                                      gravitational_acceleration)
+    i, j = @index(Global, NTuple)
+
+    k = @inbounds sediment.floor_indices[i, j, 1]
+    Δz = Δzᶜᶜᶜ(i, j, k, grid)
+
+    # the nitrogen of the buried carbon which is not buried is remineralised as the particulate nitrogen is (lines 3202-3203)
+    buried_carbon = organic_carbon_burial(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
+    returned_nitrogen = carried_nitrogen_ratio(i, j, k, grid, bgc, fields) * buried_carbon -
+                        organic_nitrogen_burial(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
+
+    refractory_fraction = bgc.detritus.refractory_particulate_remineralisation_fractions.PON
+
+    nitrate, released_oxygen = sedimentary_redox(sediment.sedimentary_denitrification_coefficient,
+                                                 i, j, k, grid, sediment, bgc, fields, floor_fluxes)
+
+    @inbounds begin
+        tendencies.NO₃[i, j, k] += nitrate / Δz
+        tendencies.NH₄[i, j, k] += (1 - refractory_fraction) * returned_nitrogen / Δz
+        tendencies.rDON[i, j, k] += refractory_fraction * returned_nitrogen / Δz
+    end
+
+    add_floor_tendency!(tendencies.O₂, i, j, k, released_oxygen / Δz)
+    add_floor_tendency!(tendencies.Fe, i, j, k,
+                        sediment.iron_return_fraction[] * unremineralised_iron(i, j, k, grid, sediment, bgc, fields, floor_fluxes) / Δz)
+
+    phosphate_nitrogen_ratio = alkalinity_phosphate_nitrogen_ratio(i, j, k, grid, bgc, fields)
+    remineralised_alkalinity = nitrate - (1 - phosphate_nitrogen_ratio) * (1 - refractory_fraction) * returned_nitrogen
+
+    add_carbonate_tendencies!(carbonates, i, j, k, grid, sediment, fields, floor_fluxes,
+                              0, remineralised_alkalinity, Δz, gravitational_acceleration)
+end
+
+function carbonate_fields(npd, model)
     tracers = model.tracers
     Gⁿ = model.timestepper.Gⁿ
 
-    tendencies = (PO₄ = Gⁿ.PO₄, O₂ = get(Gⁿ, :O₂, nothing), Fe = get(Gⁿ, :Fe, nothing))
-
-    carbonates = map(replicate_suffixes(npd.inorganic_carbon)) do suffix
+    return map(replicate_suffixes(npd.inorganic_carbon)) do suffix
         DIC, Alk = Symbol(:DIC, suffix), Symbol(:Alk, suffix)
 
         (DIC = tracers[DIC], Alk = tracers[Alk], DIC_tendency = Gⁿ[DIC], Alk_tendency = Gⁿ[Alk])
     end
+end
+
+Oceananigans.Biogeochemistry.update_tendencies!(bgc, sediment::BurialSediment, model) =
+    add_floor_tendencies!(bgc.underlying_biogeochemistry, sediment, model)
+
+function add_floor_tendencies!(npd, sediment, model)
+    grid = model.grid
+    Gⁿ = model.timestepper.Gⁿ
+
+    tendencies = (PO₄ = Gⁿ.PO₄, O₂ = get(Gⁿ, :O₂, nothing), Fe = get(Gⁿ, :Fe, nothing))
 
     launch!(architecture(grid), grid, :xy, _add_burial_sediment_tendencies!,
-            tendencies, carbonates, grid, sediment, npd, tracers[(:T, :S, :PO₄)], get(tracers, :O₂, nothing),
+            tendencies, carbonate_fields(npd, model), grid, sediment, npd, floor_water_fields(model),
+            get(model.tracers, :O₂, nothing), burial_floor_fluxes(npd, model, sediment), defaults.gravitational_acceleration)
+
+    return nothing
+end
+
+function add_floor_tendencies!(npd::MultiElementNPD, sediment, model)
+    grid = model.grid
+    Gⁿ = model.timestepper.Gⁿ
+
+    tendencies = (NO₃ = Gⁿ.NO₃, NH₄ = Gⁿ.NH₄, rDON = Gⁿ.rDON, O₂ = get(Gⁿ, :O₂, nothing), Fe = get(Gⁿ, :Fe, nothing))
+
+    launch!(architecture(grid), grid, :xy, _add_multi_element_floor_tendencies!,
+            tendencies, carbonate_fields(npd, model), grid, sediment, npd, floor_water_fields(model),
             burial_floor_fluxes(npd, model, sediment), defaults.gravitational_acceleration)
 
     return nothing
@@ -357,7 +619,7 @@ function burial_diagnostics(model)
     sediment = model.biogeochemistry.sediment
     npd = model.biogeochemistry.underlying_biogeochemistry
     tracers = model.tracers
-    fields = tracers[(:T, :S, :PO₄)]
+    fields = floor_water_fields(model)
 
     floor_fluxes = burial_floor_fluxes(npd, model, sediment)
     gravitational_acceleration = defaults.gravitational_acceleration

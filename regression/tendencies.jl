@@ -1,5 +1,5 @@
 using OceanBioME: OceanBioME, NutrientsPlanktonDetritus, Nutrients, ManyPhytoZoo, Autotroph, Heterotroph, Grazing,
-                  MultiElementRefractoryDissolvedParticulate, ImplicitCalciumCarbonate, Oxygen, ImplicitSinking,
+                  MultiElementRefractoryDissolvedParticulate, ImplicitCalciumCarbonate, Oxygen, ImplicitSinking, BurialSediment,
                   DepthOxygenDependentDissolutionLength, UndecayedProduction, ParticleScavenging, PrognosticLigand,
                   ProportionalRemineralisation
 using OceanBioME.Models.NutrientsPlanktonDetritusModels.PlanktonModels: small_phytoplankton, diatoms, diazotrophs, zooplankton,
@@ -52,15 +52,6 @@ function marbl_name(name)
     return get(special, name, replace(string(name), "₂" => "2", "₃" => "3", "₄" => "4"))
 end
 
-# the tracers whose tendencies must be MARBL's everywhere, and those which must be in the cells above the floor cell,
-# where MARBL's sediments act
-function gated_cells(name, plankton_names)
-    name in (plankton_names..., :DOC, :DON, :DOP) && return :all
-    name in (:NO₃, :NH₄, :Alk, :O₂, :Fe, :Lig, :PO₄, :Si, :DIC, :rDOC, :rDON, :rDOP) && return :interior
-
-    return :none
-end
-
 # MARBL's `dust_to_Fe` (nmol Fe / g dust)
 const dust_iron_ratio = 0.035 / 55.845 * 1e9
 
@@ -92,14 +83,11 @@ function tendency_regression(arch, case; tolerance = 1e-11, tolerances = (Fe = 1
 
     scaled_oxygen_consumption = occursin("lo2_consumption_scalef = .true.", read(joinpath(datadep"marbl_regression", "$case.settings"), String))
 
-    plankton_names = Symbol[]
-
     differences = Dict{Tuple{Symbol, Bool}, NTuple{2, Float64}}()
 
     for column in axes(salinity, 2)
         grid = marbl_column_grid(arch, case, column)
         plankton = marbl_plankton(Val(Symbol(case)), grid)
-        plankton_names = required_biogeochemical_tracers(plankton)
 
         mean_shortwave = sum(area_fraction[:, column] .* shortwave[:, column])
 
@@ -131,6 +119,14 @@ function tendency_regression(arch, case; tolerance = 1e-11, tolerances = (Fe = 1
                           limit_nitrification_oxygen = true, denitrification_carbon_nitrogen_ratio = 117 / 136,
                           oxygen_consumption_scale_factor = scale_factor)
 
+        # MARBL's burial coefficients (`marbl_settings_mod.F90`), and its calcium of 0.01028 S / 35 mol/kg through the
+        # threshold, which the saturation is proportional to
+        sediment = BurialSediment(grid; organic_carbon_burial_coefficient = 2.54, organic_nitrogen_burial_coefficient = 0.5,
+                                        organic_phosphorus_burial_coefficient = 0.36, silica_burial_coefficient = 1.53,
+                                        sedimentary_denitrification_coefficient = 1,
+                                        calcite_saturation_threshold = 0.89 * 0.0103 / 0.01028,
+                                        carbon_chemistry = marbl_carbon_chemistry(KSP_calcite()), seawater_conversion = nothing)
+
         biogeochemistry = NutrientsPlanktonDetritus(grid;
             nutrients = Nutrients(OceanBioME.NitrateAmmonia(nitrification_rate = 0.06 / day, nitrification_light_limit = 1), OceanBioME.PO₄,
                                   iron, OceanBioME.Si),
@@ -140,7 +136,8 @@ function tendency_regression(arch, case; tolerance = 1e-11, tolerances = (Fe = 1
                                                               dissolution_lengths = calcium_carbonate_lengths,
                                                               nitrogen_only_alkalinity = true),
             oxygen,
-            light_attenuation)
+            light_attenuation,
+            sediment)
 
         iron_sources = Forcing(marbl_iron_sources; discrete_form = true,
                                parameters = (dust = biogeochemistry.underlying_biogeochemistry.detritus.sinking.remineralisation,
@@ -171,14 +168,7 @@ function tendency_regression(arch, case; tolerance = 1e-11, tolerances = (Fe = 1
         end
     end
 
-    function quantity_tolerance(name, floor)
-        cells = gated_cells(name, plankton_names)
-        gated = cells == :all || (cells == :interior && !floor)
-
-        return gated ? get(tolerances, name, tolerance) : Inf
-    end
-
     return [(; case, quantity = "J_" * marbl_name(name) * (floor ? " floor" : ""), absolute = differences[(name, floor)][1],
-             relative = differences[(name, floor)][2], tolerance = quantity_tolerance(name, floor))
+             relative = differences[(name, floor)][2], tolerance = get(tolerances, name, tolerance))
             for (name, floor) in sort(collect(keys(differences)))]
 end
