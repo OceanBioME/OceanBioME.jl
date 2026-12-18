@@ -168,10 +168,11 @@ oxygen_options = (nothing,
         end
     end
 
-    # its photodegradation needs the PAR at the cell faces, and it does not support oxygen
+    # its photodegradation needs the PAR at the cell faces
     for plankton in (PhytoZoo, ImplicitProductivity),
         nutrients in nutrients_options[end-3:end],
-        inorganic_carbon in inorganic_carbon_options
+        inorganic_carbon in inorganic_carbon_options,
+        oxygen in oxygen_options
 
         nutrient_half_saturations =
             NamedTuple(name=>half_sat for
@@ -189,6 +190,7 @@ oxygen_options = (nothing,
                                                     nutrients,
                                                     detritus = MultiElementRefractoryDissolvedParticulate(grid),
                                                     inorganic_carbon,
+                                                    oxygen,
                                                     light_attenuation = SingleBandPhotosyntheticallyActiveRadiation(grid, 100; interface_field = ZFaceField(grid)))
 
         @info summary(biogeochemistry.underlying_biogeochemistry)
@@ -1069,6 +1071,214 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels: carbon_ratio, nitrogen_
         carbon_to_nitrogen = carbon_ratio(underlying.plankton, underlying) / nitrogen_ratio(underlying.plankton, underlying)
 
         @test change ≈ -0.3 * carbon_to_nitrogen * nitrogen_nitrified rtol = 1e-3
+    end
+end
+
+@testset "Oxygen and nitrogen redox" begin
+    year = 365days
+
+    tendency(model, name, k = 1) = CUDA.@allowscalar model.biogeochemistry(1, 1, k, model.grid, Val(name), model.clock, fields(model))
+
+    interface_light(grid, surface_PAR; kwargs...) =
+        SingleBandPhotosyntheticallyActiveRadiation(grid, surface_PAR; interface_field = ZFaceField(grid), kwargs...)
+
+    @testset "Oxygen is conserved with MultiElementRefractoryDissolvedParticulate ($plankton, $(nameof(typeof(nitrogen))), $sinking, $FT)" for
+        FT in (Float64, Float32),
+        plankton in (PhytoZoo, ImplicitProductivity),
+        nitrogen in (OceanBioME.N, NitrateAmmonia{FT}()),
+        (sinking, implicit_sinking) in (("explicit sinking", false), ("implicit sinking", true))
+
+        grid = RectilinearGrid(architecture, FT; size = (1, 1, 5), extent = (1, 1, 50))
+
+        nutrient_half_saturations = nitrogen isa NitrateAmmonia ? (nitrate = 0.5, ammonia = 0.1) : (; nitrate = 0.5)
+
+        biogeochemistry = NutrientsPlanktonDetritus(grid;
+                                                    nutrients = Nutrients(; nitrogen),
+                                                    plankton = plankton(FT; nutrient_half_saturations),
+                                                    detritus = MultiElementRefractoryDissolvedParticulate(grid; implicit_sinking, open_bottom = false),
+                                                    oxygen = Oxygen(FT),
+                                                    light_attenuation = interface_light(grid, 100))
+
+        model = NonhydrostaticModel(grid; biogeochemistry)
+
+        nitrogen isa NitrateAmmonia ? set!(model, NO₃ = 10, NH₄ = 1) : set!(model, N = 10)
+        plankton == PhytoZoo && set!(model, P = 1, Z = 0.5)
+        set!(model, O₂ = 200, DOC = 5, DON = 1, rDOC = 5, rDON = 1)
+
+        initial_values = get_conservation_values(biogeochemistry.underlying_biogeochemistry, model.tracers)
+
+        for _ in 1:10
+            time_step!(model, 600)
+        end
+
+        @test maximum(abs, Array(interior(model.tracers.O₂)) .- 200) > 0
+
+        final_values = get_conservation_values(biogeochemistry.underlying_biogeochemistry, model.tracers)
+
+        for name in (:nitrogen, :oxygen)
+            @test final_values[name] ≈ initial_values[name] rtol = (FT == Float64 ? 1e-12 : 1e-5)
+        end
+    end
+
+    # with no plankton in the dark there is only the remineralisation of the detritus and the nitrification
+    function dark_model(grid = grid; oxygen, O₂, NO₃ = 20, inorganic_carbon = CarbonateSystem())
+        biogeochemistry = NutrientsPlanktonDetritus(grid;
+                                                    nutrients = Nutrients(; nitrogen = NitrateAmmonia()),
+                                                    plankton = PhytoZoo(grid),
+                                                    detritus = MultiElementRefractoryDissolvedParticulate(grid),
+                                                    inorganic_carbon,
+                                                    oxygen,
+                                                    light_attenuation = interface_light(grid, 0))
+
+        model = NonhydrostaticModel(grid; biogeochemistry, advection = nothing)
+        set!(model; O₂, NO₃, NH₄ = 1, DOC = 30, DON = 3, rDOC = 40, rDON = 2, POC = 5, DIC = 2000, Alk = 2300)
+
+        return model
+    end
+
+    remineralised_carbon = 30 / (6year) + 40 / (16000year) + (1 - 0.01 * 0.06) * 5.88e-7 * 5
+    nitrification = 5.8e-7 * 1
+
+    @testset "Denitrification (limit $limit, width $width, O₂ $O₂)" for (limit, width, O₂, anoxic_fraction) in
+        ((5, 5, 2, 1), (5, 5, 7.5, 0.5), (4, 8, 10, 0.25), (5, 5, 200, 0))
+
+        oxygen = Oxygen(; low_oxygen_limit = limit, low_oxygen_width = width)
+        denitrifying_oxygen = Oxygen(; low_oxygen_limit = limit, low_oxygen_width = width, denitrification_carbon_nitrogen_ratio = 117 / 136)
+
+        denitrification = anoxic_fraction * remineralised_carbon / (117 / 136)
+
+        reference = dark_model(; oxygen, O₂)
+        model = dark_model(; oxygen = denitrifying_oxygen, O₂)
+
+        @test tendency(reference, :NO₃) ≈ nitrification rtol = 1e-12
+        @test tendency(model, :NO₃) ≈ nitrification - denitrification rtol = 1e-12
+
+        for name in (:NH₄, :DIC, :O₂)
+            @test tendency(model, name) == tendency(reference, name)
+        end
+
+        # the nitrogen denitrified is lost
+        nitrogen = conserved_tracers(model.biogeochemistry.underlying_biogeochemistry).nitrogen
+        @test sum(coefficient * tendency(model, name) for (name, coefficient) in pairs(nitrogen)) ≈ -denitrification atol = 1e-12 * nitrification
+
+        # denitrification moves no phosphate, so the alkalinity rises by one for each nitrate lost
+        for alkalinity_includes_phosphate in (true, false)
+            inorganic_carbon = CarbonateSystem(; alkalinity_includes_phosphate)
+
+            reference = dark_model(; oxygen, O₂, inorganic_carbon)
+            model = dark_model(; oxygen = denitrifying_oxygen, O₂, inorganic_carbon)
+
+            @test tendency(model, :Alk) - tendency(reference, :Alk) ≈ denitrification rtol = 1e-9
+        end
+    end
+
+    @testset "Denitrification takes no more than the nitrate in the depletion timescale" begin
+        oxygen = Oxygen(; low_oxygen_limit = 5, denitrification_carbon_nitrogen_ratio = 117 / 136, nitrate_depletion_timescale = 5days)
+
+        @test tendency(dark_model(; oxygen, O₂ = 2, NO₃ = 1e-3), :NO₃) ≈ nitrification - 1e-3 / 5days rtol = 1e-12
+        @test tendency(dark_model(; oxygen, O₂ = 2, NO₃ = 20), :NO₃) ≈ nitrification - remineralised_carbon / (117 / 136) rtol = 1e-12
+    end
+
+    @testset "Alkalinity without phosphate" begin
+        model = dark_model(; oxygen = Oxygen(), O₂ = 200, inorganic_carbon = CarbonateSystem(; alkalinity_includes_phosphate = false))
+
+        calcium_carbonate_dissolution = tendency(model, :DIC) - remineralised_carbon
+
+        @test tendency(model, :Alk) ≈ tendency(model, :NH₄) - tendency(model, :NO₃) + 2 * calcium_carbonate_dissolution rtol = 1e-12
+    end
+
+    # mol O₂ per mol C and per mol N of the default `Oxygen`, with the carbon to nitrogen ratio of the default `PhytoZoo` (6.56)
+    rP = 131 / 122
+    rN = 31 / 122 * 6.56
+
+    @testset "Oxygen consumption ($name)" for (name, kwargs, O₂, consumption) in
+        (("defaults", (;), 200, rP * remineralised_carbon + rN * nitrification),
+         ("nitrification per nitrogen", (; nitrification_oxygen_nitrogen_ratio = 2), 200, rP * remineralised_carbon + 2 * nitrification),
+         ("low oxygen", (; low_oxygen_limit = 5), 7.5, rP * remineralised_carbon / 2 + rN * nitrification),
+         ("low oxygen with a width", (low_oxygen_limit = 4, low_oxygen_width = 8), 10, rP * remineralised_carbon * 3 / 4 + rN * nitrification),
+         ("low oxygen limiting nitrification", (low_oxygen_limit = 5, limit_nitrification_oxygen = true), 7.5, (rP * remineralised_carbon + rN * nitrification) / 2),
+         ("scale factor", (; oxygen_consumption_scale_factor = 0.7), 200, 0.7 * (rP * remineralised_carbon + rN * nitrification)))
+
+        @test tendency(dark_model(; oxygen = Oxygen(; kwargs...), O₂), :O₂) ≈ -consumption rtol = 1e-12
+    end
+
+    @testset "Oxygen consumption scale factor field" begin
+        column = RectilinearGrid(architecture; size = (1, 1, 3), extent = (1, 1, 30))
+
+        scale_factor = CenterField(column)
+        set!(scale_factor, (x, y, z) -> -z / 10)
+
+        reference = dark_model(column; oxygen = Oxygen(), O₂ = 200)
+        model = dark_model(column; oxygen = Oxygen(; oxygen_consumption_scale_factor = scale_factor), O₂ = 200)
+
+        scale_factors = Array(interior(scale_factor))[1, 1, :]
+
+        @test length(unique(scale_factors)) == size(column, 3)
+
+        for k in 1:size(column, 3)
+            @test tendency(model, :O₂, k) ≈ scale_factors[k] * tendency(reference, :O₂, k) rtol = 1e-12
+        end
+    end
+
+    @testset "Nitrification light limit ($name)" for (name, subcolumns, area_fractions, shortwave_ratios) in
+        (("one column", nothing, (1, ), (1, )),
+         ("sub-columns", SubcolumnPAR(area_fractions = (0.25, 0.75), shortwave_ratios = (3.4, 0.2)), (0.25, 0.75), (3.4, 0.2)))
+
+        column = RectilinearGrid(architecture; size = (1, 1, 6), extent = (1, 1, 120))
+
+        function nitrifying_model(nitrification_light_limit)
+            biogeochemistry = NutrientsPlanktonDetritus(column;
+                                                        nutrients = Nutrients(; nitrogen = NitrateAmmonia(; nitrification_light_limit)),
+                                                        plankton = PhytoZoo(column),
+                                                        light_attenuation = interface_light(column, 10; subcolumns))
+
+            model = NonhydrostaticModel(column; biogeochemistry, advection = nothing)
+            set!(model, NH₄ = 2)
+
+            return model
+        end
+
+        unlimited = nitrifying_model(nothing)
+
+        light = biogeochemical_auxiliary_fields(unlimited.biogeochemistry).PAR_interface
+        face_light = Array(interior(light))[1, 1, :]
+
+        top, bottom = face_light[2:end], face_light[1:end-1]
+
+        # the limit is between the light at the faces of a cell in some sub-column
+        limit = sqrt(top[3] * bottom[3])
+
+        # MARBL's `compute_nitrif`
+        function light_fraction(top, bottom)
+            bottom < limit || return 0.0
+            top > limit || return 1.0
+
+            return log(bottom / limit) / log(bottom / top)
+        end
+
+        fractions = [sum(φ * light_fraction(r * top[k], r * bottom[k]) for (φ, r) in zip(area_fractions, shortwave_ratios)) for k in 1:size(column, 3)]
+
+        @test any(0 .< fractions .< 1)
+
+        model = nitrifying_model(limit)
+
+        for k in 1:size(column, 3)
+            @test tendency(unlimited, :NO₃, k) ≈ 5.8e-7 * 2 rtol = 1e-12
+            @test tendency(model, :NO₃, k) ≈ 5.8e-7 * 2 * fractions[k] rtol = 1e-12
+            @test tendency(model, :NH₄, k) == -tendency(model, :NO₃, k)
+        end
+    end
+
+    @testset "Unsupported combinations" begin
+        # a nitrification light limit needs the light at the cell faces
+        @test_throws ArgumentError NutrientsPlanktonDetritus(grid;
+                                                             nutrients = Nutrients(; nitrogen = NitrateAmmonia(; nitrification_light_limit = 1)),
+                                                             light_attenuation = SingleBandPhotosyntheticallyActiveRadiation(grid, 100))
+
+        # denitrification needs nitrate
+        @test_throws ArgumentError NutrientsPlanktonDetritus(grid;
+                                                             nutrients = Nutrients(; nitrogen = OceanBioME.N),
+                                                             oxygen = Oxygen(; low_oxygen_limit = 5, denitrification_carbon_nitrogen_ratio = 117 / 136))
     end
 end
 
