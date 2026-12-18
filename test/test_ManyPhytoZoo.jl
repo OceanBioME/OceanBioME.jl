@@ -1,7 +1,7 @@
 include("dependencies_for_runtests.jl")
 
 using OceanBioME: conserved_tracers
-using OceanBioME.Models.NutrientsPlanktonDetritusModels: component_tendency
+using OceanBioME.Models.NutrientsPlanktonDetritusModels: dinitrogen_fixation_carbon
 using OceanBioME.Models.NutrientsPlanktonDetritusModels.PlanktonModels: small_phytoplankton, diatoms, diazotrophs
 using Oceananigans: fields
 using Oceananigans.Biogeochemistry: required_biogeochemical_tracers, biogeochemical_auxiliary_fields
@@ -13,7 +13,11 @@ two_by_two(FT = Float64) =
                                     meso = Heterotroph(FT; grazing = (Grazing(FT; prey = :diatom),
                                                                       Grazing(FT; prey = :micro, sigmoidal = true)))))
 
-function many_phyto_zoo_column(grid; plankton = ManyPhytoZoo(eltype(grid)), inorganic_carbon = nothing)
+# MARBL's oxygen, without its low oxygen limit
+marbl_oxygen(FT; nitrogen_fixation_oxygen_carbon_ratio = 150 / 117) =
+    Oxygen(FT; production_oxygen_carbon_ratio = 138 / 117, nitrogen_fixation_oxygen_carbon_ratio, nitrification_oxygen_nitrogen_ratio = 2)
+
+function many_phyto_zoo_column(grid; plankton = ManyPhytoZoo(eltype(grid)), inorganic_carbon = nothing, oxygen = marbl_oxygen(eltype(grid)))
     FT = eltype(grid)
 
     inorganic_carbon = something(inorganic_carbon, ImplicitCalciumCarbonate(grid; particulate_fraction = nothing, store_flux = true, open_bottom = false))
@@ -26,6 +30,7 @@ function many_phyto_zoo_column(grid; plankton = ManyPhytoZoo(eltype(grid)), inor
                                   plankton,
                                   detritus = MultiElementRefractoryDissolvedParticulate(grid; implicit_sinking = true, open_bottom = false),
                                   inorganic_carbon,
+                                  oxygen,
                                   light_attenuation = SingleBandPhotosyntheticallyActiveRadiation(grid, 100; interface_field = ZFaceField(grid)))
 
     model = NonhydrostaticModel(grid; biogeochemistry)
@@ -39,7 +44,7 @@ function many_phyto_zoo_column(grid; plankton = ManyPhytoZoo(eltype(grid)), inor
     end
 
     set!(model; NamedTuple{required_biogeochemical_tracers(plankton)}(plankton_state)...,
-         NO₃ = 5, NH₄ = 0.5, PO₄ = 0.5, Fe = 5e-4, Si = 5, DOC = 10, DON = 1, DOP = 0.1, DIC = 2000, Alk = 2300)
+         NO₃ = 5, NH₄ = 0.5, PO₄ = 0.5, Fe = 5e-4, Si = 5, DOC = 10, DON = 1, DOP = 0.1, DIC = 2000, Alk = 2300, O₂ = 200)
 
     return model
 end
@@ -82,10 +87,10 @@ tendency(model, name, k = 1) =
         @test steps(plankton)
     end
 
-    # nitrogen too where no autotroph fixes it
+    # nitrogen and oxygen too where no autotroph fixes nitrogen
     @testset "Elements are conserved in a closed column ($name, $FT)" for FT in (Float64, Float32),
         (name, plankton, elements) in (("CESM2.1", ManyPhytoZoo, (:carbon, :phosphate, :iron, :silicate)),
-                                       ("two by two", two_by_two, (:carbon, :nitrogen, :phosphate, :iron, :silicate)))
+                                       ("two by two", two_by_two, (:carbon, :nitrogen, :phosphate, :iron, :silicate, :oxygen)))
 
         grid = RectilinearGrid(architecture, FT; size = (1, 1, 8), extent = (1, 1, 400))
         model = many_phyto_zoo_column(grid; plankton = plankton(FT))
@@ -115,6 +120,21 @@ tendency(model, name, k = 1) =
         ungrazed = tendency(model, :spC)
         set!(model, zooC = -0.1)
         @test (tendency(model, :spC) == ungrazed) == zero_consistency
+    end
+
+    @testset "Oxygen from the carbon fixed with nitrogen from N₂" begin
+        grid = RectilinearGrid(architecture; size = (1, 1, 1), extent = (1, 1, 10))
+
+        oxygen_production(ratio) =
+            tendency(many_phyto_zoo_column(grid; oxygen = marbl_oxygen(Float64; nitrogen_fixation_oxygen_carbon_ratio = ratio)), :O₂)
+
+        model = many_phyto_zoo_column(grid)
+        bgc = model.biogeochemistry.underlying_biogeochemistry
+        fixed_carbon = CUDA.@allowscalar dinitrogen_fixation_carbon(1, 1, 1, grid, bgc.plankton, bgc, fields(model),
+                                                                     biogeochemical_auxiliary_fields(model.biogeochemistry))
+
+        @test fixed_carbon > 0
+        @test oxygen_production(150 / 117) - oxygen_production(138 / 117) ≈ 12 / 117 * fixed_carbon rtol = 1e-8
     end
 
     @testset "Tendencies are inferred and do not allocate" begin
