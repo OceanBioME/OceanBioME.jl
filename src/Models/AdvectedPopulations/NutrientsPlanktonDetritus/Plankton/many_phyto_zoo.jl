@@ -497,11 +497,19 @@ end
 
 @inline Base.getindex(tracer::NonNegativeField, i, j, k) = max(0, @inbounds tracer.field[i, j, k])
 
-@inline local_tracers(::Nothing, fields) = fields
-@inline local_tracers(::ZeroConsistency, fields) = map(NonNegativeField, fields)
+# the nutrient tracers the autotrophs read, no less than zero with zero consistency
+@inline nutrient_fields(::Nothing, fields, silicate) = fields
 
-@inline concentration(i, j, k, tracers, ::Val{name}) where name = @inbounds getproperty(tracers, name)[i, j, k]
-@inline concentration(i, j, k, tracers, ::Nothing) = 0
+@inline nutrient_fields(::ZeroConsistency, fields, ::Nothing) =
+    (NO₃ = NonNegativeField(fields.NO₃), NH₄ = NonNegativeField(fields.NH₄), PO₄ = NonNegativeField(fields.PO₄),
+     DOP = NonNegativeField(fields.DOP), Fe = NonNegativeField(fields.Fe))
+
+@inline nutrient_fields(zero_consistency::ZeroConsistency, fields, silicate) =
+    merge(nutrient_fields(zero_consistency, fields, nothing), (; Si = NonNegativeField(fields.Si)))
+
+@inline concentration(i, j, k, fields, ::Val{name}, ::Nothing) where name = @inbounds getproperty(fields, name)[i, j, k]
+@inline concentration(i, j, k, fields, ::Val{name}, ::ZeroConsistency) where name = max(0, @inbounds getproperty(fields, name)[i, j, k])
+@inline concentration(i, j, k, fields, ::Nothing, zero_consistency) = 0
 
 @inline is_zero(::Val, concentration) = concentration == 0
 @inline is_zero(::Nothing, concentration) = false
@@ -516,8 +524,7 @@ end
 
 # (C, Chl, P, Fe, Si, CaCO₃), zero for the tracers the autotroph does not have
 @inline function biomass(i, j, k, a::Autotroph, p, fields)
-    tracers = local_tracers(p.zero_consistency, fields)
-    B = map(name -> concentration(i, j, k, tracers, name), values(a.tracers))
+    B = map(name -> concentration(i, j, k, fields, name, p.zero_consistency), values(a.tracers))
 
     return absent_as_zero(p.zero_consistency, NamedTuple{keys(a.tracers)}(B), a)
 end
@@ -553,10 +560,9 @@ end
     Feₜ = p.iron_quota_threshold * a.nutrient_half_saturations.Fe
     Siₜ = p.silicon_quota_threshold * a.nutrient_half_saturations.Si
 
-    Q₀   = p.silicon_quota
-    Qmax = p.maximum_silicon_quota
-
-    Q = ifelse(Fe == 0, Qmax, ifelse((Fe < Feₜ) & (Si > Siₜ), min(Q₀ * Feₜ / Fe, Qmax), Q₀))
+    Q₀ = p.silicon_quota
+    Q = ifelse(Fe == 0, p.maximum_silicon_quota,
+               ifelse((Fe < Feₜ) & (Si > Siₜ), min(Q₀ * Feₜ / Fe, p.maximum_silicon_quota), Q₀))
 
     return ifelse(Si < Siₜ, max(Q * Si / Siₜ, p.minimum_silicon_quota), Q)
 end
@@ -577,7 +583,7 @@ end
 # tracers, its uptake of each nutrient and the fixed nitrogen it excretes
 @inline function growth(i, j, k, grid, a::Autotroph, bgc, fields, auxiliary_fields)
     p = bgc.plankton
-    tracers = local_tracers(p.zero_consistency, fields)
+    tracers = nutrient_fields(p.zero_consistency, fields, bgc.nutrients.silicate)
     kₙ = a.nutrient_half_saturations
 
     B = biomass(i, j, k, a, p, fields)
@@ -659,7 +665,7 @@ end
 end
 
 @inline active_biomass(i, j, k, grid, z::Heterotroph, p, fields) =
-    max(concentration(i, j, k, local_tracers(p.zero_consistency, fields), z.tracers.C) -
+    max(concentration(i, j, k, fields, z.tracers.C, p.zero_consistency) -
         loss_threshold_fraction(i, j, k, grid, p.zooplankton_loss_threshold_depths) * z.loss_threshold, 0)
 
 @inline is_prey(member, relationship) = any(prey -> prey === member.tracers.C, relationship.prey)
@@ -672,7 +678,7 @@ end
         ifelse(is_prey(member, relationship), B, zero(B))
     end)
 
-    Z = concentration(i, j, k, local_tracers(p.zero_consistency, fields), predator.tracers.C)
+    Z = concentration(i, j, k, fields, predator.tracers.C, p.zero_consistency)
     K = relationship.grazing_half_saturation
     Tf = temperature_limitation(p.temperature_coefficient, i, j, k, fields, p.reference_temperature)
 
@@ -745,8 +751,8 @@ end
     remaining_phosphorus = total * Q.P - grazed.zooplankton * p.zooplankton_phosphorus_ratio - POC * Q.P
     dissolved_phosphorus = max(remaining_phosphorus, 0)
 
-    fˢⁱ = p.grazed_silicon_dissolution
-    fᶜᵃ = p.grazed_calcium_carbonate_dissolution
+    silicon_dissolution = p.grazed_silicon_dissolution
+    calcium_carbonate_dissolution = p.grazed_calcium_carbonate_dissolution
 
     return (; total, POC, DOC, DIC,
             POP = POC * Q.P + min(remaining_phosphorus, 0),
@@ -754,10 +760,10 @@ end
             PO₄ = (1 - p.dissolved_organic_phosphorus_fraction) * dissolved_phosphorus,
             PFe = Q.Fe * POC,
             Fe = Q.Fe * (DIC + DOC) + grazed.zooplankton * (Q.Fe - p.zooplankton_iron_ratio),
-            PSi = Q.Si * ((1 - fˢⁱ) * grazed.total + aggregation + a.particulate_loss_fraction * mortality),
-            Si = Q.Si * (fˢⁱ * grazed.total + (1 - a.particulate_loss_fraction) * mortality),
-            sinking_CaCO₃ = Q.CaCO₃ * ((1 - fᶜᵃ) * grazed.total + mortality + aggregation),
-            dissolved_CaCO₃ = Q.CaCO₃ * fᶜᵃ * grazed.total)
+            PSi = Q.Si * ((1 - silicon_dissolution) * grazed.total + aggregation + a.particulate_loss_fraction * mortality),
+            Si = Q.Si * (silicon_dissolution * grazed.total + (1 - a.particulate_loss_fraction) * mortality),
+            sinking_CaCO₃ = Q.CaCO₃ * ((1 - calcium_carbonate_dissolution) * grazed.total + mortality + aggregation),
+            dissolved_CaCO₃ = Q.CaCO₃ * calcium_carbonate_dissolution * grazed.total)
 end
 
 # the carbon `predator` keeps of what it grazes, and the fraction of its losses which goes to sinking particles
@@ -837,7 +843,7 @@ end
 
 @inline particulate_iron_production(i, j, k, grid, p::ManyPhytoZoo, bgc::NPD, fields, auxiliary_fields) = total_losses(i, j, k, grid, p, fields).PFe
 
-# the particulate iron too, since the iron nutrient takes `particulate_iron_production` from the dissolved iron
+# all the iron lost, dissolved and particulate
 @inline function inorganic_iron_waste(i, j, k, grid, p::ManyPhytoZoo, bgc, fields, auxiliary_fields)
     lost = total_losses(i, j, k, grid, p, fields)
 
