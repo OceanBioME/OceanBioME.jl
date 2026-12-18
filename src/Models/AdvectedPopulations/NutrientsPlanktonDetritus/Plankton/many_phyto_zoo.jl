@@ -627,7 +627,11 @@ end
     nitrogen = photosynthesis * p.nitrogen_ratio
     nitrate  = ifelse(VN > 0, NO₃ / (1 + NO₃ + NH₄) / VN * nitrogen, zero(nitrogen))
     ammonium = ifelse(VN > 0, NH₄ / (1 + NO₃ + NH₄) / VN * nitrogen, zero(nitrogen))
-    excreted_nitrogen = ifelse(a.nitrogen_fixer, (p.nitrogen_fixation_ratio - 1) * nitrogen, zero(nitrogen))
+
+    # a nitrogen fixer takes `r` times the nitrogen it needs, fixing what it does not take up and excreting the excess
+    r = ifelse(a.nitrogen_fixer, p.nitrogen_fixation_ratio, one(nitrogen))
+    excreted_nitrogen = (r - 1) * nitrogen
+    dinitrogen_carbon = ifelse(a.nitrogen_fixer, photosynthesis - (nitrate + ammonium) / (r * p.nitrogen_ratio), zero(nitrogen))
 
     phosphorus = photosynthesis * min(p.phosphorus_quota_slope * PO₄ + p.phosphorus_quota_intercept, p.maximum_phosphorus_quota)
     phosphate  = ifelse(VP > 0, PO₄ / kₙ.PO₄ / (1 + PO₄ / kₙ.PO₄ + DOP) / VP * phosphorus, zero(phosphorus))
@@ -642,7 +646,8 @@ end
             Fe = photosynthesis * iron_quota,
             Si = photosynthesis * silicon_growth_quota(a.tracers.Si, i, j, k, a, p, tracers),
             CaCO₃ = calcification(a.calcification, photosynthesis, L, T, B.C),
-            NO₃ = nitrate, NH₄ = ammonium, PO₄ = phosphate, DOP = dissolved_organic_phosphorus, excreted_nitrogen)
+            NO₃ = nitrate, NH₄ = ammonium, PO₄ = phosphate, DOP = dissolved_organic_phosphorus, excreted_nitrogen,
+            nitrate_photosynthesis = nitrate / r, dinitrogen_carbon)
 end
 
 #####
@@ -818,6 +823,12 @@ end
 @inline nutrient_uptake(i, j, k, grid, ::Val{:PO₄}, p::ManyPhytoZoo, bgc, fields, auxiliary_fields) = total_growth(i, j, k, grid, p, bgc, fields, auxiliary_fields).PO₄
 @inline nutrient_uptake(i, j, k, grid, ::Val{:Fe},  p::ManyPhytoZoo, bgc, fields, auxiliary_fields) = total_growth(i, j, k, grid, p, bgc, fields, auxiliary_fields).Fe
 @inline nutrient_uptake(i, j, k, grid, ::Val{:Si},  p::ManyPhytoZoo, bgc, fields, auxiliary_fields) = total_growth(i, j, k, grid, p, bgc, fields, auxiliary_fields).Si
+
+@inline nitrate_photosynthesis(i, j, k, grid, p::ManyPhytoZoo, bgc, fields, auxiliary_fields) =
+    total_growth(i, j, k, grid, p, bgc, fields, auxiliary_fields).nitrate_photosynthesis
+
+@inline dinitrogen_fixation_carbon(i, j, k, grid, p::ManyPhytoZoo, bgc, fields, auxiliary_fields) =
+    total_growth(i, j, k, grid, p, bgc, fields, auxiliary_fields).dinitrogen_carbon
 
 # with MARBL's `DOP_loss_P_bal`, the phosphorus taken where the particulate phosphorus production would be negative
 @inline nutrient_uptake(i, j, k, grid, ::Val{:DOP}, p::ManyPhytoZoo, bgc, fields, auxiliary_fields) =

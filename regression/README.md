@@ -40,10 +40,12 @@ quantity, writes it to `--output`, and exits non-zero if any relative difference
 
 - `tendencies`: a `NutrientsPlanktonDetritus` model of each column with `ManyPhytoZoo` plankton set up as the
   case's plankton (the general sets are in `tendencies.jl`), `MultiElementRefractoryDissolvedParticulate` detritus,
-  `ImplicitCalciumCarbonate` and MARBL's state, light and dust, against MARBL's `J_<tracer>`; the relative difference
-  is only measured where `J` exceeds 1e-9 of its largest magnitude in the column. The plankton and the semi-labile
-  dissolved organic matter are held to the tolerance, except in `general5`, whose coccolithophores (`cocco`) need
-  traits `ManyPhytoZoo` does not have, so that only its other plankton are; the other tracers are reported. Not for
-  `cesm2.1+cocco`.
+  MARBL's iron, ligand, oxygen and nitrogen redox, `ImplicitCalciumCarbonate`, and MARBL's state, light, dust and
+  `o2_consumption_scalef`, with the iron of the dissolving dust and `iron_sed_flux` added as a forcing on `Fe`, against
+  MARBL's `J_<tracer>`, separately above the floor cell and in it; the relative difference is only measured where `J`
+  exceeds 1e-9 of its largest magnitude in the column. The plankton and the semi-labile dissolved organic matter are
+  held to the tolerance in every cell, and the other tracers above the floor cell only, since MARBL's sediments act
+  in the floor cell. `general5`'s coccolithophores (`cocco`) need traits `ManyPhytoZoo` does not have, so there only
+  its other plankton, and `SiO3` above the floor cell, are. Not for `cesm2.1+cocco`.
 
 `test/test_MARBL_regression.jl` runs the `cesm2.1` carbonate, light and tendency checks as part of the test suite.

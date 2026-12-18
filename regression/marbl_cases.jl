@@ -57,14 +57,14 @@ set_from_marbl!(field, values, column) =
     set!(field, reshape(bottom_up(values, column, size(field, 3)), 1, 1, :))
 
 """
-    marbl_difference(field, values, column; threshold = 0)
+    marbl_difference(field, values, column; threshold = 0, cells = :)
 
-The largest absolute difference between `field` and MARBL's `values` in `column`, and the largest
-relative difference where the magnitude of `values` exceeds `threshold`.
+The largest absolute difference between `field` and MARBL's `values` in the `cells` (counted up from the
+bottom) of `column`, and the largest relative difference where the magnitude of `values` exceeds `threshold`.
 """
-function marbl_difference(field, values, column; threshold = 0)
-    computed = on_architecture(CPU(), interior(field))[1, 1, :]
-    expected = bottom_up(values, column, length(computed))
+function marbl_difference(field, values, column; threshold = 0, cells = :)
+    computed = on_architecture(CPU(), interior(field))[1, 1, :][cells]
+    expected = bottom_up(values, column, size(field, 3))[cells]
     difference = abs.(computed .- expected)
     measured = abs.(expected) .> threshold
 
