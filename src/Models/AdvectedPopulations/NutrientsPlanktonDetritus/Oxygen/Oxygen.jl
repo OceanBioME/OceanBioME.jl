@@ -2,7 +2,12 @@ module OxygenModels
 
 export Oxygen
 
+using Adapt: Adapt, adapt
+using Oceananigans.Fields: ConstantField, OneField
+using Oceananigans.Units: days
+
 using ..NutrientsPlanktonDetritusModels:
+    NutrientsPlanktonDetritusModels,
     NutrientsPlanktonDetritus,
     inorganic_nitrogen_waste
 
@@ -10,14 +15,11 @@ using ..NutrientsPlanktonDetritusModels.NutrientsModels:
     Nutrients,
     NitrateAmmonia,
     nutrient_uptake,
-    nitrification,
-    SingleTracerNutrient
+    nitrification
 
 using ..NutrientsPlanktonDetritusModels.InorganicCarbonModels:
     primary_production,
     inorganic_carbon_waste
-
-using ..NutrientsPlanktonDetritusModels.DetritusModels: CarbonNitrogenDissolvedParticulate
 
 import Base: summary, show
 
@@ -33,113 +35,185 @@ import ..NutrientsPlanktonDetritusModels:
     Oxygen([FT = Float64;]
            production_oxygen_carbon_ratio = 131/122,
            nitrification_oxygen_carbon_ratio = 31/122,
-           low_oxygen_limit = nothing)
+           nitrification_oxygen_nitrogen_ratio = nothing,
+           low_oxygen_limit = nothing,
+           low_oxygen_width = low_oxygen_limit,
+           limit_nitrification_oxygen = false,
+           oxygen_consumption_scale_factor = OneField(),
+           denitrification_carbon_nitrogen_ratio = nothing,
+           nitrate_depletion_timescale = 10days)
 
 An optional oxygen component for the `oxygen` slot of any [`NutrientsPlanktonDetritus`](@ref) model
 (including the [`LOBSTER`](@ref), [`NPZD`](@ref), and [`ImplicitBiology`](@ref)
 presets). It adds one tracer, oxygen (`O₂`), which is produced by photosynthesis and consumed by
 remineralisation of organic waste and by nitrification.
 
+With nitrate and ammonium nutrients ([`NitrateAmmonia`](@ref)) the production is
+`production_oxygen_carbon_ratio` times the primary production plus the O₂ of nitrification for the nitrate taken
+up, and the consumption is `production_oxygen_carbon_ratio` times the carbon remineralised by the plankton and the
+detritus plus the O₂ of nitrification. With any other nutrients the nitrogen taken up is counted as nitrate and
+the nitrogen remineralised is nitrified at once.
+
 Oxygen concentration is only one-way coupled to the rest of the biogeochemistry and *does not* affect
-any other groups (e.g. low oxygen does *not* reduce zooplankton growth). To capture such an effect a
-different `plankton` component would be needed.
+any other groups (e.g. low oxygen does *not* reduce zooplankton growth), except through denitrification. To
+capture such an effect a different `plankton` component would be needed.
 
 Keyword Arguments
 =================
 
-- `production_oxygen_carbon_ratio`: moles of O₂ produced per mole of carbon fixed (mol O₂ / mol C)
-- `nitrification_oxygen_carbon_ratio`: moles of O₂ consumed per mole of carbon during nitrification
-  (mol O₂ / mol C)
+- `production_oxygen_carbon_ratio`: moles of O₂ produced per mole of carbon fixed (mol O₂ / mol C; MARBL's
+  `1 / parm_Remin_D_C_O2` is 138/117)
+- `nitrification_oxygen_carbon_ratio`: moles of O₂ consumed by nitrification per mole of carbon at the plankton's
+  carbon to nitrogen ratio (mol O₂ / mol C)
+- `nitrification_oxygen_nitrogen_ratio`: moles of O₂ consumed per mole of nitrogen nitrified (mol O₂ / mol N),
+  which replaces `nitrification_oxygen_carbon_ratio` when given (MARBL's is 2)
 - `low_oxygen_limit`: a positive O₂ concentration (mmol O₂ / m³) at and below which the remineralisation of
-  organic waste takes no O₂, the fraction of its demand taken rising linearly to all of it at twice the limit
-  (see [`oxygen_consumption_fraction`](@ref)), or `nothing` (the default) for no limit. The remineralisation
-  itself is not changed. With nitrate and ammonium nutrients ([`NitrateAmmonia`](@ref)) the O₂ taken by
-  nitrification is not reduced, so there the O₂ can still fall below the limit. With a limit of 5 the ramp is
-  MARBL's (`parm_o2_min = parm_o2_min_delta = 5`)
+  organic waste takes no O₂, the fraction of its demand taken rising linearly to all of it at
+  `low_oxygen_limit + low_oxygen_width` (see [`oxygen_consumption_fraction`](@ref)), or `nothing` (the default)
+  for no limit. The remineralisation itself is not changed (MARBL's `parm_o2_min` is 5)
+- `low_oxygen_width`: the range of O₂ concentration (mmol O₂ / m³) above `low_oxygen_limit` over which the
+  fraction rises (MARBL's `parm_o2_min_delta` is 5)
+- `limit_nitrification_oxygen`: whether the O₂ taken by the nitrification of [`NitrateAmmonia`](@ref) is reduced
+  by the same fraction, as in MARBL. Otherwise the O₂ can fall below the limit there
+- `oxygen_consumption_scale_factor`: a number or a field which multiplies the consumption (MARBL's
+  `o2_consumption_scalef`)
+- `denitrification_carbon_nitrogen_ratio`: moles of carbon remineralised by the detritus per mole of nitrate
+  denitrified (mol C / mol N; MARBL's `denitrif_C_N` is 117/136), or `nothing` (the default) for no
+  denitrification. The fraction of the detritus' carbon remineralisation which takes no O₂ takes nitrate
+  instead, which is lost, so it needs a `low_oxygen_limit` and [`NitrateAmmonia`](@ref) nutrients
+- `nitrate_depletion_timescale`: the denitrification is no more than the nitrate over this time (s; MARBL's is 10 days)
 """
-struct Oxygen{FT, L}
-       production_oxygen_carbon_ratio :: FT
-    nitrification_oxygen_carbon_ratio :: FT
-                     low_oxygen_limit :: L
+struct Oxygen{FT, C, N, L, S, D}
+           production_oxygen_carbon_ratio :: FT
+        nitrification_oxygen_carbon_ratio :: C
+      nitrification_oxygen_nitrogen_ratio :: N
+                         low_oxygen_limit :: L
+                         low_oxygen_width :: L
+               limit_nitrification_oxygen :: Bool
+          oxygen_consumption_scale_factor :: S
+    denitrification_carbon_nitrogen_ratio :: D
+              nitrate_depletion_timescale :: FT
 end
 
 function Oxygen(FT::DataType = Float64;
-                production_oxygen_carbon_ratio = 131/122,    # mol O₂ / mol C
-                nitrification_oxygen_carbon_ratio = 31/122,  # mol O₂ / mol C
-                low_oxygen_limit = nothing)                  # mmol O₂ / m³
+                production_oxygen_carbon_ratio = 131/122,        # mol O₂ / mol C
+                nitrification_oxygen_nitrogen_ratio = nothing,   # mol O₂ / mol N
+                nitrification_oxygen_carbon_ratio = isnothing(nitrification_oxygen_nitrogen_ratio) ? 31/122 : nothing, # mol O₂ / mol C
+                low_oxygen_limit = nothing,                      # mmol O₂ / m³
+                low_oxygen_width = low_oxygen_limit,             # mmol O₂ / m³
+                limit_nitrification_oxygen = false,
+                oxygen_consumption_scale_factor = OneField(),
+                denitrification_carbon_nitrogen_ratio = nothing, # mol C / mol N
+                nitrate_depletion_timescale = 10days)            # s
 
     isnothing(low_oxygen_limit) || low_oxygen_limit > 0 ||
         throw(ArgumentError("`low_oxygen_limit` must be positive or `nothing`, but it is $low_oxygen_limit"))
 
+    scale_factor = oxygen_consumption_scale_factor isa Number ? ConstantField(convert(FT, oxygen_consumption_scale_factor)) :
+                                                                 oxygen_consumption_scale_factor
+
     return Oxygen(convert(FT, production_oxygen_carbon_ratio),
-                  convert(FT, nitrification_oxygen_carbon_ratio),
-                  isnothing(low_oxygen_limit) ? nothing : convert(FT, low_oxygen_limit))
+                  convert(Union{Nothing, FT}, nitrification_oxygen_carbon_ratio),
+                  convert(Union{Nothing, FT}, nitrification_oxygen_nitrogen_ratio),
+                  convert(Union{Nothing, FT}, low_oxygen_limit),
+                  convert(Union{Nothing, FT}, low_oxygen_width),
+                  limit_nitrification_oxygen,
+                  scale_factor,
+                  convert(Union{Nothing, FT}, denitrification_carbon_nitrogen_ratio),
+                  convert(FT, nitrate_depletion_timescale))
 end
 
+Adapt.adapt_structure(to, oxygen::Oxygen) =
+    Oxygen(oxygen.production_oxygen_carbon_ratio,
+           oxygen.nitrification_oxygen_carbon_ratio,
+           oxygen.nitrification_oxygen_nitrogen_ratio,
+           oxygen.low_oxygen_limit,
+           oxygen.low_oxygen_width,
+           oxygen.limit_nitrification_oxygen,
+           adapt(to, oxygen.oxygen_consumption_scale_factor),
+           oxygen.denitrification_carbon_nitrogen_ratio,
+           oxygen.nitrate_depletion_timescale)
+
+Base.summary(::Oxygen{FT}) where FT = "Oxygen{$FT} (:O₂,)"
+
 """
-    oxygen_consumption_fraction(limit, O₂)
+    oxygen_consumption_fraction(limit, O₂, width = limit)
 
 The fraction of the remineralisation's oxygen demand which is taken from the O₂: none at and below `limit`,
-all of it at and above twice `limit`, linear between; all of it everywhere when `limit` is `nothing`.
+all of it at and above `limit + width`, linear between; all of it everywhere when `limit` is `nothing`.
 """
-@inline oxygen_consumption_fraction(::Nothing, O₂) = 1
-@inline oxygen_consumption_fraction(limit, O₂) = clamp((O₂ - limit) / limit, 0, 1)
+@inline oxygen_consumption_fraction(::Nothing, O₂, width = nothing) = 1
+@inline oxygen_consumption_fraction(limit, O₂, width = limit) = clamp((O₂ - limit) / width, 0, 1)
+
+# mol O₂ per mol N nitrified, from the carbon per nitrogen (mol C / mol N) when it is given per carbon
+@inline nitrification_oxygen_nitrogen_ratio(oxygen, carbon_nitrogen_ratio) = oxygen.nitrification_oxygen_nitrogen_ratio
+@inline nitrification_oxygen_nitrogen_ratio(oxygen::Oxygen{<:Any, <:Any, Nothing}, carbon_nitrogen_ratio) =
+    oxygen.nitrification_oxygen_carbon_ratio * carbon_nitrogen_ratio
 
 required_biogeochemical_tracers(::Oxygen) = (:O₂, )
 required_biogeochemical_auxiliary_fields(::Oxygen) = tuple()
 
+const DenitrifyingOxygen = Oxygen{<:Any, <:Any, <:Any, <:Any, <:Any, <:Number}
+
 const OxygenNPD{FT, NUT} = NutrientsPlanktonDetritus{FT, <:Any, <:Any, <:Any, <:Any, <:Oxygen}
 
-# since we're assuming that nitrogen is nitrate (maybe erroneously), then it has to be denitrified before production/after remin
 @inline function (bgc::OxygenNPD)(i, j, k, grid, ::Val{:O₂}, clock, fields, auxiliary_fields)
-    rP = bgc.oxygen.production_oxygen_carbon_ratio
-    rN = bgc.oxygen.nitrification_oxygen_carbon_ratio
+    oxygen = bgc.oxygen
+
+    carbon_nitrogen_ratio = carbon_ratio(i, j, k, grid, bgc.plankton, bgc, fields) / nitrogen_ratio(i, j, k, grid, bgc.plankton, bgc, fields)
+
+    rP = oxygen.production_oxygen_carbon_ratio
+    rN = nitrification_oxygen_nitrogen_ratio(oxygen, carbon_nitrogen_ratio)
 
     O₂ = @inbounds fields.O₂[i, j, k]
-    consumed_fraction = oxygen_consumption_fraction(bgc.oxygen.low_oxygen_limit, O₂)
+    consumed_fraction = oxygen_consumption_fraction(oxygen.low_oxygen_limit, O₂, oxygen.low_oxygen_width)
+    scale_factor = @inbounds oxygen.oxygen_consumption_scale_factor[i, j, k]
 
-    return (rP + rN) * (
-        primary_production(i, j, k, grid,bgc.plankton, bgc, fields, auxiliary_fields)
-      - consumed_fraction * inorganic_carbon_waste(i, j, k, grid,bgc.plankton, bgc, fields, auxiliary_fields)
-      - consumed_fraction * inorganic_carbon_waste(i, j, k, grid,bgc.detritus, bgc, fields, auxiliary_fields)
-    )
+    production = rP * primary_production(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields) +
+                 rN * nutrient_uptake(i, j, k, grid, Val(:N), bgc.plankton, bgc, fields, auxiliary_fields)
+
+    remineralised_carbon = inorganic_carbon_waste(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields) +
+                           inorganic_carbon_waste(i, j, k, grid, bgc.detritus, bgc, fields, auxiliary_fields)
+
+    remineralised_nitrogen = inorganic_nitrogen_waste(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields) +
+                             inorganic_nitrogen_waste(i, j, k, grid, bgc.detritus, bgc, fields, auxiliary_fields)
+
+    return production - scale_factor * consumed_fraction * (rP * remineralised_carbon + rN * remineralised_nitrogen)
 end
 
+# MARBL's oxygen in `compute_local_tendencies` (marbl_interior_tendency_mod.F90, cesm2.2)
 @inline function (bgc::OxygenNPD{<:Any, <:Nutrients{<:NitrateAmmonia}})(i, j, k, grid, ::Val{:O₂}, clock, fields, auxiliary_fields)
-    rC = carbon_ratio(i, j, k, grid,bgc.plankton, bgc,fields) / nitrogen_ratio(i, j, k, grid,bgc.plankton, bgc,fields)
+    oxygen = bgc.oxygen
 
-    rP = bgc.oxygen.production_oxygen_carbon_ratio
-    rN = bgc.oxygen.nitrification_oxygen_carbon_ratio
-
-    # PP from NO₃ - nitrification etc.
-    net_nitrate_production = bgc(i, j, k, grid, Val(:NO₃), clock, fields, auxiliary_fields)
+    rP = oxygen.production_oxygen_carbon_ratio
+    rN = nitrification_oxygen_nitrogen_ratio(oxygen, carbon_ratio(i, j, k, grid, bgc.plankton, bgc, fields) / nitrogen_ratio(i, j, k, grid, bgc.plankton, bgc, fields))
 
     O₂ = @inbounds fields.O₂[i, j, k]
-    consumed_fraction = oxygen_consumption_fraction(bgc.oxygen.low_oxygen_limit, O₂)
+    consumed_fraction = oxygen_consumption_fraction(oxygen.low_oxygen_limit, O₂, oxygen.low_oxygen_width)
+    nitrification_fraction = ifelse(oxygen.limit_nitrification_oxygen, consumed_fraction, one(consumed_fraction))
+    scale_factor = @inbounds oxygen.oxygen_consumption_scale_factor[i, j, k]
 
-    return (
-        rP * primary_production(i, j, k, grid,bgc.plankton, bgc, fields, auxiliary_fields)
-      - rN * rC * net_nitrate_production
-      - consumed_fraction * rP * inorganic_carbon_waste(i, j, k, grid,bgc.plankton, bgc, fields, auxiliary_fields)
-      - consumed_fraction * rP * inorganic_carbon_waste(i, j, k, grid,bgc.detritus, bgc, fields, auxiliary_fields)
-    )
+    production = rP * primary_production(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields) +
+                 rN * nutrient_uptake(i, j, k, grid, Val(:NO₃), bgc.plankton, bgc, fields, auxiliary_fields)
+
+    remineralised_carbon = inorganic_carbon_waste(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields) +
+                           inorganic_carbon_waste(i, j, k, grid, bgc.detritus, bgc, fields, auxiliary_fields)
+
+    consumption = consumed_fraction * rP * remineralised_carbon +
+                  nitrification_fraction * rN * nitrification(i, j, k, grid, bgc.nutrients.nitrogen, fields, auxiliary_fields)
+
+    return production - scale_factor * consumption
 end
 
-const OxygenCNDP{FT} = NutrientsPlanktonDetritus{FT, <:Nutrients{<:SingleTracerNutrient}, <:Any, <:CarbonNitrogenDissolvedParticulate, <:Any, <:Oxygen}
+# MARBL's `compute_denitrif` (marbl_interior_tendency_mod.F90, cesm2.2) without its sediment
+@inline function NutrientsPlanktonDetritusModels.denitrification(i, j, k, grid, oxygen::DenitrifyingOxygen, bgc, fields, auxiliary_fields)
+    O₂  = @inbounds fields.O₂[i, j, k]
+    NO₃ = @inbounds fields.NO₃[i, j, k]
 
-# we will have to think how to generalise this in the future for variable redfield planktons
-@inline function (bgc::OxygenCNDP)(i, j, k, grid, ::Val{:O₂}, clock, fields, auxiliary_fields)
-    rP = bgc.oxygen.production_oxygen_carbon_ratio
-    rN = bgc.oxygen.nitrification_oxygen_carbon_ratio
+    anoxic_fraction = 1 - oxygen_consumption_fraction(oxygen.low_oxygen_limit, O₂, oxygen.low_oxygen_width)
+    remineralised_carbon = inorganic_carbon_waste(i, j, k, grid, bgc.detritus, bgc, fields, auxiliary_fields)
 
-    O₂ = @inbounds fields.O₂[i, j, k]
-    consumed_fraction = oxygen_consumption_fraction(bgc.oxygen.low_oxygen_limit, O₂)
-
-    return (
-        (rP + rN) * (primary_production(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields)
-                     - consumed_fraction * inorganic_carbon_waste(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields))
-        - consumed_fraction * rP * inorganic_carbon_waste(i, j, k, grid,bgc.detritus, bgc, fields, auxiliary_fields)
-        - consumed_fraction * rN * inorganic_nitrogen_waste(i, j, k, grid,bgc.detritus, bgc, fields, auxiliary_fields) * carbon_ratio(i, j, k, grid,bgc.plankton, bgc,fields) / nitrogen_ratio(i, j, k, grid,bgc.plankton, bgc,fields)
-    )
+    return min(anoxic_fraction * remineralised_carbon / oxygen.denitrification_carbon_nitrogen_ratio,
+               max(0, NO₃) / oxygen.nitrate_depletion_timescale)
 end
 end

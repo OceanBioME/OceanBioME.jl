@@ -41,6 +41,9 @@ function nutrient_uptake end
 @inline gross_iron_uptake(i, j, k, grid, plankton, bgc, fields, auxiliary_fields) =
     nutrient_uptake(i, j, k, grid, Val(:Fe), plankton, bgc, fields, auxiliary_fields)
 
+# the nitrate lost to denitrification (mmol N m⁻³ s⁻¹)
+@inline denitrification(i, j, k, grid, oxygen, bgc, fields, auxiliary_fields) = 0
+
 # the remineralisation of the sinking particulate organic matter (the plankton's units per second)
 function particulate_remineralisation end
 

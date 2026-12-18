@@ -25,7 +25,8 @@ using ..NutrientsPlanktonDetritusModels:
     sinks_implicitly,
     particulate_iron_production,
     gross_iron_uptake,
-    particulate_remineralisation
+    particulate_remineralisation,
+    denitrification
 
 using Oceananigans.Operators: Δzᶜᶜᶜ
 
