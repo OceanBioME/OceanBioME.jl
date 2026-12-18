@@ -1,4 +1,5 @@
 using Oceananigans.Operators: Δzᶜᶜᶜ
+using OceanBioME.Light: subcolumn_values, subcolumn_average
 
 using ..NutrientsPlanktonDetritusModels:
     dissolved_phosphate_waste,
@@ -24,6 +25,8 @@ surface cell the refractory pools are also photodegraded, at
 
 where `PAR⁰` (W/m²) is the `PAR` at the top face of the cell, so the model's light attenuation must record `PAR`
 at the cell faces (e.g. `SingleBandPhotosyntheticallyActiveRadiation(grid, surface_PAR; interface_field = ZFaceField(grid))`).
+When the light is split between sub-columns (a [`SubcolumnPAR`](@ref)) both the light or dark rate and the
+photodegradation are averaged over the sub-columns, weighted by their area fractions, as in MARBL.
 
 With `implicit_sinking = true` the particulate classes are not tracers: the solid waste is sunk and
 remineralised down each column by an [`ImplicitSinking`](@ref).
@@ -129,19 +132,21 @@ required_biogeochemical_auxiliary_fields(::MultiElementRefractoryDissolvedPartic
 
 # MARBL's `compute_dissolved_organic_matter` (marbl_interior_tendency_mod.F90)
 @inline function semi_labile_remineralisation(i, j, k, detritus, element, DOM, auxiliary_fields)
-    PAR = @inbounds auxiliary_fields.PAR[i, j, k]
+    PAR = subcolumn_values(auxiliary_fields.PAR, i, j, k)
 
     light = getproperty(detritus.semi_labile_light_remineralisation_rates, element)
     dark  = getproperty(detritus.semi_labile_dark_remineralisation_rates, element)
 
-    return @inbounds ifelse(PAR > 1, light, dark) * DOM[i, j, k]
+    rate = subcolumn_average(PAR -> ifelse(PAR > 1, light, dark), PAR)
+
+    return @inbounds rate * DOM[i, j, k]
 end
 
 @inline function refractory_remineralisation(i, j, k, grid, detritus, element, rDOM, auxiliary_fields)
-    PAR⁰ = @inbounds auxiliary_fields.PAR_interface[i, j, k + 1]
+    PAR⁰ = subcolumn_values(auxiliary_fields.PAR_interface, i, j, k + 1)
     Δz = Δzᶜᶜᶜ(i, j, k, grid)
 
-    photodegradation = detritus.photodegradation_rate * (4373 // 10000) * log(max(PAR⁰, 1)) * 10 / Δz
+    photodegradation = subcolumn_average(PAR⁰ -> detritus.photodegradation_rate * (4373 // 10000) * log(max(PAR⁰, 1)) * 10 / Δz, PAR⁰)
 
     rate = getproperty(detritus.refractory_remineralisation_rates, element) +
            ifelse(k == grid.Nz, photodegradation, zero(photodegradation))
