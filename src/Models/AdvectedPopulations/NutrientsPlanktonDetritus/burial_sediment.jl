@@ -115,9 +115,12 @@ julia> grid = RectilinearGrid(size = (1, 1, 10), extent = (1, 1, 1000));
 
 julia> BurialSediment(grid)
 BurialSediment
-├── Organic burial fraction: min(0.8, 0.013 + 0.53 F² / (7.0 mmol C m⁻² d⁻¹ + F)²)
+├── Organic burial fraction: min(0.8, c (0.013 + 0.53 F² / (7.0 mmol C m⁻² d⁻¹ + F)²)), c = 1.0 (C), 1.0 (P)
+├── Organic nitrogen burial: 1.0 of the nitrogen of the buried carbon
+├── Opal burial fraction: min(1.0, 1.0 × (0.2 or 0.04))
 ├── Calcium carbonate burial: 1.0 where Ω_calcite > 0.89
-└── Iron return fraction: 0.0
+├── Iron return fraction: 0.0
+└── Sedimentary denitrification coefficient: nothing
 ```
 """
 function BurialSediment(grid;
@@ -180,10 +183,14 @@ Base.summary(::BurialSediment) = "BurialSediment"
 
 function Base.show(io::IO, s::BurialSediment)
     msg = summary(s) * "\n"
-    msg *= "├── Organic burial fraction: min($(s.maximum_organic_burial_fraction[]), $(s.particulate_burial_intercept[]) + " *
-           "$(s.particulate_burial_coefficient[]) F² / ($(s.particulate_burial_half_saturation[] * day) mmol C m⁻² d⁻¹ + F)²)\n"
+    msg *= "├── Organic burial fraction: min($(s.maximum_organic_burial_fraction[]), c ($(s.particulate_burial_intercept[]) + " *
+           "$(s.particulate_burial_coefficient[]) F² / ($(s.particulate_burial_half_saturation[] * day) mmol C m⁻² d⁻¹ + F)²)), " *
+           "c = $(s.organic_carbon_burial_coefficient[]) (C), $(s.organic_phosphorus_burial_coefficient[]) (P)\n"
+    msg *= "├── Organic nitrogen burial: $(s.organic_nitrogen_burial_coefficient[]) of the nitrogen of the buried carbon\n"
+    msg *= "├── Opal burial fraction: min($(s.maximum_silica_burial_fraction[]), $(s.silica_burial_coefficient[]) × (0.2 or 0.04))\n"
     msg *= "├── Calcium carbonate burial: $(s.saturated_calcite_burial_fraction[]) where Ω_calcite > $(s.calcite_saturation_threshold[])\n"
-    msg *= "└── Iron return fraction: $(s.iron_return_fraction[])"
+    msg *= "├── Iron return fraction: $(s.iron_return_fraction[])\n"
+    msg *= "└── Sedimentary denitrification coefficient: $(s.sedimentary_denitrification_coefficient[])"
 
     print(io, msg)
 
@@ -314,6 +321,14 @@ end
 
     return iron_carbon_ratio * organic_carbon_burial(i, j, k, grid, sediment, bgc, fields, floor_fluxes) +
            @inbounds floor_fluxes.particulate_iron[i, j, 1]
+end
+
+@inline iron_burial(i, j, k, grid, sediment, bgc::MultiElementNPD, fields, floor_fluxes) =
+    (1 - sediment.iron_return_fraction[]) * unremineralised_iron(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
+
+@inline function organic_nitrogen_floor_flux(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
+    kf = @inbounds sediment.floor_indices[i, j, 1]
+    return carried_nitrogen_ratio(i, j, kf, grid, bgc, fields) * @inbounds(floor_fluxes.organic_carbon[i, j, 1])
 end
 
 # lines 3101-3104 (mmol N m⁻² s⁻¹), before the nitrate available limits it
@@ -609,6 +624,14 @@ Return a `NamedTuple` of the fluxes of `model`'s [`BurialSediment`](@ref) on the
 - `CaCO₃_floor_flux` (mmol CaCO₃ m⁻² s⁻¹)
 - `CaCO₃_burial` (mmol CaCO₃ m⁻² s⁻¹) and the floor `Ω_calcite` of each replicate of the carbonate system,
   suffixed with the replicate's number where there is more than one
+
+With implicitly sinking [`MultiElementRefractoryDissolvedParticulate`](@ref) detritus the organic ones are instead:
+
+- `POC_floor_flux` and `POC_burial` (mmol C m⁻² s⁻¹), `PON_floor_flux` and `PON_burial` (mmol N m⁻² s⁻¹),
+  `POP_floor_flux` and `POP_burial` (mmol P m⁻² s⁻¹), and `PSi_floor_flux` and `PSi_burial` (mmol Si m⁻² s⁻¹)
+- `PFe_floor_flux` and `Fe_burial` (mmol Fe m⁻² s⁻¹), where the model has iron
+- `sedimentary_denitrification` (mmol N m⁻² s⁻¹) and `other_remineralisation` (mmol C m⁻² s⁻¹), where the sediment
+  has a `sedimentary_denitrification_coefficient`
 """
 function burial_diagnostics(model)
     sediment = model.biogeochemistry.sediment
@@ -621,10 +644,7 @@ function burial_diagnostics(model)
 
     floor_operation(func, args...) = KernelFunctionOperation{Center, Center, Nothing}(func, model.grid, sediment, args...)
 
-    organic = (organic_P_burial = floor_operation(organic_phosphorus_burial, npd, fields, floor_fluxes),
-               organic_P_floor_flux = floor_fluxes.organic_phosphorus)
-
-    iron = :Fe in keys(tracers) ? (; Fe_burial = floor_operation(iron_burial, npd, fields, floor_fluxes)) : NamedTuple()
+    burial_operation(func) = floor_operation(func, npd, fields, floor_fluxes)
 
     carbonates = map(replicate_suffixes(npd.inorganic_carbon)) do suffix
         DIC, Alk = tracers[Symbol(:DIC, suffix)], tracers[Symbol(:Alk, suffix)]
@@ -635,5 +655,35 @@ function burial_diagnostics(model)
         NamedTuple{(Symbol(:CaCO₃_burial, suffix), Symbol(:Ω_calcite, suffix))}((burial, Ω_calcite))
     end
 
-    return merge(organic, iron, (; CaCO₃_floor_flux = floor_fluxes.calcium_carbonate), carbonates...)
+    return merge(organic_diagnostics(npd, sediment, burial_operation, floor_fluxes, tracers),
+                 (; CaCO₃_floor_flux = floor_fluxes.calcium_carbonate), carbonates...)
+end
+
+function organic_diagnostics(npd, sediment, burial_operation, floor_fluxes, tracers)
+    organic = (organic_P_burial = burial_operation(organic_phosphorus_burial),
+               organic_P_floor_flux = floor_fluxes.organic_phosphorus)
+
+    iron = :Fe in keys(tracers) ? (; Fe_burial = burial_operation(iron_burial)) : NamedTuple()
+
+    return merge(organic, iron)
+end
+
+function organic_diagnostics(npd::MultiElementNPD, sediment, burial_operation, floor_fluxes, tracers)
+    organic = (POC_floor_flux = floor_fluxes.organic_carbon,
+               POC_burial = burial_operation(organic_carbon_burial),
+               PON_floor_flux = burial_operation(organic_nitrogen_floor_flux),
+               PON_burial = burial_operation(organic_nitrogen_burial),
+               POP_floor_flux = floor_fluxes.organic_phosphorus,
+               POP_burial = burial_operation(organic_phosphorus_burial),
+               PSi_floor_flux = floor_fluxes.silica,
+               PSi_burial = burial_operation(silica_burial))
+
+    iron = :Fe in keys(tracers) ? (PFe_floor_flux = floor_fluxes.particulate_iron, Fe_burial = burial_operation(iron_burial)) :
+                                  NamedTuple()
+
+    redox = isnothing(sediment.sedimentary_denitrification_coefficient[]) ? NamedTuple() :
+            (sedimentary_denitrification = burial_operation(sedimentary_denitrification),
+             other_remineralisation = burial_operation(other_remineralisation))
+
+    return merge(organic, iron, redox)
 end
