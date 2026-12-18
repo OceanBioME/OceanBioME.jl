@@ -71,10 +71,10 @@ The `Oxygen` component can be used to track dissolved oxygen.
 With [`NitrateAmmonia`](@ref) nutrients the oxygen evolves like
 
 ```math
-\frac{\partial O_2}{\partial t} = R_P \, PP + R_N U_{NO_3} - s \left[f R_P \left(C_{plankton} + C_{detritus}\right) + f_N R_N \, nitrification\right],
+\frac{\partial O_2}{\partial t} = R_P \, PP + R_N U_{NO_3} + (R_{fix} - R_P) \, C_{N_2} - s \left[f R_P \left(C_{plankton} + C_{detritus}\right) + f_N R_N \, nitrification\right],
 ```
 
-where ``PP`` is the primary production (in carbon), ``U_{NO_3}`` the nitrate taken up, ``C_{plankton}`` and ``C_{detritus}`` the carbon remineralised by the plankton and the detritus, ``R_P`` is `production_oxygen_carbon_ratio` and ``R_N`` is the O₂ taken per nitrogen nitrified: `nitrification_oxygen_nitrogen_ratio`, or when that is not given `nitrification_oxygen_carbon_ratio` times the plankton's carbon to nitrogen ratio. With other nutrients the nitrogen taken up is counted as nitrate and the nitrogen remineralised is nitrified at once. The other terms are options which are off by default:
+where ``PP`` is the primary production (in carbon), ``U_{NO_3}`` the nitrate taken up (for a plankton which fixes nitrogen, the nitrogen of the carbon it fixes with nitrate at its nitrogen to carbon ratio), ``C_{N_2}`` the carbon fixed with nitrogen from N₂ (zero unless the plankton fix nitrogen, as [`ManyPhytoZoo`](@ref)'s diazotrophs do), ``R_{fix}`` is `nitrogen_fixation_oxygen_carbon_ratio` (by default ``R_P``), ``C_{plankton}`` and ``C_{detritus}`` the carbon remineralised by the plankton and the detritus, ``R_P`` is `production_oxygen_carbon_ratio` and ``R_N`` is the O₂ taken per nitrogen nitrified: `nitrification_oxygen_nitrogen_ratio`, or when that is not given `nitrification_oxygen_carbon_ratio` times the plankton's carbon to nitrogen ratio. With other nutrients the nitrogen taken up is counted as nitrate and the nitrogen remineralised is nitrified at once. The other terms are options which are off by default:
 
 - `low_oxygen_limit` (``O_{min}``, mmol O₂/m³) and `low_oxygen_width` (``\Delta O``, by default equal to the limit) reduce the consumption where the oxygen is low: ``f = \min(\max((O_2 - O_{min}) / \Delta O, 0), 1)``. The remineralisation itself is not changed. With a width or denitrification and no limit the limit is zero, and with no width ``f`` is one above the limit and zero at and below it.
 - `limit_nitrification_oxygen = true` also reduces the oxygen taken by nitrification, ``f_N = f``; otherwise ``f_N = 1``.
@@ -92,6 +92,7 @@ using OceanBioME
 using Oceananigans.Units
 
 oxygen = Oxygen(; production_oxygen_carbon_ratio = 138 / 117,           # 1 / parm_Remin_D_C_O2
+                  nitrogen_fixation_oxygen_carbon_ratio = 150 / 117,    # 1 / parm_Red_D_C_O2_diaz
                   nitrification_oxygen_nitrogen_ratio = 2,
                   low_oxygen_limit = 5,                                 # parm_o2_min
                   low_oxygen_width = 5,                                 # parm_o2_min_delta
@@ -105,8 +106,6 @@ nitrogen = NitrateAmmonia(; nitrification_rate = 0.06 / day,           # parm_ka
 inorganic_carbon = CarbonateSystem(; nitrogen_only_alkalinity = true)
 nothing # hide
 ```
-
-MARBL's oxygen production by nitrogen fixers needs a plankton which fixes nitrogen and is not included.
 
 
 Users can over-ride the default parameters for any component by optionally passing in parameter values. Not all parameters need to be specified.  Any parameters that are not specified will be set to the default value.

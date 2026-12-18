@@ -58,6 +58,8 @@ import ..NutrientsPlanktonDetritusModels:
 
 import ..NutrientsPlanktonDetritusModels:
     component_tendency,
+    dinitrogen_fixation_carbon,
+    nitrate_photosynthesis,
     inorganic_waste,
     nutrient_uptake,
     particulate_iron_production,

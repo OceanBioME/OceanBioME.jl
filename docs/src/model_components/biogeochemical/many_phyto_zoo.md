@@ -59,13 +59,30 @@ plankton = ManyPhytoZoo(autotrophs = (sp = small_phytoplankton(), diat = diatoms
                                        zoo2 = Heterotroph(grazing = (Grazing(prey = :zoo, sigmoidal = true), ))))
 ```
 
+With MARBL's iron and ligand ([iron and ligand](@ref iron_and_ligand)) and oxygen, whose production by the diazotrophs is at their own ratio to the carbon they fix with nitrogen from N₂ (`nitrogen_fixation_oxygen_carbon_ratio`):
+
 ```@example many_phyto_zoo
+using Oceananigans.Units
+
+iron = SimpleIron(; scavenging = ParticleScavenging(), ligand_stability = 1e8,
+                    total_ligand = PrognosticLigand(; uptake_ratio = 0.2, photodegradation_rate = 4 / 365days,
+                                                      low_ligand_threshold = nothing, interface_light = true),
+                    sinking = ImplicitSinking(grid, (; PFe = ProportionalRemineralisation(:POC; desorption_rate = 1e-4, reference_ratio = 3e-6))))
+
+oxygen = Oxygen(; production_oxygen_carbon_ratio = 138 / 117, nitrogen_fixation_oxygen_carbon_ratio = 150 / 117,
+                  nitrification_oxygen_nitrogen_ratio = 2, low_oxygen_limit = 5, low_oxygen_width = 5,
+                  limit_nitrification_oxygen = true, denitrification_carbon_nitrogen_ratio = 117 / 136)
+
 biogeochemistry =
     NutrientsPlanktonDetritus(grid;
-                              nutrients = Nutrients(NitrateAmmonia(), OceanBioME.PO₄,
-                                                    SimpleIron(sinking = ImplicitSinking(grid, (; PFe = 100))), OceanBioME.Si),
-                              plankton,
+                              nutrients = Nutrients(NitrateAmmonia(nitrification_rate = 0.06 / day, nitrification_light_limit = 1),
+                                                    OceanBioME.PO₄, iron, OceanBioME.Si),
+                              plankton = ManyPhytoZoo(),
                               detritus = MultiElementRefractoryDissolvedParticulate(grid; implicit_sinking = true),
-                              inorganic_carbon = ImplicitCalciumCarbonate(grid; particulate_fraction = nothing, store_flux = true),
+                              inorganic_carbon = ImplicitCalciumCarbonate(grid; particulate_fraction = nothing, store_flux = true,
+                                                                                nitrogen_only_alkalinity = true),
+                              oxygen,
                               light_attenuation = SingleBandPhotosyntheticallyActiveRadiation(grid, 100; interface_field = ZFaceField(grid)))
 ```
+
+MARBL also releases iron from the dissolving dust and from the sediments (`fesedflux`); here they are left to a `Forcing` on `Fe` (as in `regression/tendencies.jl`).
