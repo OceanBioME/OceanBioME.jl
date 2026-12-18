@@ -9,7 +9,7 @@ The `NutrientsPlanktonDetritus` framework organises the biogeochemistry into fiv
 | Component | Keyword | Available types |
 |------|---------|-----------------|
 | Nutrients | `nutrients` | `Nutrients` (constructed with `NitrateAmmonia`, `N`, `PO₄`, `Fe`, or `Si` sub-components) |
-| Plankton | `plankton` | `Abiotic`, `ImplicitProductivity`, `PhytoZoo` |
+| Plankton | `plankton` | `Abiotic`, `ImplicitProductivity`, `PhytoZoo`, `ManyPhytoZoo` |
 | Detritus | `detritus` | `InstantRemineralisationDetritus`, `Detritus`, `DissolvedParticulate`, `CarbonNitrogenDissolvedParticulate`, `MultiElementRefractoryDissolvedParticulate` |
 | Inorganic Carbon | `inorganic_carbon` | `nothing` (default), `CarbonateSystem` |
 | Oxygen | `oxygen` | `nothing` (default), `Oxygen` |
