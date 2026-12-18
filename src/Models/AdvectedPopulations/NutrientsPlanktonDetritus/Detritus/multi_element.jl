@@ -78,7 +78,7 @@ Keyword Arguments
 - `opal_hard_organic_carbon_ratio`: the organic carbon carried per biogenic silica (mol C / mol Si; MARBL's
   `parm_hPOC_SiO2_ratio` of 0.01 g C / g SiO₂); only used with `implicit_sinking`
 - `dust_deposition`: the dust deposited at the surface (kg/m²/s), a number, a `Field`, a `FieldTimeSeries` or
-  anything `getbc` accepts, or `nothing` for no dust; only used with `implicit_sinking`
+  anything `getbc` accepts, or `nothing` for no dust; an `ArgumentError` unless `implicit_sinking`
 - `hard_dust_fraction`: the fraction of the dust deposited in the `hard_dust` class (MARBL's `dust%gamma`)
 - `dust_hard_organic_carbon_ratio`: the organic carbon the dust can protect (mmol C / kg; MARBL's
   `parm_hPOC_dust_ratio` of 0.01 g C / g)
@@ -156,6 +156,9 @@ function MultiElementRefractoryDissolvedParticulate(grid::AbstractGrid{FT};
         implicit_sinking = false,
         open_bottom = true) where FT
 
+    isnothing(dust_deposition) || implicit_sinking ||
+        throw(ArgumentError("`MultiElementRefractoryDissolvedParticulate` with a `dust_deposition` needs `implicit_sinking = true`"))
+
     if implicit_sinking
         # MARBL's `parm_POC_diss`, `parm_SiO2_diss` and `dust%diss`, and the length of its `DECAY_HardDust`
         lengths = merge((POC = DepthOxygenDependentDissolutionLength(FT; base_length = 100),       # m
@@ -177,7 +180,6 @@ function MultiElementRefractoryDissolvedParticulate(grid::AbstractGrid{FT};
         sinking = ImplicitSinking(grid, classes; open_bottom, store_flux = true)
     else
         sinking_velocity = setup_velocity_fields((; POC = sinking_speed), grid, open_bottom; three_D = true).POC
-        dust_deposition = nothing
         sinking = ExplicitSinking(sinking_velocity)
     end
 
