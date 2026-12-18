@@ -1,4 +1,4 @@
-using NetCDF: NetCDF
+using NCDatasets: NCDataset
 using OceanBioME: NPZD, SingleBandPhotosyntheticallyActiveRadiation
 using Oceananigans.Biogeochemistry: biogeochemical_auxiliary_fields
 using Oceananigans.TimeSteppers: update_state!
@@ -12,7 +12,7 @@ measured where `PAR_avg` exceeds `threshold` (W/m²).
 """
 function light_regression(arch, case; tolerance = 1e-13, threshold = 1e-12)
     history = joinpath(MARBL_REGRESSION_DATA, "$case.history.nc")
-    chlorophyll_names = filter(name -> occursin(r"^[A-Za-z0-9]+Chl$", name), collect(keys(NetCDF.open(history).vars)))
+    chlorophyll_names = filter(name -> occursin(r"^[A-Za-z0-9]+Chl$", name), NCDataset(keys, history))
     total_chlorophyll = sum(name -> marbl_variable(case, name), chlorophyll_names) # mg Chl/m³
 
     shortwave = marbl_variable(case, "QSW_BIN"; file = "initial_conditions") # W/m²
