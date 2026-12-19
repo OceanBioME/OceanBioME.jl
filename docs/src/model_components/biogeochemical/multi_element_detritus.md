@@ -50,6 +50,8 @@ where ``F_{soft}`` dissolves over ``\ell`` as above from the production ``\Pi_{P
 
 The particulate organic phosphorus `POP` follows the `POC` by a [`ProportionalRemineralisation`](@ref): its remineralisation is ``R_{POC} F_{in, POP} / F_{in, POC}`` or, where no `POC` enters the cell, ``R_{POC} \Pi_{POP} / \Pi_{POC}``, and ``F_{POP} = \max(0, F_{in, POP} + (\Pi_{POP} - R_{POP}) \Delta z)``.
 
+The defaults of [`ImplicitCalciumCarbonate`](@ref) are not MARBL's: its calcium carbonate dissolves over a fixed 500 m, and its hard class decays where it is produced. For MARBL's calcium carbonate, and so the `POC` it carries, pass `dissolution_lengths = (soft_CaCO₃ = DepthOxygenDependentDissolutionLength(base_length = 500), hard_CaCO₃ = UndecayedProduction(40000))`.
+
 With a `dust_deposition` ``D`` (kg m⁻² s⁻¹) there are three more classes. The fractions ``1 - \gamma`` and ``\gamma`` (`hard_dust_fraction`) of ``D`` enter the top of the column as `soft_dust` and `hard_dust`, which are not produced and dissolve over 400 m (scaled like ``\ell`` above) and 1.2 × 10⁶ m. The dust can protect ``\rho_{d}`` (`dust_hard_organic_carbon_ratio`) times its flux ``F_d`` of organic carbon. The class `dust_POC` is what it does protect: it is lost in proportion to the dust, and takes what it can of the production of particulate organic carbon which the other minerals do not carry,
 
 ```math
