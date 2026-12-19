@@ -25,7 +25,7 @@ waste (both in carbon, mmol C m⁻³ s⁻¹), `U` the plankton's gross iron upta
 flux of the sinking particles of [`ParticleScavenging`](@ref) (ng cm⁻² s⁻¹), and `PAR` (W m⁻²) that of the top cell,
 the only one with photodegradation, and only where `PAR` exceeds 1 W m⁻². With `interface_light = true` it is the
 `PAR` at the top face of that cell, and the photodegradation is averaged over the sub-columns of a
-[`SubcolumnPAR`](@ref), as in MARBL; the light attenuation must then record `PAR` at the cell faces (an
+[`SubcolumnPAR`](@ref OceanBioME.Light.SubcolumnPAR), as in MARBL; the light attenuation must then record `PAR` at the cell faces (an
 `interface_field`).
 
 It needs `SimpleIron` with `ParticleScavenging`, detritus which sinks implicitly and stores its flux

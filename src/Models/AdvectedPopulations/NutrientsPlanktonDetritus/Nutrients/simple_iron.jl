@@ -35,7 +35,7 @@ SimpleIron (:Fe)
 └── Particulate iron: sinks with ImplicitSinking(ℓ=(PFe = 300.0,) m)
 ```
 
-With an implicitly sinking [`MultiElementRefractoryDissolvedParticulate`](@ref) the scavenged iron is not allowed to
+With an implicitly sinking [`MultiElementRefractoryDissolvedParticulate`](@ref OceanBioME.Models.NutrientsPlanktonDetritusModels.DetritusModels.MultiElementRefractoryDissolvedParticulate) the scavenged iron is not allowed to
 be lost, so `ParticleScavenging` needs a `sinking`, and its `PFe` can be released with the detritus' particulate
 organic carbon as MARBL's `P_iron` is, with MARBL's `parm_Fe_desorption_rate0` and `parm_Red_Fe_C`:
 
@@ -74,7 +74,7 @@ ligand-bound (`FeL`) iron are removed at
 
 where `M` (ng cm⁻² s⁻¹) is the mass flux of sinking particles into the top of the cell, which is zero in the
 top cell without dust. As in MARBL it counts the organic matter as 3 × 12.01 g per mol C and calcium carbonate as
-100.09 g mol⁻¹, with the organic matter it carries, and with a [`MultiElementRefractoryDissolvedParticulate`](@ref)
+100.09 g mol⁻¹, with the organic matter it carries, and with a [`MultiElementRefractoryDissolvedParticulate`](@ref OceanBioME.Models.NutrientsPlanktonDetritusModels.DetritusModels.MultiElementRefractoryDissolvedParticulate)
 its biogenic silica as 60.08 g mol⁻¹ and its dust, which also enters the top cell.
 
 `M` is taken from the implicit sinking fluxes stored with `store_flux = true`: the detritus must be a
