@@ -1,6 +1,4 @@
-using Oceananigans.Advection: _advective_tracer_flux_z, FluxFormAdvection, BoundsPreservingWENO,
-                              bounds_preserving_limiter, biased_interpolate_zᶜᶜᶠ, LeftBias, RightBias,
-                              upwind_biased_product
+using Oceananigans.Advection: _advective_tracer_flux_z, FluxFormAdvection
 using Oceananigans.Architectures: architecture
 using Oceananigans.Biogeochemistry: biogeochemical_drift_velocity
 using Oceananigans.Models: total_velocities, AbstractModel
@@ -79,17 +77,6 @@ end
 
 @inline sinking_flux(i, j, k, grid, advection, w, C) =
     - _advective_tracer_flux_z(i, j, k, grid, advection, w, C) / Azᶜᶜᶠ(i, j, k, grid)
-
-# the reconstructions either side of the face are rescaled by the limiter of the cell they belong to
-@inline function sinking_flux(i, j, k, grid, advection::BoundsPreservingWENO, w, C)
-    θᴸ = bounds_preserving_limiter(i, j, k-1, grid, advection, C)
-    θᴿ = bounds_preserving_limiter(i, j, k,   grid, advection, C)
-
-    Cᴸ = @inbounds θᴸ * (biased_interpolate_zᶜᶜᶠ(i, j, k, grid, advection, LeftBias,  C) - C[i, j, k-1]) + C[i, j, k-1]
-    Cᴿ = @inbounds θᴿ * (biased_interpolate_zᶜᶜᶠ(i, j, k, grid, advection, RightBias, C) - C[i, j, k])   + C[i, j, k]
-
-    return @inbounds - upwind_biased_product(w[i, j, k], Cᴸ, Cᴿ)
-end
 
 @kernel function compute_sinking_flux!(destination, source, advection, w, bottom_indices, grid)
     i, j = @index(Global, NTuple)
