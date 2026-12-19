@@ -8,3 +8,6 @@ Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 
 [sources]
 OceanBioME = {path = ".."}
+
+[compat]
+julia = "1.11"
