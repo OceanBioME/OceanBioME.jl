@@ -202,7 +202,7 @@ using Oceananigans.TimeSteppers: update_state!
 
     @testset "particulate iron" begin
         function particulate_iron_model(; iron_return_fraction)
-            # qualified since the test of PISCES, which runs before this, imports its own `SimpleIron`
+            # qualified since the test of PISCES, which runs before this, imports its own `SimpleIron` and `NitrateAmmonia`
             iron = OceanBioME.SimpleIron(scavenging = ParticleScavenging(), sinking = ImplicitSinking(grid, (; PFe = 500.0)))
 
             sediment = BurialSediment(grid; iron_return_fraction)
@@ -272,13 +272,13 @@ using Oceananigans.TimeSteppers: update_state!
 
         if plankton isa ManyPhytoZoo
             iron = OceanBioME.SimpleIron{FT}(scavenging = 0, sinking = ImplicitSinking(grid, (; PFe = 3000)))
-            nutrients = Nutrients(NitrateAmmonia{FT}(), OceanBioME.PO₄, iron, OceanBioME.Si)
+            nutrients = Nutrients(OceanBioME.NitrateAmmonia{FT}(), OceanBioME.PO₄, iron, OceanBioME.Si)
             inorganic_carbon = ImplicitCalciumCarbonate(grid; particulate_fraction = nothing, store_flux = true, nitrogen_only_alkalinity = true)
             state = (spC = 1, diatC = 1, zooC = 1, spChl = 0.2, diatChl = 0.2, spP = 0.008, diatP = 0.008, spFe = 2e-5, diatFe = 2e-5,
                      spCaCO₃ = 0.1, diatSi = 0.1, PO₄ = 1.5, Fe = 5e-4, Si = 20)
             tracers = :S
         else
-            nutrients = Nutrients(NitrateAmmonia{FT}(), OceanBioME.PO₄, nothing, nothing)
+            nutrients = Nutrients(OceanBioME.NitrateAmmonia{FT}(), OceanBioME.PO₄, nothing, nothing)
             inorganic_carbon = ImplicitCalciumCarbonate(grid; store_flux = true)
             state = (P = 1, Z = 0.5, PO₄ = 1.5)
             tracers = (:T, :S)
