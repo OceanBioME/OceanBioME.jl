@@ -8,7 +8,7 @@ using Oceananigans.TimeSteppers: update_state!
 
 Compare `SingleBandPhotosyntheticallyActiveRadiation`, forced by MARBL's surface shortwave and the
 total chlorophyll of `case`, with MARBL's `PAR_avg` in every column. The relative difference is only
-measured where `PAR_avg` exceeds `threshold` (W/m²).
+measured where `PAR_avg` exceeds `threshold` (W/m²), and elsewhere the absolute difference is held to `threshold`.
 """
 function light_regression(arch, case; tolerance = 1e-13, threshold = 1e-12)
     history = joinpath(datadep"marbl_regression", "$case.history.nc")
