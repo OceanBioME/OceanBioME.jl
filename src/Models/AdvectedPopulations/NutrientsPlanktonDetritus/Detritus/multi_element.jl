@@ -25,7 +25,7 @@ The semi-labile pools remineralise faster in the light, where the cell's mean `P
 
 where `PAR⁰` (W/m²) is the `PAR` at the top face of the cell, so the model's light attenuation must record `PAR`
 at the cell faces (e.g. `SingleBandPhotosyntheticallyActiveRadiation(grid, surface_PAR; interface_field = ZFaceField(grid))`).
-When the light is split between sub-columns (a [`SubcolumnPAR`](@ref)) both the light or dark rate and the
+When the light is split between sub-columns (a [`SubcolumnPAR`](@ref OceanBioME.Light.SubcolumnPAR)) both the light or dark rate and the
 photodegradation are averaged over the sub-columns, weighted by their area fractions, as in MARBL.
 
 With `implicit_sinking = true` the particulate classes are not tracers: the solid waste is sunk and
