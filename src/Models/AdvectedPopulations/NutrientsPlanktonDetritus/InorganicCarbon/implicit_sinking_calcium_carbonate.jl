@@ -23,7 +23,7 @@ over `dissolution_lengths`, returning `DIC` and `2×` that to `Alk`. The rest di
 The default is 1 - MARBL's `f_graze_CaCO3_remin` (0.33), which MARBL applies only to the calcium carbonate of
 grazed phytoplankton. With `particulate_fraction = nothing` the plankton split what they release: their
 particulate calcium carbonate production sinks and their biological dissolution dissolves where it is released,
-which for [`ManyPhytoZoo`](@ref) is MARBL's split.
+which for [`ManyPhytoZoo`](@ref OceanBioME.Models.NutrientsPlanktonDetritusModels.PlanktonModels.ManyPhytoZoo) is MARBL's split.
 
 Like MARBL's hard particulate organic carbon, the sinking calcium carbonate carries organic matter with it:
 `hard_organic_carbon_ratio` (mol C / mol CaCO₃, default MARBL's `parm_hPOC_CaCO3_ratio` of 0.01 g C / g CaCO₃)
