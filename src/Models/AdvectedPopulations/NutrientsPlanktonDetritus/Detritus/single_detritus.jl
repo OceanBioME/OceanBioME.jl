@@ -103,8 +103,8 @@ biogeochemical_drift_velocity(bgc::NutrientsPlanktonDetritus{<:Any, <:Any, <:Any
 
 # admin
 
-Adapt.adapt_structure(to, detritus::Detritus) =
-    Detritus(remineralisation_rate = adapt(to, detritus.remineralisation_rate),
+Adapt.adapt_structure(to, detritus::Detritus{FT}) where FT =
+    Detritus(FT; remineralisation_rate = adapt(to, detritus.remineralisation_rate),
              sinking = adapt(to, detritus.sinking))
 
 Base.summary(::Detritus{<:Any, <:ExplicitSinking}) = "Detritus (:D)"

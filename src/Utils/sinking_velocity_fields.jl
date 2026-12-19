@@ -12,13 +12,15 @@ import Adapt: adapt_structure, adapt
 # nothings for constant fields
 const valid_sinking_velocity_locations = ((Center, Center, Face), (Nothing, Nothing, Face), (Nothing, Nothing, Nothing))
 
-function setup_velocity_fields(drift_speeds, grid::AbstractGrid, open_bottom; smoothing_distance = 2, three_D = false)
+function setup_velocity_fields(drift_speeds, grid::AbstractGrid{FT}, open_bottom; smoothing_distance = 2, three_D = false) where FT
     drift_velocities = []
     for (name, w) in pairs(drift_speeds)
         if isa(w, Number)
+            w = convert(FT, w)
+            smoothing_distance = convert(FT, smoothing_distance)
             w_field = ZFaceField(grid)
             for k=1:grid.Nz
-                @inbounds w_field[:, :, k] .= - w * ifelse(open_bottom, 1.0, (1 - exp((1-k) / smoothing_distance)))
+                @inbounds w_field[:, :, k] .= - w * ifelse(open_bottom, one(FT), (1 - exp((1-k) / smoothing_distance)))
             end
             open_bottom || move_taper_to_seafloor!(w_field, grid, w, smoothing_distance)
         elseif isa(w, AbstractField)

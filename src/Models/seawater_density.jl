@@ -34,7 +34,7 @@ salinity.
 This method is less accurate than `teos10_density` but will run on GPU.
 """
 @inline function teos10_polynomial_approximation(T::FT, Sp, Pbar = 0, lon = 0, lat = 0) where FT
-    Z = - 10 * Pbar # 10 m / bar, negative downwards
+    Z = - 10 * convert(FT, Pbar) # 10 m / bar, negative downwards
 
     Sa = Sp # error is *very* small in the pH and pCO₂ from this approximation
 
