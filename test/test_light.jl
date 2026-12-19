@@ -391,6 +391,13 @@ end
     end
 end
 
+@testset "A sub-column with no area is skipped" begin
+    light = SubcolumnPAR{Nothing, Nothing, Nothing}(5.0, (1.0, 0.0), (1.0, 0.0), nothing)
+
+    @test subcolumn_average(I -> 1 / I, light) == 1 / 5
+    @test subcolumn_average(log, light) == log(5)
+end
+
 @testset "SubcolumnPAR auxiliary fields are fields" begin
     grid = RectilinearGrid(architecture; size = (2, 1, 3), extent = (2, 1, 30))
     subcolumns = SubcolumnPAR(area_fractions = (0.25, 0.75), shortwave_ratios = (3.4, 0.2))
@@ -421,6 +428,8 @@ end
         mean_interface = Array(interior(light_attenuation.interface_field))
 
         @test Array(interior(PAR)) == mean
+        @test Array(interior(PAR, 1, 1, :)) == mean[1, 1, :]
+        @test Array(interior(Field(PAR))) == mean
         @test FieldTimeSeries(filename * ".jld2", "PAR")[end] == mean
         @test FieldTimeSeries(filename * ".jld2", "PAR_interface")[end] == mean_interface
 

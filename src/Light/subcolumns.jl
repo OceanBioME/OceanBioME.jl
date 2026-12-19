@@ -68,7 +68,12 @@ SubcolumnPAR(; area_fractions, shortwave_ratios) =
 @inline subcolumn_average(rate, light...) = rate(light...)
 
 @inline function subcolumn_average(rate, light::SubcolumnPAR, other_light::SubcolumnPAR...)
-    subcolumn_rate(φ, r) = φ * rate(light.PAR * r, map(I -> I.PAR * r, other_light)...)
+    # a sub-column with no area is skipped, as its rate need not be finite
+    function subcolumn_rate(φ, r)
+        weighted_rate = φ * rate(light.PAR * r, map(I -> I.PAR * r, other_light)...)
+
+        return ifelse(φ == 0, zero(weighted_rate), weighted_rate)
+    end
 
     return sum(map(subcolumn_rate, light.area_fractions, light.shortwave_ratios))
 end
@@ -91,8 +96,8 @@ with_subcolumns(field::Field, subcolumns::SubcolumnPAR) =
 with_subcolumns(data, subcolumns::SubcolumnPAR) =
     SubcolumnPAR{Nothing, Nothing, Nothing}(data, subcolumns.area_fractions, subcolumns.shortwave_ratios, nothing)
 
-Oceananigans.Fields.interior(light::SubcolumnPAR) = interior(light.PAR)
-Oceananigans.Fields.Field(light::SubcolumnPAR; indices, kw...) = Field(light.PAR; indices)
+Oceananigans.Fields.interior(light::SubcolumnPAR, indices...) = interior(light.PAR, indices...)
+Oceananigans.Fields.Field(light::SubcolumnPAR; indices = light.PAR.indices, kw...) = Field(light.PAR; indices)
 
 adapt_structure(to, light::SubcolumnPAR) =
     SubcolumnPAR{location(light)...}(adapt(to, light.PAR),
