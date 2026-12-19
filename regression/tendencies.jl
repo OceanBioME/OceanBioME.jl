@@ -1,4 +1,4 @@
-using OceanBioME: OceanBioME, NutrientsPlanktonDetritus, Nutrients, NitrateAmmonia, SimpleIron, ManyPhytoZoo, Autotroph, Heterotroph, Grazing,
+using OceanBioME: OceanBioME, NutrientsPlanktonDetritus, Nutrients, ManyPhytoZoo, Autotroph, Heterotroph, Grazing,
                   MultiElementRefractoryDissolvedParticulate, ImplicitCalciumCarbonate, Oxygen, ImplicitSinking,
                   DepthOxygenDependentDissolutionLength, UndecayedProduction, ParticleScavenging, PrognosticLigand,
                   ProportionalRemineralisation
@@ -118,8 +118,9 @@ function tendency_regression(arch, case; tolerance = 1e-11, tolerances = (Fe = 1
 
         particulate_iron = ProportionalRemineralisation(:POC; desorption_rate = 1e-4, reference_ratio = 3e-6)
 
-        iron = SimpleIron(; scavenging = ParticleScavenging(), ligand_stability = 1e8, total_ligand,
-                            sinking = ImplicitSinking(grid, (; PFe = particulate_iron)))
+        # `SimpleIron` and `NitrateAmmonia` are qualified since PISCES has its own, which the test suite imports before this
+        iron = OceanBioME.SimpleIron(; scavenging = ParticleScavenging(), ligand_stability = 1e8, total_ligand,
+                                      sinking = ImplicitSinking(grid, (; PFe = particulate_iron)))
 
         scale_factor = CenterField(grid)
         scaled_oxygen_consumption ? set_from_marbl!(scale_factor, oxygen_consumption_scale_factor, column) : set!(scale_factor, 1)
@@ -130,7 +131,7 @@ function tendency_regression(arch, case; tolerance = 1e-11, tolerances = (Fe = 1
                           oxygen_consumption_scale_factor = scale_factor)
 
         biogeochemistry = NutrientsPlanktonDetritus(grid;
-            nutrients = Nutrients(NitrateAmmonia(nitrification_rate = 0.06 / day, nitrification_light_limit = 1), OceanBioME.PO₄,
+            nutrients = Nutrients(OceanBioME.NitrateAmmonia(nitrification_rate = 0.06 / day, nitrification_light_limit = 1), OceanBioME.PO₄,
                                   iron, OceanBioME.Si),
             plankton,
             detritus = MultiElementRefractoryDissolvedParticulate(grid; implicit_sinking = true, dust_deposition = dust_flux[column]),
