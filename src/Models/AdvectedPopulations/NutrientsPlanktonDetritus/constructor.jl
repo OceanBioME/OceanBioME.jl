@@ -76,6 +76,13 @@ function NutrientsPlanktonDetritus(grid::AbstractGrid{FT};
     validate_interface_light(detritus, light_attenuation)
     validate_interface_light(nutrients.iron, light_attenuation)
     validate_hard_organic_carbon(detritus, inorganic_carbon)
+    validate_interface_light(nutrients.nitrogen, light_attenuation)
+
+    oxygen isa OxygenModels.DenitrifyingOxygen && !(nutrients.nitrogen isa NitrateAmmonia) &&
+        throw(ArgumentError("The denitrification of `Oxygen` needs nitrate and ammonium nutrients (`NitrateAmmonia`)"))
+
+    oxygen isa Oxygen && detritus isa MultiElementRefractoryDissolvedParticulate && isnothing(nutrients.nitrogen) &&
+        throw(ArgumentError("`Oxygen` with a `MultiElementRefractoryDissolvedParticulate` needs a nitrogen nutrient"))
 
     underlying_biogeochemistry =
         NutrientsPlanktonDetritus{eltype(grid)}(nutrients,
@@ -137,6 +144,13 @@ function validate_interface_light(component::Union{MultiElementRefractoryDissolv
 
     :PAR_interface in keys(biogeochemical_auxiliary_fields(light_attenuation)) ||
         throw(ArgumentError("`$(nameof(typeof(component)))` needs a light attenuation model which records `PAR` at the cell faces (an `interface_field`)"))
+
+    return nothing
+end
+
+function validate_interface_light(::NitrateAmmonia{<:Any, <:Number}, light_attenuation)
+    :PAR_interface in keys(biogeochemical_auxiliary_fields(light_attenuation)) ||
+        throw(ArgumentError("A `NitrateAmmonia` with a `nitrification_light_limit` needs a light attenuation model which records `PAR` at the cell faces (an `interface_field`)"))
 
     return nothing
 end
