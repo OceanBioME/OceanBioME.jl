@@ -46,7 +46,7 @@ The calcium carbonate of a calcifier sinks with what it loses to mortality, aggr
 
 MARBL's coccolithophores ([`MARBL_coccolithophores`](@ref), and `MARBL_plankton(grid; coccolithophores = true)` for CESM2.1 with coccolithophores, whose other members are given by `MARBL_small_phytoplankton(; coccolithophores = true)` and so on) differ from the other autotrophs in three ways, each of which any [`Autotroph`](@ref) can have:
 
-- a [`CarbonDioxideDependentCalcification`](@ref), which forms calcium carbonate at the ratio
+- a [`CarbonDioxideDependentCalcification`](@ref OceanBioME.Models.NutrientsPlanktonDetritusModels.PlanktonModels.CarbonDioxideDependentCalcification), which forms calcium carbonate at the ratio
 
   ```math
   \max\left(0, 0.48 \, (1 - V_{PO_4}) + \max\left(0, 0.21 - 0.0136 \, CO_2 + \min(1, \max(0, 10^{-4} T^3))\right)\right)
@@ -54,11 +54,15 @@ MARBL's coccolithophores ([`MARBL_coccolithophores`](@ref), and `MARBL_plankton(
 
   to its photosynthesis, where ``V_{PO_4}`` is the phosphate's share of its phosphorus limitation, and whose grazed carbon goes to sinking particles at the [`Grazing`](@ref)'s `particulate_fraction`;
 - growth limited by the dissolved carbon dioxide, ``CO_2 / (CO_2 + k_{CO_2})`` with ``k_{CO_2}`` its `carbon_dioxide_half_saturation`, alongside its nutrient limitations;
-- a [`PowerLawTemperatureDependence`](@ref), ``0.12 \max(0, \min(T, 27))^{0.4}``, in place of the Q₁₀ of its growth and mortality (zooplankton can have one too, for their grazing and mortality).
+- a [`PowerLawTemperatureDependence`](@ref OceanBioME.Models.NutrientsPlanktonDetritusModels.PlanktonModels.PowerLawTemperatureDependence), ``0.12 \max(0, \min(T, 27))^{0.4}``, in place of the Q₁₀ of its growth and mortality (zooplankton can have one too, for their grazing and mortality).
 
 The carbon dioxide (mmol m⁻³) is computed each time the model's state is updated from `DIC`, `Alk`, `T`, `S`, `PO₄` and `Si` with the `carbon_chemistry` of `ManyPhytoZoo(grid; carbon_chemistry)`, a [`CarbonChemistry`](@ref), at the pressure of the model's `pressure` field (bar) if it has one and otherwise the hydrostatic pressure, as for [`ExplicitCalciumCarbonate`](@ref)'s saturation. Only a `ManyPhytoZoo` with such members holds the carbon dioxide field and needs `S`.
 
 ```@example many_phyto_zoo
+using OceanBioME, Oceananigans
+
+grid = RectilinearGrid(size = (1, 1, 20), extent = (1, 1, 200))
+
 MARBL_plankton(grid; coccolithophores = true)
 ```
 
@@ -69,10 +73,6 @@ With `zero_consistency = true` (the default) every tracer is read as zero where 
 ## Example
 
 ```@example many_phyto_zoo
-using OceanBioME, Oceananigans
-
-grid = RectilinearGrid(size = (1, 1, 20), extent = (1, 1, 200))
-
 plankton = ManyPhytoZoo(autotrophs = (sp = MARBL_small_phytoplankton(), diat = MARBL_diatoms()),
                         zooplankton = (zoo = Heterotroph(grazing = (Grazing(prey = :sp), Grazing(prey = :diat, particulate_fraction = 0.39))),
                                        zoo2 = Heterotroph(grazing = (Grazing(prey = :zoo, sigmoidal = true), ))))
