@@ -61,6 +61,8 @@ where ``\Pi_{POC} > 0``. The first argument of the minimum is MARBL's `QA_dust_d
 
 The lengths and rules of the classes are changed with `dissolution_length`, e.g. `dissolution_length = (POC = 200, POP = 300)` for particulate organic carbon whose soft part dissolves over 200 m and phosphorus which dissolves over 300 m on its own. MARBL's hard classes, such as that of its calcium carbonate, leave the cell they are produced in without dissolving, which is an [`UndecayedProduction`](@ref).
 
+MARBL's iron and iron-binding ligand with this detritus are described in [Iron and ligand](@ref iron_and_ligand).
+
 ## Example
 
 ```@example multi_element_detritus

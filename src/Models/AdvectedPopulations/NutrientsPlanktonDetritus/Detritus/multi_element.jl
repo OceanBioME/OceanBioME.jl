@@ -371,6 +371,39 @@ end
     return soft_out + hard_out
 end
 
+stores_sinking_flux(::MultiElementRefractoryDissolvedParticulate{<:Any, <:ImplicitSinking}) = true
+
+@inline particulate_remineralisation(i, j, k, grid, detritus::MultiElementRefractoryDissolvedParticulate{<:Any, <:ImplicitSinking}, bgc, fields, auxiliary_fields) =
+    particle_remineralisation(i, j, k, detritus, fields, Val(:POC)) / carbon_ratio(i, j, k, grid, bgc.plankton, bgc, fields)
+
+# of `compute_scavenging` in MARBL's `marbl_interior_tendency_mod.F90` (cesm2.2)
+const opal_molar_mass = 60.08 # g / mol
+
+const ng_per_cm²_per_kg_per_m² = 1e8 # (ng cm⁻²) / (kg m⁻²)
+
+# kg m⁻² s⁻¹ into the top of cell `k`: what dissolves in the cell and what leaves it
+@inline dust_flux_into(i, j, k, grid, ::MultiElementRefractoryDissolvedParticulate{<:Any, <:Any, Nothing}) = 0
+
+@inline function dust_flux_into(i, j, k, grid, detritus)
+    sinking = detritus.sinking
+
+    dissolution = @inbounds sinking.remineralisation.soft_dust[i, j, k] + sinking.remineralisation.hard_dust[i, j, k]
+    outgoing = @inbounds sinking.flux.soft_dust[i, j, k] + sinking.flux.hard_dust[i, j, k]
+
+    return dissolution * Δzᶜᶜᶜ(i, j, k, grid) + outgoing
+end
+
+# ng cm⁻² s⁻¹: all of the organic matter, the opal and the dust
+@inline function sinking_particle_mass_flux(i, j, k, grid, detritus::MultiElementRefractoryDissolvedParticulate{<:Any, <:ImplicitSinking}, bgc::NPD{FT}) where FT
+    flux = detritus.sinking.flux
+
+    organic_matter = @inbounds flux.POC[i, j, k + 1] * convert(FT, organic_matter_mass_per_carbon)
+    opal = @inbounds flux.PSi[i, j, k + 1] * convert(FT, opal_molar_mass)
+
+    return (organic_matter + opal) * nmol_per_cm²_per_mmol_per_m² +
+           dust_flux_into(i, j, k, grid, detritus) * convert(FT, ng_per_cm²_per_kg_per_m²)
+end
+
 biogeochemical_drift_velocity(bgc::NutrientsPlanktonDetritus{<:Any, <:Any, <:Any, <:MultiElementRefractoryDissolvedParticulate{<:Any, <:ExplicitSinking}},
                               ::Union{Val{:POC}, Val{:POP}, Val{:PSi}}) =
     bgc.detritus.sinking.sinking_speeds
