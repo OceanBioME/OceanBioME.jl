@@ -246,7 +246,7 @@ tendency(model, name, k = 1) =
         model = many_phyto_zoo_column(grid; plankton)
         set!(model, T = T)
 
-        @test member_temperature_limitation(coccolithophores().temperature_dependence, 1, 1, 1, plankton, fields(model)) ≈
+        @test CUDA.@allowscalar(member_temperature_limitation(coccolithophores().temperature_dependence, 1, 1, 1, plankton, fields(model))) ≈
             0.12 * max(0, min(T, 27))^0.4
 
         # the carbon dioxide is solved for from the state
