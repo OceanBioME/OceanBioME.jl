@@ -17,6 +17,7 @@ using OceanBioME.Models.GasExchangeModel: PolynomialParameterisation, SchmidtSca
 using OceanBioME.Models: teos10_polynomial_approximation, teos10_density
 
 using OceanBioME.Models.CarbonChemistryModel: IonicStrength, FF, K0, K1, K2, KB, KW, KS, KF, KP, KSi, KSP_aragonite, KSP_calcite,
+                                              KF_dickson_riley,
                                               calcium_carbonate_saturation
 
 const year = years = 365days # just for the idealised case below
@@ -255,6 +256,27 @@ end
 
         @test ≈(CUDA.@allowscalar(compute!(Field(pH))[1, 1, 1]), carbon_chemistry(; args..., output = Val(output)))
     end
+end
+
+@testset "Hydrogen fluoride dissociation constant" begin
+    # values from `KF()` before the ionic strength term was added
+    @test KF()(283.15, 35.0) == 0.002640962134828299
+    @test KF()(298.15, 30.0) == 0.002153593154266475
+    @test KF()(278.15, 34.0; P = 200.0) == 0.00300177123951695
+
+    for FT in (Float64, Float32)
+        fluoride = KF_dickson_riley(FT)
+
+        for (T, S) in ((283.15, 35.0), (298.15, 30.0))
+            Is = 19.924 * S / (1000 - 1.005 * S)
+            KS_ = fluoride.sulfate_constant(T, S)
+            by_hand = exp(1590.2 / T - 12.641 + 1.525 * √Is + log(1 - 0.001005 * S) + log(1 + (0.14 / 96.062) * (S / 1.80655) / KS_))
+
+            @test ≈(fluoride(FT(T), FT(S)), by_hand; rtol = 100 * eps(FT))
+        end
+    end
+
+    @test isfinite(CarbonChemistry(; fluoride = KF_dickson_riley())(; DIC = 2145.0, Alk = 2448.0, T = 25.4, S = 36.45, output = Val(:pHᵗ)))
 end
 
 @testset "Water and atmospheric pressure" begin

@@ -481,6 +481,7 @@ show(io::IO, c::KS) = print(io, "Bisulfate dissociation constant\n",
           constant = -9.68,
           inverse_T = 874.0,
           sqrt_S =  0.111,
+          sqrt_Is = 0.0,
           log_S = 0.0,
           log_S_KS = 0.0,
           pressure_correction = 
@@ -501,6 +502,7 @@ struct KF{IS, KS, FT, PC}
                constant :: FT 
               inverse_T :: FT 
                  sqrt_S :: FT 
+                sqrt_Is :: FT
                   log_S :: FT 
                log_S_KS :: FT 
 
@@ -513,13 +515,14 @@ struct KF{IS, KS, FT, PC}
                 constant = -9.68,
                 inverse_T = 874.0,
                 sqrt_S = 0.111,
+                sqrt_Is = 0.0,
                 log_S = 0.0,
                 log_S_KS = 0.0,
 
                 pressure_correction::PC =
                     PressureCorrection(FT; a₀=-9.78, a₁=-0.0090, a₂=-0.000942, b₀=-0.00391, b₁=0.000054)) where {IS, KS, PC}
 
-        return new{IS, KS, FT, PC}(ionic_strength, sulfate_constant, constant, inverse_T, sqrt_S, log_S, log_S_KS, pressure_correction)
+        return new{IS, KS, FT, PC}(ionic_strength, sulfate_constant, constant, inverse_T, sqrt_S, sqrt_Is, log_S, log_S_KS, pressure_correction)
     end
 
 end
@@ -529,6 +532,7 @@ end
     exp(c.constant
         + c.inverse_T / T
         + c.sqrt_S * √S
+        + c.sqrt_Is * √Is
         + log(1 + c.log_S * S)
         + log(1 + c.log_S_KS * S / KS))
 
@@ -537,8 +541,38 @@ show(io::IO, c::KF) = print(io, "Hydrogen fluoride dissociation constant\n",
     "    ln(kᶠ/k°) = $(c.constant)
                 + $(c.inverse_T) / T
                 + $(c.sqrt_S) √S
+                + $(c.sqrt_Is) √Is
                 + log(1 + $(c.log_S) S)
                 + log(1 + $(c.log_S_KS) S / Kˢ)")   
+
+"""
+    KF_dickson_riley(; ionic_strength = IonicStrength(),
+                       sulfate_constant = KS(; ionic_strength),
+                       pressure_correction =
+                           PressureCorrection(; a₀=-9.78, a₁=-0.0090, a₂=-0.000942, b₀=-0.00391, b₁=0.000054))
+
+Instance of `KF` with the Dickson and Riley (1979, Mar. Chem., 7, 89–99) values, converted to the
+total pH scale, as used by MARBL.
+
+    ln(kᶠ/k°) = 1590.2 / T - 12.641 + 1.525 √Is + log(1 - 0.001005 S) + log(1 + 0.14 / 96.062 (S / 1.80655) / Kˢ)
+
+The pressure correction is the default of `KF`, which is the one MARBL applies (Millero, 1995, p. 675).
+"""
+KF_dickson_riley(FT = Float64;
+                 ionic_strength::IS = IonicStrength{FT}(),
+                 sulfate_constant::KS = KS(FT; ionic_strength),
+                 pressure_correction::PC =
+                     PressureCorrection(FT; a₀=-9.78, a₁=-0.0090, a₂=-0.000942, b₀=-0.00391, b₁=0.000054)) where {IS, KS, PC} =
+    KF(FT;
+       ionic_strength,
+       sulfate_constant,
+       constant = -12.641,
+       inverse_T = 1590.2,
+       sqrt_S = 0.0,
+       sqrt_Is = 1.525,
+       log_S = -0.001005,
+       log_S_KS = 0.14 / 96.062 / 1.80655,
+       pressure_correction)
 
 """
     KP(constant,
