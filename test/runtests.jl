@@ -12,6 +12,7 @@ include("test_NutrientsPlanktonDetritus.jl")
 include("test_PISCES.jl")
 include("test_gasexchange_carbon_chem.jl")
 include("test_sediments.jl")
+include("test_MARBL_regression.jl")
 include("test_burial_sediment.jl")
 
 if architecture == CPU()
