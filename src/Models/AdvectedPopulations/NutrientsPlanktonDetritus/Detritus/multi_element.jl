@@ -326,7 +326,7 @@ end
     hard_organic_production(i, j, k, grid, bgc.inorganic_carbon, bgc, fields, auxiliary_fields) +
     detritus.opal_hard_organic_carbon_ratio * solid_silicon_waste(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields)
 
-# the fraction of the dust entering cell `k` which leaves it; zero in the surface cell, where the flux entering is not stored
+# the fraction of the dust entering cell `k` which leaves it
 @inline function dust_transmission(i, j, k, flux)
     incoming = @inbounds flux.soft_dust[i, j, k + 1] + flux.hard_dust[i, j, k + 1]
     outgoing = @inbounds flux.soft_dust[i, j, k] + flux.hard_dust[i, j, k]

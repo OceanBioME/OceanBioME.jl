@@ -301,6 +301,19 @@ Adapt.adapt_structure(to, component::TracerProduction) = TracerProduction(Adapt.
 @inline OceanBioME.implicit_sinking_production(i, j, k, grid, ::TracerProduction, bgc, fields, auxiliary_fields, ::Val{name}) where name =
     @inbounds fields[name][i, j, k]
 
+# sinking classes with no production which enter the top of the column at the rates given
+struct SurfaceFluxes{S, F}
+    sinking :: S
+    surface_fluxes :: F
+end
+
+Adapt.adapt_structure(to, component::SurfaceFluxes) = SurfaceFluxes(Adapt.adapt(to, component.sinking), component.surface_fluxes)
+
+@inline OceanBioME.implicit_sinking_production(i, j, k, grid, ::SurfaceFluxes, bgc, fields, auxiliary_fields, val_name) = zero(grid)
+
+@inline OceanBioME.implicit_sinking_surface_flux(i, j, grid, component::SurfaceFluxes, bgc, clock, fields, ::Val{name}) where name =
+    component.surface_fluxes[name]
+
 @testset "Implicit particle sinking" begin
     on_cpu(field) = Array(interior(field))
     column(field) = vec(on_cpu(field))
@@ -504,6 +517,19 @@ Adapt.adapt_structure(to, component::TracerProduction) = TracerProduction(Adapt.
 
         grid = RectilinearGrid(architecture; size = (1, 1, 3), x = (0, 1), y = (0, 1), z = three_cell_faces)
         @test_throws ArgumentError ImplicitSinking(grid, (carbon = ℓ, phosphorus = ProportionalRemineralisation(:carbon)))
+
+        # the class followed must be there, and before the class which follows it
+        @test_throws ArgumentError ImplicitSinking(grid, (phosphorus = ProportionalRemineralisation(:carbon), carbon = ℓ); store_flux = true)
+        @test_throws ArgumentError ImplicitSinking(grid, (carbon = ℓ, phosphorus = ProportionalRemineralisation(:carbn)); store_flux = true)
+
+        # a flux of the class followed into the top of the column is the flux entering the surface cell
+        model = NonhydrostaticModel(grid)
+        sinking = ImplicitSinking(grid, (carbon = ℓ, phosphorus = ProportionalRemineralisation(:carbon)); store_flux = true)
+        OceanBioME.compute_implicit_sinking!(model, sinking, SurfaceFluxes(sinking, (carbon = 10.0, phosphorus = 1.0)), nothing)
+
+        @test column(sinking.flux.carbon)[4] == 10
+        @test column(sinking.remineralisation.phosphorus) ≈ 0.1 * column(sinking.remineralisation.carbon) rtol = 1e-12
+        @test column(sinking.flux.phosphorus) ≈ 0.1 * column(sinking.flux.carbon) rtol = 1e-12
     end
 
     @testset "Depth and oxygen dependent dissolution length ($name)" for (name, oxygen, oxygen_stretch) in
@@ -906,9 +932,15 @@ NPDModels.group_element_tracers(::SiliceousPlankton, args...) = NamedTuple()
         model, bgc = ballasted_column(; dust_deposition = 1e-8)
         sinking = bgc.detritus.sinking
 
-        dust_flux = cpu_column(sinking.flux.soft_dust) .+ cpu_column(sinking.flux.hard_dust)
+        Nz = size(model.grid, 3)
 
-        @test cpu_column(sinking.flux.dust_POC) ≈ ratio .* dust_flux rtol = 1e-12
+        # through the bottom face of every cell
+        dust_flux = cpu_column(sinking.flux.soft_dust)[1:Nz] .+ cpu_column(sinking.flux.hard_dust)[1:Nz]
+
+        @test cpu_column(sinking.flux.dust_POC)[1:Nz] ≈ ratio .* dust_flux rtol = 1e-12
+
+        # and the dust deposited is the flux through the top face of the surface cell
+        @test cpu_column(sinking.flux.soft_dust)[Nz + 1] + cpu_column(sinking.flux.hard_dust)[Nz + 1] ≈ 1e-8
 
         # so much that it takes all of the production, and none is left to dissolve over the dissolution length of the
         # particulate organic carbon

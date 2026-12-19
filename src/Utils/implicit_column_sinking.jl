@@ -50,7 +50,7 @@ Keyword Arguments
 - `open_bottom`: if `true` the flux leaving the floor cell leaves the domain and is stored in the
   `floor_flux` field of the class; otherwise all that reaches the floor cell is remineralised there and
   the floor flux is zero
-- `store_flux`: whether the flux through the bottom face of every cell is also stored, in the `flux`
+- `store_flux`: whether the flux through the bottom face of every cell, and into the top of the column, is also stored, in the `flux`
   field of the class
 """
 struct ImplicitSinking{DL, RM, FL, FI, FX}
@@ -72,6 +72,8 @@ requires_stored_flux(ℓ::NamedTuple) = any(map(requires_stored_flux, values(ℓ
 function ImplicitSinking(grid::AbstractGrid{FT}, dissolution_length; tracer_names = keys(dissolution_length), open_bottom = true, store_flux = false) where FT
     store_flux || !requires_stored_flux(dissolution_length) ||
         throw(ArgumentError("An `ImplicitSinking` with a `ProportionalRemineralisation` needs to store its flux (`store_flux = true`)"))
+
+    validate_followed_classes(dissolution_length)
 
     remineralisation = NamedTuple{tracer_names}(map(_ -> CenterField(grid), tracer_names))
     floor_flux = NamedTuple{tracer_names}(map(_ -> Field{Center, Center, Nothing}(grid), tracer_names))
@@ -244,7 +246,8 @@ negative nothing leaves the cell. MARBL (`compute_particulate_terms` in `marbl_i
 cesm2.2) sinks its particulate organic phosphorus like this with its particulate organic carbon.
 
 The `ImplicitSinking` must be the `sinking` of its component and `name` must come before the class in its
-`tracer_names`. Constructing an `ImplicitSinking` with this rule and `store_flux = false` throws an `ArgumentError`.
+`tracer_names`. Constructing an `ImplicitSinking` with this rule and `store_flux = false`, or without `name` before
+the class, throws an `ArgumentError`.
 
 Example
 =======
@@ -265,6 +268,25 @@ struct ProportionalRemineralisation{name} end
 ProportionalRemineralisation(name::Symbol) = ProportionalRemineralisation{name}()
 
 requires_stored_flux(::ProportionalRemineralisation) = true
+
+followed_class(rule) = nothing
+followed_class(::ProportionalRemineralisation{name}) where name = name
+
+# the classes are sunk in order, so a class is sunk after the one it follows
+validate_followed_classes(dissolution_length) = nothing
+
+function validate_followed_classes(dissolution_length::NamedTuple)
+    names = keys(dissolution_length)
+
+    for (n, rule) in enumerate(values(dissolution_length))
+        followed = followed_class(rule)
+
+        isnothing(followed) || followed in names[1:n-1] ||
+            throw(ArgumentError("The class `$followed` which `$(names[n])` remineralises with must come before it in the `ImplicitSinking`"))
+    end
+
+    return nothing
+end
 
 @inline dissolution_length(ℓ::Number, i, j, k, grid, clock, fields) = ℓ
 @inline dissolution_length(ℓ, i, j, k, grid, clock, fields) = ℓ(i, j, k, grid, clock, fields)
@@ -337,6 +359,8 @@ end
     FT = eltype(grid)
     floor_index = @inbounds floor_indices[i, j, 1]
     F = implicit_sinking_surface_flux(i, j, grid, detritus, bgc, clock, model_fields, val_name)
+
+    store_flux!(i, j, Nz + 1, flux_field, F)
 
     for k in Nz:-1:floor_index
         Δz = Δzᶜᶜᶜ(i, j, k, grid)
