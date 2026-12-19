@@ -31,7 +31,7 @@ carbonate's dissolution like that detritus, so it needs no tracer. That particul
 the plankton's solid waste is less than the hard organic production. With an open bottom its floor flux (the
 ratio times the calcium carbonate floor flux) leaves the domain, and a sediment adds it to the floor fluxes of that
 detritus' particulate classes, whether they sink implicitly or as tracers. With an implicitly sinking
-[`MultiElementRefractoryDissolvedParticulate`](@ref) the hard organic matter is part of its `POC` class, which needs
+[`MultiElementRefractoryDissolvedParticulate`](@ref OceanBioME.Models.NutrientsPlanktonDetritusModels.DetritusModels.MultiElementRefractoryDissolvedParticulate) the hard organic matter is part of its `POC` class, which needs
 `store_flux = true`. With any other detritus there is no hard organic matter.
 
 The production is split between the classes of `production_partitioning`, which sink independently with the

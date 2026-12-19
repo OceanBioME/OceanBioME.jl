@@ -39,7 +39,7 @@ remineralised down each column by an [`ImplicitSinking`](@ref) which stores its 
 `compute_particulate_terms`. The `POP` remineralises in proportion to the `POC` (a
 [`ProportionalRemineralisation`](@ref)). The `POC` is all of the particulate organic carbon: as well as what
 dissolves over its `dissolution_length`, the minerals carry `opal_hard_organic_carbon_ratio` times the `PSi` flux
-and, with an [`ImplicitCalciumCarbonate`](@ref) (which must store its flux), its `hard_organic_carbon_ratio` times
+and, with an [`ImplicitCalciumCarbonate`](@ref OceanBioME.Models.NutrientsPlanktonDetritusModels.InorganicCarbonModels.ImplicitCalciumCarbonate) (which must store its flux), its `hard_organic_carbon_ratio` times
 the calcium carbonate flux through every face, which are taken out of the production of the `POC` that dissolves.
 
 With a `dust_deposition` there are also the classes `soft_dust` and `hard_dust` (kg/m²/s), fed at the surface, and
