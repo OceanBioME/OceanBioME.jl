@@ -496,6 +496,42 @@ using Oceananigans.Biogeochemistry: biogeochemical_auxiliary_fields
         @test tendency(model, :PO₄) ≈ remineralisation.DOP + remineralisation.rDOP rtol = 1e-12
     end
 
+    @testset "Photodegradation is in the surface cell only, over its own thickness" begin
+        stretched_grid = RectilinearGrid(architecture; size = (1, 1, 3), x = (0, 1), y = (0, 1), z = [-10, -6, -3, 0])
+
+        biogeochemistry = NutrientsPlanktonDetritus(stretched_grid;
+                                                    nutrients = Nutrients(; nitrogen = OceanBioME.N, phosphate = OceanBioME.PO₄),
+                                                    plankton = ImplicitProductivity(; nutrient_half_saturations = (phosphate = 0.5, nitrate = 7.17)),
+                                                    detritus = MultiElementRefractoryDissolvedParticulate(stretched_grid),
+                                                    light_attenuation = interface_light(stretched_grid, 100))
+
+        model = NonhydrostaticModel(stretched_grid; advection = nothing, biogeochemistry)
+        set!(model, N = 0, PO₄ = 0, rDOC = 7)
+
+        rDOC_tendency(k) = CUDA.@allowscalar model.biogeochemistry(1, 1, k, stretched_grid, Val(:rDOC), model.clock, fields(model))
+
+        photodegradation = 1 / (18year) * 0.4373 * log(100) * 10 / 3
+
+        @test rDOC_tendency(3) ≈ -(1 / (16000year) + photodegradation) * 7 rtol = 1e-12
+        @test rDOC_tendency(2) ≈ -1 / (16000year) * 7 rtol = 1e-12
+        @test rDOC_tendency(1) ≈ -1 / (16000year) * 7 rtol = 1e-12
+    end
+
+    @testset "Unsupported combinations" begin
+        detritus = MultiElementRefractoryDissolvedParticulate(grid)
+        light_attenuation = interface_light(grid, 100)
+        nutrients = Nutrients(; nitrogen = OceanBioME.N, phosphate = OceanBioME.PO₄)
+
+        @test_throws ArgumentError NutrientsPlanktonDetritus(grid; nutrients = Nutrients(; phosphate = OceanBioME.PO₄), detritus,
+                                                             light_attenuation, inorganic_carbon = CarbonateSystem())
+
+        @test_throws ArgumentError NutrientsPlanktonDetritus(grid; nutrients, detritus, light_attenuation, oxygen = Oxygen())
+
+        @test_throws ArgumentError NutrientsPlanktonDetritus(grid; nutrients, detritus, light_attenuation,
+                                                             inorganic_carbon = ImplicitCalciumCarbonate(grid),
+                                                             sediment = BurialSediment(grid))
+    end
+
     @testset "Dissolved remineralisation with sub-columns" begin
         # no nutrients, so there is no production and the dissolved pools only remineralise
         function no_production_model(subcolumns)

@@ -72,6 +72,7 @@ function NutrientsPlanktonDetritus(grid::AbstractGrid{FT};
     validate_particulate_iron_sinking(nutrients.iron, plankton)
     validate_rain_ratio(plankton, inorganic_carbon)
     validate_interface_light(detritus, light_attenuation)
+    validate_multi_element_detritus(detritus, nutrients, inorganic_carbon, oxygen, sediment)
 
     underlying_biogeochemistry =
         NutrientsPlanktonDetritus{eltype(grid)}(nutrients,
@@ -125,6 +126,21 @@ validate_interface_light(detritus, light_attenuation) = nothing
 function validate_interface_light(::MultiElementRefractoryDissolvedParticulate, light_attenuation)
     :PAR_interface in keys(biogeochemical_auxiliary_fields(light_attenuation)) ||
         throw(ArgumentError("`MultiElementRefractoryDissolvedParticulate` needs a light attenuation model which records `PAR` at the cell faces (an `interface_field`)"))
+
+    return nothing
+end
+
+validate_multi_element_detritus(detritus, nutrients, inorganic_carbon, oxygen, sediment) = nothing
+
+function validate_multi_element_detritus(::MultiElementRefractoryDissolvedParticulate, nutrients, inorganic_carbon, oxygen, sediment)
+    isnothing(nutrients.nitrogen) && !isnothing(inorganic_carbon) &&
+        throw(ArgumentError("`MultiElementRefractoryDissolvedParticulate` with inorganic carbon needs a nitrogen nutrient"))
+
+    isnothing(oxygen) ||
+        throw(ArgumentError("`MultiElementRefractoryDissolvedParticulate` does not work with `Oxygen`, whose nitrification follows the carbon remineralised"))
+
+    sediment isa BurialSediment &&
+        throw(ArgumentError("`MultiElementRefractoryDissolvedParticulate` does not work with `BurialSediment`, which takes up the particulate phosphorus only"))
 
     return nothing
 end
