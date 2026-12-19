@@ -154,11 +154,17 @@ function BurialSediment(grid;
                           Ref(convert(FT, organic_phosphorus_burial_coefficient)),
                           Ref(convert(FT, silica_burial_coefficient)),
                           Ref(convert(FT, maximum_silica_burial_fraction)),
-                          Ref(convert(Union{Nothing, FT}, sedimentary_denitrification_coefficient)),
+                          denitrification_parameter(FT, sedimentary_denitrification_coefficient),
                           carbon_chemistry,
                           seawater_conversion,
                           calculate_bottom_indices(grid))
 end
+
+denitrification_parameter(FT, ::Nothing) = nothing
+denitrification_parameter(FT, coefficient) = Ref(convert(FT, coefficient))
+
+parameter_value(::Nothing) = nothing
+parameter_value(parameter) = parameter[]
 
 # the `Ref`s become numbers, which `[]` also indexes
 Adapt.adapt_structure(to, s::BurialSediment) =
@@ -174,7 +180,7 @@ Adapt.adapt_structure(to, s::BurialSediment) =
                    s.organic_phosphorus_burial_coefficient[],
                    s.silica_burial_coefficient[],
                    s.maximum_silica_burial_fraction[],
-                   s.sedimentary_denitrification_coefficient[],
+                   parameter_value(s.sedimentary_denitrification_coefficient),
                    adapt(to, s.carbon_chemistry),
                    s.seawater_conversion,
                    adapt(to, s.floor_indices))
@@ -190,7 +196,7 @@ function Base.show(io::IO, s::BurialSediment)
     msg *= "├── Opal burial fraction: min($(s.maximum_silica_burial_fraction[]), $(s.silica_burial_coefficient[]) × (0.2 or 0.04))\n"
     msg *= "├── Calcium carbonate burial: $(s.saturated_calcite_burial_fraction[]) where Ω_calcite > $(s.calcite_saturation_threshold[])\n"
     msg *= "├── Iron return fraction: $(s.iron_return_fraction[])\n"
-    msg *= "└── Sedimentary denitrification coefficient: $(s.sedimentary_denitrification_coefficient[])"
+    msg *= "└── Sedimentary denitrification coefficient: $(parameter_value(s.sedimentary_denitrification_coefficient))"
 
     print(io, msg)
 
@@ -686,7 +692,7 @@ function organic_diagnostics(npd::MultiElementNPD, sediment, burial_operation, f
     iron = :Fe in keys(tracers) ? (PFe_floor_flux = floor_fluxes.particulate_iron, Fe_burial = burial_operation(iron_burial)) :
                                   NamedTuple()
 
-    redox = isnothing(sediment.sedimentary_denitrification_coefficient[]) ? NamedTuple() :
+    redox = isnothing(sediment.sedimentary_denitrification_coefficient) ? NamedTuple() :
             (sedimentary_denitrification = burial_operation(sedimentary_denitrification),
              other_remineralisation = burial_operation(other_remineralisation))
 
