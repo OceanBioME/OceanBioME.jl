@@ -340,9 +340,9 @@ end
     @inbounds field[i, j, k] = quantity(carbon_chemistry; DIC, T, S, Alk, water_pressure, phosphate, silicate)
 end
 
-@inline hydrostatic_pressure(model_fields::NamedTuple{N}, i, j, k, grid, g) where N =
-    @inbounds :pressure in N ? model_fields.pressure[i, j, k] :
-              abs(znode(i, j, k, grid, Center(), Center(), Center())) * g * 1026 / 100000
+# bar, the model's `pressure` field where it has one, otherwise hydrostatic at the height `z` (m)
+@inline hydrostatic_pressure(model_fields::NamedTuple{N}, i, j, k, grid, g, z = znode(i, j, k, grid, Center(), Center(), Center())) where N =
+    @inbounds :pressure in N ? model_fields.pressure[i, j, k] : abs(z) * convert(eltype(grid), g * 1026 / 100000)
 
 # With `replicates > 1` the tracers are `DIC1`, `Alk1`, `CaCO₃1`, `DIC2`, … (with the saturation
 # fields `Ω1`, `Ω2`, …) rather than `DIC`, `Alk` and `CaCO₃`, and each replicate evolves independently

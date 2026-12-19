@@ -40,12 +40,12 @@ quantity, writes it to `--output`, and exits non-zero if any relative difference
 
 - `tendencies`: a `NutrientsPlanktonDetritus` model of each column with `ManyPhytoZoo` plankton set up as the
   case's plankton (the general sets are in `tendencies.jl`), `MultiElementRefractoryDissolvedParticulate` detritus,
-  MARBL's iron, ligand, oxygen and nitrogen redox, `ImplicitCalciumCarbonate`, and MARBL's state, light, dust and
+  MARBL's iron, ligand, oxygen and nitrogen redox, `ImplicitCalciumCarbonate`, a `BurialSediment` set up as MARBL's
+  sediment (with MARBL's `pressure` as the model's `pressure` field), and MARBL's state, light, dust and
   `o2_consumption_scalef`, with the iron of the dissolving dust and `iron_sed_flux` added as a forcing on `Fe`, against
   MARBL's `J_<tracer>`, separately above the floor cell and in it; the relative difference is only measured where `J`
-  exceeds 1e-9 of its largest magnitude in the column. The plankton and the semi-labile dissolved organic matter are
-  held to the tolerance in every cell, and the other tracers above the floor cell only, since MARBL's sediments act
-  in the floor cell. The carbon dioxide of the coccolithophores is the model's own, from MARBL's carbonate chemistry
-  (`carbonate_chemistry.jl`) at MARBL's pressure.
+  exceeds 1e-9 of its largest magnitude in the column. Every tracer is held to the tolerance in every cell. The carbon
+  dioxide of the coccolithophores is the model's own, from MARBL's carbonate chemistry (`carbonate_chemistry.jl`) at
+  MARBL's pressure.
 
 `test/test_MARBL_regression.jl` runs the `cesm2.1` carbonate, light and tendency checks as part of the test suite.
