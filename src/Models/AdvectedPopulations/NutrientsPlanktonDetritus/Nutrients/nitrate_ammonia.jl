@@ -15,7 +15,7 @@ With a `nitrification_light_limit` there is no nitrification where the `PAR` at 
 above the limit, all of it where the `PAR` at the top face is at or below the limit, and between the two the
 fraction `log(PAR_bottom / limit) / log(PAR_bottom / PAR_top)` of it, as in MARBL's `compute_nitrif`. The model's
 light attenuation must then record `PAR` at the cell faces (an `interface_field`), and when the light is split
-between sub-columns (a [`SubcolumnPAR`](@ref)) the fraction is averaged over them.
+between sub-columns (a [`SubcolumnPAR`](@ref OceanBioME.Light.SubcolumnPAR)) the fraction is averaged over them.
 
 Keyword Arguments
 =================
