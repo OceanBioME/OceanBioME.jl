@@ -291,3 +291,34 @@ end
 
 group_element_tracers(detritus::MultiElementRefractoryDissolvedParticulate, bgc, ::Val{:iron}) =
     detritus_tracers(detritus, (; POC = iron_ratio(bgc.plankton, bgc) / carbon_ratio(bgc.plankton, bgc)))
+
+# the tracers of a `ManyPhytoZoo` which hold an element: those of each autotroph in `autotroph_ratios`, keyed
+# by (C, Chl, P, Fe, Si, CaCO₃), and the carbon of each zooplankton
+function member_element_tracers(p::ManyPhytoZoo, autotroph_ratios, zooplankton_ratio)
+    autotroph_tracers = map(values(p.autotrophs)) do a
+        names = filter(name -> !isnothing(a.tracers[name]), keys(autotroph_ratios))
+        NamedTuple{map(name -> PlanktonModels.tracer_name(a.tracers[name]), names)}(values(autotroph_ratios[names]))
+    end
+
+    zooplankton_tracers = map(z -> (; PlanktonModels.tracer_name(z.tracers.C) => zooplankton_ratio), values(p.zooplankton))
+
+    return merge(NamedTuple(), autotroph_tracers..., zooplankton_tracers...)
+end
+
+group_element_tracers(p::ManyPhytoZoo{FT}, bgc, ::Val{:carbon}) where FT =
+    member_element_tracers(p, (C = one(FT), CaCO₃ = one(FT)), one(FT))
+
+group_element_tracers(p::ManyPhytoZoo, bgc, ::Val{:nitrogen}) =
+    member_element_tracers(p, (; C = p.nitrogen_ratio), p.nitrogen_ratio)
+
+group_element_tracers(p::ManyPhytoZoo{FT}, bgc, ::Val{:phosphate}) where FT =
+    member_element_tracers(p, (; P = one(FT)), p.zooplankton_phosphorus_ratio)
+
+group_element_tracers(p::ManyPhytoZoo{FT}, bgc, ::Val{:iron}) where FT =
+    member_element_tracers(p, (; Fe = one(FT)), p.zooplankton_iron_ratio)
+
+group_element_tracers(p::ManyPhytoZoo{FT}, bgc, ::Val{:silicate}) where FT =
+    member_element_tracers(p, (; Si = one(FT)), zero(FT))
+
+group_element_tracers(p::ManyPhytoZoo, bgc, ::Val{:oxygen}) =
+    member_element_tracers(p, (; C = -bgc.oxygen.production_oxygen_carbon_ratio), -bgc.oxygen.production_oxygen_carbon_ratio)
