@@ -302,7 +302,7 @@ carbon. Each [`Autotroph`](@ref) has carbon, chlorophyll, phosphorus and iron tr
 carbonate for silicifiers and calcifiers) and each [`Heterotroph`](@ref) a carbon tracer, named after their keys in
 `autotrophs` and `zooplankton`. It needs the temperature `T` (°C), nitrate and ammonium ([`NitrateAmmonia`](@ref)),
 `PO₄`, `Fe`, `Si` for silicifiers, and the dissolved organic phosphorus `DOP` of a
-[`MultiElementRefractoryDissolvedParticulate`](@ref); calcifiers need an [`ImplicitCalciumCarbonate`](@ref) with
+[`MultiElementRefractoryDissolvedParticulate`](@ref); calcifiers need an [`ImplicitCalciumCarbonate`](@ref OceanBioME.Models.NutrientsPlanktonDetritusModels.InorganicCarbonModels.ImplicitCalciumCarbonate) with
 `particulate_fraction = nothing`.
 
 The defaults are MARBL's in CESM2.1: small phytoplankton `sp`, diatoms `diat`, diazotrophs `diaz` and one
