@@ -45,7 +45,10 @@ using GibbsSeaWater: gsw_p_from_z, gsw_t_from_ct, gsw_sp_from_sr
     end
 
     @testset "tendencies in the floor cell" begin
-        model = burial_model()
+        sediment = BurialSediment(grid; particulate_burial_intercept = Ref(0.013), particulate_burial_coefficient = Ref(0.53),
+                                  saturated_calcite_burial_fraction = Ref(1.0))
+
+        model = burial_model(; sediment)
 
         bgc = model.biogeochemistry.underlying_biogeochemistry
         sediment = model.biogeochemistry.sediment
@@ -96,7 +99,7 @@ using GibbsSeaWater: gsw_p_from_z, gsw_t_from_ct, gsw_sp_from_sr
         # it acts in the floor cell only
         @test count(!iszero, on_architecture(CPU(), interior(model.timestepper.Gⁿ.PO₄))) == 1
 
-        # the parameters can be changed in place: nothing buried, so all of both floor fluxes is returned
+        # the parameters passed as `Ref`s can be changed in place: nothing buried, so all of both floor fluxes is returned
         sediment.particulate_burial_intercept[] = 0
         sediment.particulate_burial_coefficient[] = 0
         sediment.saturated_calcite_burial_fraction[] = 0

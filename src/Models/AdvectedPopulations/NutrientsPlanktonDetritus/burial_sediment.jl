@@ -26,14 +26,14 @@ takes, with the TEOS-10 sea pressure at the floor.
 """
 struct TEOS10Conversion end
 
-struct BurialSediment{P, CC, SC, FI}
-          particulate_burial_intercept :: P  # –
-        particulate_burial_coefficient :: P  # –
-    particulate_burial_half_saturation :: P  # mmol C m⁻² s⁻¹
-       maximum_organic_burial_fraction :: P  # –
-          calcite_saturation_threshold :: P  # –
-     saturated_calcite_burial_fraction :: P  # –
-                  iron_return_fraction :: P  # –
+struct BurialSediment{BI, BC, BH, MB, ST, SB, IR, CC, SC, FI}
+          particulate_burial_intercept :: BI # –
+        particulate_burial_coefficient :: BC # –
+    particulate_burial_half_saturation :: BH # mmol C m⁻² s⁻¹
+       maximum_organic_burial_fraction :: MB # –
+          calcite_saturation_threshold :: ST # –
+     saturated_calcite_burial_fraction :: SB # –
+                  iron_return_fraction :: IR # –
                       carbon_chemistry :: CC
                    seawater_conversion :: SC
                          floor_indices :: FI
@@ -57,7 +57,7 @@ particulate iron reaching the floor as MARBL does, and returns the rest to the f
 what is buried leaves the model.
 
 The organic burial fraction is `min(maximum_organic_burial_fraction, a + b F² / (h + F)²)`, where `F` is the
-organic carbon reaching the floor. The parameters are stored in `Ref`s and can be changed while a simulation runs.
+organic carbon reaching the floor. A parameter passed as a `Ref` can be changed while a simulation runs.
 
 Keyword Arguments
 =================
@@ -103,19 +103,22 @@ function BurialSediment(grid;
 
     FT = eltype(grid)
 
-    return BurialSediment(Ref(convert(FT, particulate_burial_intercept)),
-                          Ref(convert(FT, particulate_burial_coefficient)),
-                          Ref(convert(FT, particulate_burial_half_saturation)),
-                          Ref(convert(FT, maximum_organic_burial_fraction)),
-                          Ref(convert(FT, calcite_saturation_threshold)),
-                          Ref(convert(FT, saturated_calcite_burial_fraction)),
-                          Ref(convert(FT, iron_return_fraction)),
+    return BurialSediment(burial_parameter(FT, particulate_burial_intercept),
+                          burial_parameter(FT, particulate_burial_coefficient),
+                          burial_parameter(FT, particulate_burial_half_saturation),
+                          burial_parameter(FT, maximum_organic_burial_fraction),
+                          burial_parameter(FT, calcite_saturation_threshold),
+                          burial_parameter(FT, saturated_calcite_burial_fraction),
+                          burial_parameter(FT, iron_return_fraction),
                           carbon_chemistry,
                           seawater_conversion,
                           calculate_bottom_indices(grid))
 end
 
-# the `Ref`s become numbers, which `[]` also indexes
+burial_parameter(FT, parameter::Number) = convert(FT, parameter)
+burial_parameter(FT, parameter::Ref) = parameter
+
+# a `Ref` becomes its number, which `[]` also indexes
 Adapt.adapt_structure(to, s::BurialSediment) =
     BurialSediment(s.particulate_burial_intercept[],
                    s.particulate_burial_coefficient[],
