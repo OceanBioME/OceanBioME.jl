@@ -1,4 +1,4 @@
-using Oceananigans.Operators: Δzᶜᶜᶠ
+using Oceananigans.Operators: Δzᶜᶜᶜ
 
 function update_tendencies!(bgc, sediment_model::BiogeochemicalSediment, model)
     coupled_fields = coupled_tracers(sediment_model)
@@ -34,6 +34,6 @@ end
         k = bottom_indices[i, j, 1]
 
         # eflux in X/m²/s
-        @inbounds G[i, j, k] += sediment_tendencies(i, j, grid, args...) / Δzᶜᶜᶠ(i, j, k, grid) 
+        @inbounds G[i, j, k] += sediment_tendencies(i, j, grid, args...) / Δzᶜᶜᶜ(i, j, k, grid)
     end
 end

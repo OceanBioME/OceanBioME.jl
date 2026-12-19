@@ -82,7 +82,7 @@ function test_sediment(grid, biogeochemistry, model_name, advection = WENO(order
     return model
 end
 
-bottom_height(x, y) = -1000 + 500 * exp(- (x^2 + y^2) / 250) # a perfect hill
+bottom_height(x, y) = -500 + 400 * exp(- (x^2 + y^2) / 25) # a perfect hill
 
 rectilinear_grid = RectilinearGrid(
     architecture;
@@ -107,7 +107,22 @@ immersed_latlon_grid = ImmersedBoundaryGrid(
     GridFittedBottom(bottom_height)
 )
 
-grids = (rectilinear_grid, latlon_grid, immersed_latlon_grid)
+stretched_size = 16
+
+# the floor is above the bottom of the grid, where the cell thickness and the spacing of the cell centres differ
+immersed_stretched_grid = ImmersedBoundaryGrid(
+    RectilinearGrid(
+        architecture;
+        size = (4, 4, stretched_size),
+        halo = (4, 4, 3),
+        x = (0, 10),
+        y = (0, 10),
+        z = [-500 * (1 - k / stretched_size)^2 for k in 0:stretched_size]
+    ),
+    GridFittedBottom(-200)
+)
+
+grids = (rectilinear_grid, latlon_grid, immersed_latlon_grid, immersed_stretched_grid)
 models = (NonhydrostaticModel, HydrostaticFreeSurfaceModel) # exercises both `substep_sediment!` methods (RK3 and AB2)
 
 @testset "Sediment integration" begin

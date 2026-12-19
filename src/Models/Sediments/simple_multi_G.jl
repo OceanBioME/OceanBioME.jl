@@ -2,7 +2,7 @@ using Oceananigans.Units
 
 using Oceananigans.Architectures: architecture, on_architecture
 using Oceananigans.Fields: Center
-using Oceananigans.Grids: znode
+using Oceananigans.Grids: znode, @allowscalar
 
 import Base: show, summary
 
@@ -109,7 +109,7 @@ SimpleMultiGSediment(grid;
                      fast_fraction = 0.74,
                      slow_fraction = 0.26,
                      refactory_fraction = 0.1,
-                     sedimentation_rate = 982 * abs(znode(1, 1, 1, grid, Center(), Center(), Center())) ^ (-1.548), # cm/year, incorrect for D < 100m
+                     sedimentation_rate = 982 * abs(@allowscalar znode(1, 1, 1, grid, Center(), Center(), Center())) ^ (-1.548), # cm/year, incorrect for D < 100m
                      anoxia_half_saturation = 1.0, # mmol/m³ (arbitarily low)
                      nitrate_oxidation_params = on_architecture(architecture(grid), (- 1.9785, 0.2261, -0.0615, -0.0289, - 0.36109, - 0.0232)),
                      denitrification_params = on_architecture(architecture(grid), (- 3.0790, 1.7509, 0.0593, - 0.1923, 0.0604, 0.0662)),
