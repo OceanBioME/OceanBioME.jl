@@ -73,7 +73,7 @@ The fraction ``f_{Fe}`` of it is returned to the floor cell and the rest is buri
 | ``f_{sat}``         | `saturated_calcite_burial_fraction`  | 1              | -               |
 | ``f_{Fe}``          | `iron_return_fraction`               | 0              | -               |
 
-The parameters are stored as `Ref`s, so they can be changed while a simulation runs, for example to tune the burial to balance a river source (`sediment.particulate_burial_coefficient[] = 0.4`).
+A parameter passed as a `Ref` (`particulate_burial_coefficient = Ref(0.53)`) can be changed while a simulation runs, for example to tune the burial to balance a river source (`sediment.particulate_burial_coefficient[] = 0.4`).
 
 ## Model conservations
 
