@@ -1,22 +1,12 @@
 using OceanBioME: CarbonChemistry, DRTSafeSolver
-using OceanBioME.Models.CarbonChemistryModel: PressureCorrection, KSP_calcite, KSP_aragonite,
+using OceanBioME.Models.CarbonChemistryModel: KF_dickson_riley, KSP_calcite, KSP_aragonite,
                                               carbonate_concentration, calcium_carbonate_saturation
 using Oceananigans.AbstractOperations: KernelFunctionOperation
-
-# Dickson and Riley (1979) on the total scale, as in MARBL's `comp_co2calc_coeffs`
-struct DicksonRileyKF{PC}
-    pressure_correction :: PC
-end
-
-@inline (c::DicksonRileyKF)(T, S, Is, KS; P = nothing) =
-    c.pressure_correction(T, P) *
-    exp(1590.2 / T - 12.641 + 1.525 * √Is + log(1 - 0.001005 * S) + log(1 + 0.14 / 96.062 * S / 1.80655 / KS))
 
 # MARBL's pH bracket (6 to 9), tolerance and iteration caps are the `DRTSafeSolver` defaults
 marbl_carbon_chemistry(calcium_carbonate_solubility) =
     CarbonChemistry(; density_function = (T, S, P, longitude, latitude) -> 1026, # kg/m³, MARBL's rho_sw
-                      fluoride = DicksonRileyKF(PressureCorrection(; a₀ = -9.78, a₁ = -0.009, a₂ = -0.000942,
-                                                                     b₀ = -0.00391, b₁ = 0.000054)),
+                      fluoride = KF_dickson_riley(),
                       calcium_carbonate_solubility,
                       solver = DRTSafeSolver())
 
