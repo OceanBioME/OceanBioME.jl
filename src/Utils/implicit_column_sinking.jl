@@ -39,7 +39,9 @@ where `Fᵢₙ` is the flux entering through its top: the solution of `dF/dz = �
 `remineralisation` field of the class.
 
 `dissolution_length` (m) is a number or a function called as `ℓ(i, j, k, grid, clock, fields)`, such as a
-[`DepthDependentDissolutionLength`](@ref), for all of the classes, or a `NamedTuple` of these by class name.
+[`DepthDependentDissolutionLength`](@ref), for all of the classes, or a `NamedTuple` of these by class name. A
+class given an [`UndecayedProduction`](@ref) or a [`ProportionalRemineralisation`](@ref) leaves its cells by that
+rule.
 
 Keyword Arguments
 =================
@@ -64,7 +66,13 @@ convert_dissolution_length(FT, ℓ::Number) = convert(FT, ℓ)
 convert_dissolution_length(FT, ℓ::NamedTuple) = map(ℓ -> convert_dissolution_length(FT, ℓ), ℓ)
 convert_dissolution_length(FT, ℓ) = ℓ
 
+requires_stored_flux(ℓ) = false
+requires_stored_flux(ℓ::NamedTuple) = any(map(requires_stored_flux, values(ℓ)))
+
 function ImplicitSinking(grid::AbstractGrid{FT}, dissolution_length; tracer_names = keys(dissolution_length), open_bottom = true, store_flux = false) where FT
+    store_flux || !requires_stored_flux(dissolution_length) ||
+        throw(ArgumentError("An `ImplicitSinking` with a `ProportionalRemineralisation` needs to store its flux (`store_flux = true`)"))
+
     remineralisation = NamedTuple{tracer_names}(map(_ -> CenterField(grid), tracer_names))
     floor_flux = NamedTuple{tracer_names}(map(_ -> Field{Center, Center, Nothing}(grid), tracer_names))
 
@@ -122,6 +130,142 @@ end
 Adapt.adapt_structure(to, d::DepthDependentDissolutionLength) =
     DepthDependentDissolutionLength(Adapt.adapt(to, d.f))
 
+"""
+    DepthOxygenDependentDissolutionLength([FT = Float64;] base_length, kwargs...)
+
+The dissolution length of MARBL's soft particle classes (`compute_particulate_terms` in
+`marbl_interior_tendency_mod.F90`, cesm2.2): `base_length` stretched where the oxygen is below
+`oxygen_range[2]`, by a factor which grows linearly to `low_oxygen_factor` at `oxygen_range[1]`, and scaled by a
+factor interpolated linearly between `depth_factors` at `depths`, at the depth of the cell's lower face. The
+oxygen is the `O₂` tracer, and there is no stretch in a model without one.
+
+Keyword Arguments
+=================
+
+- `base_length`: (required) the dissolution length above the first of the `depths` where there is oxygen (m)
+- `depths`: the depths the `depth_factors` are given at (m; MARBL's `parm_scalelen_z`)
+- `depth_factors`: the factor at each of the `depths`, held above the first and below the last (MARBL's
+  `parm_scalelen_vals`)
+- `oxygen_range`: the oxygen concentrations at and below which the stretch is `low_oxygen_factor`, and above which
+  there is none (mmol O₂/m³; MARBL's `o2_sf_o2_range_lo` and `o2_sf_o2_range_hi`)
+- `low_oxygen_factor`: the stretch at low oxygen (MARBL's `o2_sf_val_lo_o2`)
+"""
+struct DepthOxygenDependentDissolutionLength{FT, N, O}
+          base_length :: FT             # m
+               depths :: NTuple{N, FT}  # m
+        depth_factors :: NTuple{N, FT}
+         oxygen_range :: NTuple{2, FT}  # mmol O₂/m³
+    low_oxygen_factor :: FT
+               oxygen :: O
+end
+
+function DepthOxygenDependentDissolutionLength(FT = Float64;
+                                               base_length,
+                                               depths = (100, 250, 500, 1000),  # m
+                                               depth_factors = (1, 3.6, 4.7, 4.8),
+                                               oxygen_range = (5, 45),          # mmol O₂/m³
+                                               low_oxygen_factor = 2.6)
+
+    return DepthOxygenDependentDissolutionLength(convert(FT, base_length), convert.(FT, depths), convert.(FT, depth_factors),
+                                                 convert.(FT, oxygen_range), convert(FT, low_oxygen_factor), nothing)
+end
+
+Adapt.@adapt_structure DepthOxygenDependentDissolutionLength
+
+@inline low_oxygen_stretch(ℓ, i, j, k, ::Nothing) = 1
+
+@inline function low_oxygen_stretch(ℓ, i, j, k, oxygen)
+    low, high = ℓ.oxygen_range
+    O₂ = @inbounds oxygen[i, j, k]
+
+    return 1 + (ℓ.low_oxygen_factor - 1) * clamp((high - O₂) / (high - low), 0, 1)
+end
+
+@inline function depth_factor(depths::NTuple{N}, factors, z) where N
+    factor = first(factors)
+
+    @inbounds for n in 2:N
+        interpolated = factors[n-1] + (factors[n] - factors[n-1]) * (z - depths[n-1]) / (depths[n] - depths[n-1])
+        factor = ifelse(z >= depths[n-1], interpolated, factor)
+    end
+
+    return @inbounds ifelse(z >= depths[N], factors[N], factor)
+end
+
+@inline function (ℓ::DepthOxygenDependentDissolutionLength)(i, j, k, grid, clock, fields)
+    lower_face_depth = -znode(i, j, k, grid, Center(), Center(), Face())
+
+    return depth_factor(ℓ.depths, ℓ.depth_factors, lower_face_depth) *
+           (ℓ.base_length * low_oxygen_stretch(ℓ, i, j, k, ℓ.oxygen))
+end
+
+"""
+    UndecayedProduction(dissolution_length)
+
+A rule for a class of an [`ImplicitSinking`](@ref) by which what is produced in a cell leaves it without
+dissolving: the flux leaving the bottom of a cell of thickness `Δz` is
+
+    F = Fᵢₙ exp(-Δz / ℓ) + Π Δz,
+
+where `Fᵢₙ` is the flux entering through its top, `Π` the production and `ℓ` the `dissolution_length` (m), a
+number or a function called as `ℓ(i, j, k, grid, clock, fields)`. MARBL (`compute_particulate_terms` in
+`marbl_interior_tendency_mod.F90`, cesm2.2) sinks its hard classes like this.
+
+Example
+=======
+
+```jldoctest
+julia> using OceanBioME, Oceananigans
+
+julia> grid = RectilinearGrid(size = (1, 1, 10), extent = (1, 1, 1000));
+
+julia> sinking = ImplicitSinking(grid, (soft = 500, hard = UndecayedProduction(40000)));
+
+julia> summary(sinking)
+"ImplicitSinking(ℓ=(soft = 500.0, hard = UndecayedProduction{Float64}(40000.0)) m)"
+```
+"""
+struct UndecayedProduction{L}
+    dissolution_length :: L
+end
+
+Adapt.@adapt_structure UndecayedProduction
+
+convert_dissolution_length(FT, rule::UndecayedProduction) =
+    UndecayedProduction(convert_dissolution_length(FT, rule.dissolution_length))
+
+"""
+    ProportionalRemineralisation(name)
+
+A rule for a class of an [`ImplicitSinking`](@ref) which remineralises with another of its classes, `name`: in
+each cell its remineralisation is that of `name` times the ratio of their fluxes entering the cell or, where no
+flux of `name` enters, of their productions, and the flux leaving follows from what is left. Where that would be
+negative nothing leaves the cell. MARBL (`compute_particulate_terms` in `marbl_interior_tendency_mod.F90`,
+cesm2.2) sinks its particulate organic phosphorus like this with its particulate organic carbon.
+
+The `ImplicitSinking` must be the `sinking` of its component and `name` must come before the class in its
+`tracer_names`. Constructing an `ImplicitSinking` with this rule and `store_flux = false` throws an `ArgumentError`.
+
+Example
+=======
+
+```jldoctest
+julia> using OceanBioME, Oceananigans
+
+julia> grid = RectilinearGrid(size = (1, 1, 10), extent = (1, 1, 1000));
+
+julia> sinking = ImplicitSinking(grid, (POC = 100, POP = ProportionalRemineralisation(:POC)); store_flux = true);
+
+julia> summary(sinking)
+"ImplicitSinking(ℓ=(POC = 100.0, POP = ProportionalRemineralisation{:POC}()) m)"
+```
+"""
+struct ProportionalRemineralisation{name} end
+
+ProportionalRemineralisation(name::Symbol) = ProportionalRemineralisation{name}()
+
+requires_stored_flux(::ProportionalRemineralisation) = true
+
 @inline dissolution_length(ℓ::Number, i, j, k, grid, clock, fields) = ℓ
 @inline dissolution_length(ℓ, i, j, k, grid, clock, fields) = ℓ(i, j, k, grid, clock, fields)
 
@@ -133,8 +277,57 @@ cell `(i, j, k)`. A component with an [`ImplicitSinking`](@ref) adds a method fo
 """
 function implicit_sinking_production end
 
+"""
+    implicit_sinking_surface_flux(i, j, grid, component, bgc, clock, fields, val_name)
+
+Return the flux of the implicitly sinking class `val_name` (a `Val{:name}`) of `component` into the top of
+column `(i, j)`, which is zero unless the component adds a method for the class.
+"""
+@inline implicit_sinking_surface_flux(i, j, grid, component, bgc, clock, fields, val_name) = zero(grid)
+
 dissolution_length(s::ImplicitSinking{<:NamedTuple}, name) = s.dissolution_length[name]
 dissolution_length(s::ImplicitSinking, name) = s.dissolution_length
+
+# the dissolution length reading the oxygen of `model`
+model_dissolution_length(ℓ, model) = ℓ
+
+model_dissolution_length(ℓ::DepthOxygenDependentDissolutionLength, model) =
+    DepthOxygenDependentDissolutionLength(ℓ.base_length, ℓ.depths, ℓ.depth_factors, ℓ.oxygen_range, ℓ.low_oxygen_factor,
+                                          get(model.tracers, :O₂, nothing))
+
+model_dissolution_length(rule::UndecayedProduction, model) =
+    UndecayedProduction(model_dissolution_length(rule.dissolution_length, model))
+
+# the flux leaving the bottom of cell `k` of thickness `Δz`, which `Fᵢₙ` enters and which produces `Π`
+@inline function outgoing_sinking_flux(ℓ, i, j, k, grid, component, bgc, Fᵢₙ, Π, Δz, clock, fields, auxiliary_fields)
+    ℓₖ = dissolution_length(ℓ, i, j, k, grid, clock, fields)
+
+    x = Δz / ℓₖ
+    transmitted = exp(-x)
+    retained = ifelse(x == 0, one(x), -expm1(-x) / x)
+
+    return Fᵢₙ * transmitted + Π * Δz * retained
+end
+
+@inline function outgoing_sinking_flux(rule::UndecayedProduction, i, j, k, grid, component, bgc, Fᵢₙ, Π, Δz, clock, fields, auxiliary_fields)
+    ℓₖ = dissolution_length(rule.dissolution_length, i, j, k, grid, clock, fields)
+
+    return Fᵢₙ * exp(-Δz / ℓₖ) + Π * Δz
+end
+
+# MARBL's particulate organic phosphorus in `compute_particulate_terms`
+@inline function outgoing_sinking_flux(::ProportionalRemineralisation{name}, i, j, k, grid, component, bgc, Fᵢₙ, Π, Δz, clock, fields, auxiliary_fields) where name
+    followed_flux = component.sinking.flux[name]
+
+    followed_remineralisation = @inbounds component.sinking.remineralisation[name][i, j, k]
+    followed_incoming_flux = @inbounds followed_flux[i, j, k + 1]
+    followed_production = followed_remineralisation + @inbounds(followed_flux[i, j, k] - followed_incoming_flux) / Δz
+
+    ratio = ifelse(followed_incoming_flux > 0, Fᵢₙ / followed_incoming_flux,
+                   ifelse(followed_production > 0, Π / followed_production, zero(Π)))
+
+    return max(0, Fᵢₙ + (Π - ratio * followed_remineralisation) * Δz)
+end
 
 @kernel function implicit_sinking_column!(grid, detritus, bgc, model_fields, aux,
                                            remineralisation, floor_flux, flux_field, floor_indices,
@@ -143,20 +336,15 @@ dissolution_length(s::ImplicitSinking, name) = s.dissolution_length
 
     FT = eltype(grid)
     floor_index = @inbounds floor_indices[i, j, 1]
-    F = zero(FT)
+    F = implicit_sinking_surface_flux(i, j, grid, detritus, bgc, clock, model_fields, val_name)
 
     for k in Nz:-1:floor_index
         Δz = Δzᶜᶜᶜ(i, j, k, grid)
 
         Π = implicit_sinking_production(i, j, k, grid, detritus, bgc, model_fields, aux, val_name)
 
-        ℓₖ = dissolution_length(ℓ, i, j, k, grid, clock, model_fields)
-
         Fᵢₙ = F
-        x = Δz / ℓₖ
-        transmitted = exp(-x)
-        retained = ifelse(x == 0, one(x), -expm1(-x) / x)
-        F = Fᵢₙ * transmitted + Π * Δz * retained
+        F = outgoing_sinking_flux(ℓ, i, j, k, grid, detritus, bgc, Fᵢₙ, Π, Δz, clock, model_fields, aux)
 
         at_closed_floor = (k == floor_index) & !open_bottom
         R = ifelse(at_closed_floor, Π + Fᵢₙ / Δz, Π + (Fᵢₙ - F) / Δz)
@@ -184,7 +372,7 @@ function compute_implicit_sinking!(model, sinking::ImplicitSinking, component, b
     Nz = size(grid, 3)
 
     for name in keys(sinking.remineralisation)
-        ℓ = dissolution_length(sinking, name)
+        ℓ = model_dissolution_length(dissolution_length(sinking, name), model)
         flux_field = isnothing(sinking.flux) ? nothing : sinking.flux[name]
         launch!(architecture(grid), grid, :xy, implicit_sinking_column!,
                 grid, component, bgc, fields(model), biogeochemical_auxiliary_fields(model.biogeochemistry),

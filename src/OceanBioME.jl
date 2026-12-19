@@ -55,7 +55,7 @@ export Sediments, FlatSediment
 
 # Utilities
 export column_advection_timescale, sinking_advection_timescale, Budget, ExplicitSinking, ImplicitSinking,
-       DepthDependentDissolutionLength
+       DepthDependentDissolutionLength, UndecayedProduction, ProportionalRemineralisation
 
 # Positivity preservation utilities
 export ScaleNegativeTracers, ZeroNegativeTracers
