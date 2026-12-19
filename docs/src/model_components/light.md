@@ -70,6 +70,24 @@ light_attenuation = SingleBandPhotosyntheticallyActiveRadiation(grid, 100; inter
 | ``\chi^\star``        | `chlorophyll_branch_position`  | mg Chl / m³                        |
 | ``\chi_\text{min}``   | `minimum_chlorophyll`          | mg Chl / m³                        |
 
+### Sub-columns
+
+The light in each water column can be split between sub-columns, for example open water and water under sea ice. Sub-column ``n`` covers the fraction ``\phi_n`` of the cell and receives ``r_n`` times the cell mean surface shortwave, so, since the attenuation is shared, its light is ``PAR_n = r_n PAR``. These are given to the single band model with the `subcolumns` keyword, where each weight is a number or a two dimensional field:
+
+```@example single_band
+subcolumns = SubcolumnPAR(area_fractions = (0.25, 0.75), shortwave_ratios = (3.4, 0.2))
+
+light_attenuation = SingleBandPhotosyntheticallyActiveRadiation(grid, 100; interface_field = ZFaceField(grid), subcolumns)
+```
+
+The `PAR` and `PAR_interface` auxiliary fields are then `SubcolumnPAR` fields, which index, and are output, as the mean light, so a rate which is linear in light is unchanged. A rate ``f`` which is not linear is instead averaged over the sub-columns,
+
+```math
+\overline{f} = \sum_n \phi_n f(r_n PAR),
+```
+
+by `subcolumn_average(f, subcolumn_light(PAR, i, j, k))`, which, when the light is not split, is `f(PAR[i, j, k])`. A rate of several light values, such as the ``PAR`` at the two faces of a cell, is given each of them, and they are all taken in the same sub-column.
+
 ## Recording PAR at cell faces
 
 By default, the light attenuation models above return ``PAR`` sampled at the *centre* of each grid cell, found by integrating the attenuation downward from the surface. `TwoBandPhotosyntheticallyActiveRadiation`, `SingleBandPhotosyntheticallyActiveRadiation` and `PrescribedAttenuationPAR` can additionally be given a field on which to record the attenuation at cell *faces* (interfaces), by passing the `interface_field` keyword argument, for example:
