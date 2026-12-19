@@ -138,7 +138,8 @@ tendency(model, name, k = 1) =
     end
 
     @testset "Tendencies are inferred and do not allocate" begin
-        grid = RectilinearGrid(architecture; size = (1, 1, 1), extent = (1, 1, 10))
+        # the tendency function is called directly, which is scalar indexing on a GPU
+        grid = RectilinearGrid(CPU(); size = (1, 1, 1), extent = (1, 1, 10))
         model = many_phyto_zoo_column(grid; plankton = two_by_two())
         bgc = model.biogeochemistry.underlying_biogeochemistry
         model_fields = fields(model)
