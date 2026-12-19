@@ -1,6 +1,6 @@
 module DetritusModels
 
-export Detritus, DissolvedParticulate, InstantRemineralisationDetritus, CarbonNitrogenDissolvedParticulate
+export Detritus, DissolvedParticulate, InstantRemineralisationDetritus, CarbonNitrogenDissolvedParticulate, MultiElementRefractoryDissolvedParticulate
 
 using Adapt
 using Oceananigans.Grids: AbstractGrid
@@ -66,6 +66,7 @@ include("instant_remineralisation.jl")
 include("single_detritus.jl")
 include("single_element.jl")
 include("carbon_nitrogen.jl")
+include("multi_element.jl")
 
 update_biogeochemical_state!(model, detritus::AbstractSinkingDetritus{<:ImplicitSinking}, npd::NutrientsPlanktonDetritus) =
     compute_implicit_sinking!(model, detritus.sinking, detritus, npd)
