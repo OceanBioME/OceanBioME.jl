@@ -414,6 +414,11 @@ function ManyPhytoZoo(FT = Float64;
                       autotroph_loss_threshold_depths = (80, 120),  # m (thres_z1_auto, thres_z2_auto)
                       zooplankton_loss_threshold_depths = (110, 150)) # m (thres_z1_zoo, thres_z2_zoo)
 
+    for z in zooplankton, relationship in z.grazing, prey in relationship.prey
+        prey in keys(autotrophs) || prey in keys(zooplankton) ||
+            throw(ArgumentError("The prey `$prey` is not an autotroph or zooplankton of the `ManyPhytoZoo`"))
+    end
+
     autotrophs = NamedTuple{keys(autotrophs)}(map(named, values(autotrophs), keys(autotrophs)))
     zooplankton = NamedTuple{keys(zooplankton)}(map(named, values(zooplankton), keys(zooplankton)))
 
@@ -460,7 +465,10 @@ required_biogeochemical_auxiliary_fields(::ManyPhytoZoo) = (:PAR, )
 @inline phosphate_ratio(::ManyPhytoZoo, ::NPD{FT}) where FT = zero(FT)
 @inline iron_ratio(::ManyPhytoZoo, ::NPD{FT}) where FT = zero(FT)
 
-chlorophyll(p::ManyPhytoZoo, model) = sum(map(a -> model.tracers[tracer_name(a.tracers.Chl)], values(p.autotrophs)))
+# MARBL sums the chlorophyll after `setup_local_tracers` and `autotroph_zero_consistency_enforce`
+@inline total_chlorophyll(i, j, k, grid, p, fields) = sum(map(a -> biomass(i, j, k, a, p, fields).Chl, values(p.autotrophs)))
+
+chlorophyll(p::ManyPhytoZoo, model) = KernelFunctionOperation{Center, Center, Center}(total_chlorophyll, model.grid, p, model.tracers)
 
 @inline nutrient_half_saturations(a::Autotroph, ::Val{name}) where name = getproperty(a.nutrient_half_saturations, name)
 
