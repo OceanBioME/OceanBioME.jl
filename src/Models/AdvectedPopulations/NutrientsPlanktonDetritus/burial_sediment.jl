@@ -79,7 +79,8 @@ its class. With a `sedimentary_denitrification_coefficient` the floor cell also 
 denitrification, no more than the nitrate over the [`Oxygen`](@ref) component's `nitrate_depletion_timescale`, and
 remineralisation by other oxidants, in place of the water column's denitrification and oxygen consumption there.
 
-The parameters are stored in `Ref`s and can be changed while a simulation runs.
+The parameters are stored in `Ref`s and can be changed while a simulation runs, except whether there is a
+`sedimentary_denitrification_coefficient`, which is fixed when the sediment is built.
 
 Keyword Arguments
 =================
