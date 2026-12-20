@@ -77,6 +77,7 @@ function NutrientsPlanktonDetritus(grid::AbstractGrid{FT};
     validate_followed_classes(component_sinking(inorganic_carbon), component_sinking(inorganic_carbon))
     validate_rain_ratio(plankton, inorganic_carbon)
     validate_many_phyto_zoo(plankton, nutrients, detritus)
+    validate_carbon_dioxide(plankton, inorganic_carbon)
     validate_interface_light(detritus, light_attenuation)
     validate_multi_element_detritus(detritus, nutrients, inorganic_carbon, oxygen, sediment)
     validate_interface_light(nutrients.iron, light_attenuation)
@@ -217,6 +218,16 @@ end
 function validate_rain_ratio(plankton::ManyPhytoZoo, ::ImplicitCalciumCarbonate{<:Any, <:Any, <:Any, <:Any, <:Number})
     any(a -> !isnothing(a.calcification), plankton.autotrophs) &&
         throw(ArgumentError("A `ManyPhytoZoo` with a calcifying autotroph needs `ImplicitCalciumCarbonate` to have `particulate_fraction = nothing`"))
+
+    return nothing
+end
+
+# the carbon dioxide is solved for from the `DIC` and `Alk`
+validate_carbon_dioxide(plankton, inorganic_carbon) = nothing
+
+function validate_carbon_dioxide(plankton::ManyPhytoZoo, inorganic_carbon)
+    isnothing(plankton.carbon_dioxide) || inorganic_carbon isa InorganicCarbonModels.AbstractInorganicCarbon{1} ||
+        throw(ArgumentError("A `ManyPhytoZoo` with autotrophs which depend on the carbon dioxide needs an `inorganic_carbon` with `DIC` and `Alk` tracers"))
 
     return nothing
 end
