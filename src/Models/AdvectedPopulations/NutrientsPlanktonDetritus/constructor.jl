@@ -1,6 +1,6 @@
 using Oceananigans.Units
 
-using OceanBioME: ImplicitSinking
+using OceanBioME: ImplicitSinking, followed_class, dissolution_length
 using OceanBioME.Light:
     TwoBandPhotosyntheticallyActiveRadiation,
     PrescribedAttenuationPAR
@@ -72,6 +72,7 @@ function NutrientsPlanktonDetritus(grid::AbstractGrid{FT};
     NutrientsModels.validate_iron_scavenging(nutrients.iron, detritus, inorganic_carbon)
     validate_particulate_iron_sinking(nutrients.iron, plankton)
     validate_scavenged_iron_sinking(nutrients.iron, detritus)
+    validate_followed_iron_class(nutrients.iron, detritus)
     validate_rain_ratio(plankton, inorganic_carbon)
     validate_interface_light(detritus, light_attenuation)
     validate_multi_element_detritus(detritus, nutrients, inorganic_carbon, oxygen, sediment)
@@ -117,6 +118,18 @@ validate_scavenged_iron_sinking(iron, detritus) = nothing
 
 validate_scavenged_iron_sinking(::SimpleIron{<:Any, <:ParticleScavenging, Nothing}, ::MultiElementRefractoryDissolvedParticulate) =
     throw(ArgumentError("`ParticleScavenging` with a `MultiElementRefractoryDissolvedParticulate` needs `SimpleIron` to have a `sinking` for the particulate iron (class `PFe`)"))
+
+# a `ProportionalRemineralisation` particulate iron follows a class of the detritus
+validate_followed_iron_class(iron, detritus) = nothing
+
+function validate_followed_iron_class(iron::SimpleIron{<:Any, <:Any, <:ImplicitSinking}, detritus)
+    followed = followed_class(dissolution_length(iron.sinking, :PFe))
+
+    isnothing(followed) || (stores_sinking_flux(detritus) && followed in keys(detritus.sinking.flux)) ||
+        throw(ArgumentError("The particulate iron remineralises with the class `$followed`, which the $(summary(detritus)) must sink implicitly and store the flux of"))
+
+    return nothing
+end
 
 # a `CarbonateSystem`'s calcium carbonate is carried by the detritus at a fixed ratio
 validate_rain_ratio(plankton, inorganic_carbon) = nothing

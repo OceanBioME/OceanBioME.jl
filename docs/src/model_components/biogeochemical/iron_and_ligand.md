@@ -35,14 +35,14 @@ These differ from MARBL:
 | `degradation_ratio` (the default) | `parm_Lig_degrade_rate0` | 9.4 × 10⁻⁵ | mol / mol C |
 | `scavenging_rate` (the default) | `parm_Lig_scavenge_rate0` | 0.015 | yr⁻¹ (ng cm⁻² s⁻¹)⁻¹ |
 | `uptake_ratio` | literal in `compute_Lig_terms` | 0.2 | mol / mol Fe |
-| `photodegradation_rate` | literal in `compute_Lig_terms` | 4 / year | s⁻¹ |
-| `photodegradation_light_coefficient`, `photodegradation_depth` (the defaults) | literals in `compute_Lig_terms` | 0.4373, 10 | -, m |
+| `photodegradation_rate` | the product of two literals in `compute_Lig_terms` | 0.4373 × 4 / year | s⁻¹ ln(W m⁻²)⁻¹ |
+| `photodegradation_depth` (the default) | literal in `compute_Lig_terms` | 10 | m |
 | `low_ligand_threshold` | - | `nothing` | mmol m⁻³ |
 | `interface_light` | - | `true` | - |
 
 ## Example
 
-MARBL's iron and ligand with the sinking particles of an implicitly sinking detritus with dust and an `ImplicitCalciumCarbonate`, using the values above:
+MARBL's iron and ligand with the sinking particles of an implicitly sinking detritus with dust and an `ImplicitCalciumCarbonate`, using the values above. MARBL's particulate iron holds the plankton's iron as well as the scavenged iron, which is what the `reference_ratio` is for. Plankton with a fixed iron to carbon ratio, as `PhytoZoo` here, release their iron with the `POC`, so `PFe` is the scavenged iron alone and the `reference_ratio` is zero:
 
 ```@example iron_and_ligand
 using OceanBioME, Oceananigans
@@ -60,9 +60,9 @@ detritus = MultiElementRefractoryDissolvedParticulate(grid; implicit_sinking = t
 
 year = 365 * 86400
 
-total_ligand = PrognosticLigand(; uptake_ratio = 0.2, photodegradation_rate = 4 / year, low_ligand_threshold = nothing, interface_light = true)
+total_ligand = PrognosticLigand(; uptake_ratio = 0.2, photodegradation_rate = 0.4373 * 4 / year, low_ligand_threshold = nothing, interface_light = true)
 
-particulate_iron = ProportionalRemineralisation(:POC; desorption_rate = 1e-4, reference_ratio = 3e-6)
+particulate_iron = ProportionalRemineralisation(:POC; desorption_rate = 1e-4, reference_ratio = 0)
 
 iron = SimpleIron(; scavenging = ParticleScavenging(), ligand_stability = 1e8, total_ligand,
                     sinking = ImplicitSinking(grid, (; PFe = particulate_iron)))
