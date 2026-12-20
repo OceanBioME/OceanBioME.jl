@@ -16,7 +16,8 @@ export Abiotic, ImplicitProductivity, IronQuota, GrowthDependentRainRatio, Phyto
 
 using Adapt
 using Oceananigans.Units
-using Oceananigans.Grids: AbstractGrid
+using Oceananigans.AbstractOperations: KernelFunctionOperation
+using Oceananigans.Grids: AbstractGrid, Center
 using OceanBioME: setup_velocity_fields
 
 using ..NutrientsPlanktonDetritusModels:

@@ -123,6 +123,14 @@ function validate_particulate_iron_sinking(iron::SimpleIron, ::ImplicitProductiv
     return nothing
 end
 
+# and the iron `ManyPhytoZoo` puts in the particulate iron
+function validate_particulate_iron_sinking(iron::SimpleIron, ::ManyPhytoZoo)
+    isnothing(iron.sinking) &&
+        throw(ArgumentError("`ManyPhytoZoo` needs `SimpleIron` to have a `sinking` for the particulate iron (class `PFe`)"))
+
+    return nothing
+end
+
 validate_scavenged_iron_sinking(iron, detritus) = nothing
 
 validate_scavenged_iron_sinking(::SimpleIron{<:Any, <:ParticleScavenging, Nothing}, ::MultiElementRefractoryDissolvedParticulate) =
@@ -200,6 +208,14 @@ end
 function validate_rain_ratio(plankton::ManyPhytoZoo, ::CarbonateSystem)
     any(a -> !isnothing(a.calcification), plankton.autotrophs) &&
         throw(ArgumentError("A `ManyPhytoZoo` with a calcifying autotroph needs an `inorganic_carbon` with calcium carbonate, not a `CarbonateSystem`"))
+
+    return nothing
+end
+
+# the calcifiers split the calcium carbonate they release between what sinks and what dissolves themselves
+function validate_rain_ratio(plankton::ManyPhytoZoo, ::ImplicitCalciumCarbonate{<:Any, <:Any, <:Any, <:Any, <:Number})
+    any(a -> !isnothing(a.calcification), plankton.autotrophs) &&
+        throw(ArgumentError("A `ManyPhytoZoo` with a calcifying autotroph needs `ImplicitCalciumCarbonate` to have `particulate_fraction = nothing`"))
 
     return nothing
 end

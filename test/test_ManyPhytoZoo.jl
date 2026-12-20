@@ -111,9 +111,14 @@ tendency(model, name, k = 1) =
         grid = RectilinearGrid(architecture; size = (1, 1, 1), extent = (1, 1, 10))
         model = many_phyto_zoo_column(grid; plankton = ManyPhytoZoo(; zero_consistency))
 
-        # without silicon the diatoms are absent
+        chlorophyll() = first(Array(interior(compute!(Field(OceanBioME.chlorophyll(model.biogeochemistry, model))))))
+
+        @test chlorophyll() ≈ 0.6
+
+        # without silicon the diatoms are absent, from the light as well
         set!(model, diatSi = 0)
         @test (tendency(model, :diatC) == 0) == zero_consistency
+        @test chlorophyll() ≈ (zero_consistency ? 0.4 : 0.6)
 
         # and negative zooplankton are read as none
         set!(model, zooC = 0)
@@ -158,7 +163,19 @@ tendency(model, name, k = 1) =
 
         @test_throws ArgumentError many_phyto_zoo_column(grid; inorganic_carbon = CarbonateSystem())
 
+        # and one which leaves the split of what sinks to the plankton
+        @test_throws ArgumentError many_phyto_zoo_column(grid; inorganic_carbon = ImplicitCalciumCarbonate(grid; store_flux = true))
+
         without_calcifier = ManyPhytoZoo(; autotrophs = (; diat = diatoms()), zooplankton = (; zoo = Heterotroph(grazing = (Grazing(prey = :diat), ))))
         @test many_phyto_zoo_column(grid; plankton = without_calcifier, inorganic_carbon = CarbonateSystem()) isa NonhydrostaticModel
+    end
+
+    @testset "Prey are members, and the particulate iron sinks" begin
+        grid = RectilinearGrid(architecture; size = (1, 1, 1), extent = (1, 1, 10))
+
+        @test_throws ArgumentError ManyPhytoZoo(; zooplankton = (; zoo = Heterotroph(grazing = (Grazing(prey = :spp), ))))
+
+        @test_throws ArgumentError NutrientsPlanktonDetritus(grid; nutrients = Nutrients(NitrateAmmonia(), OceanBioME.PO₄, OceanBioME.SimpleIron(), OceanBioME.Si),
+                                                             plankton = ManyPhytoZoo())
     end
 end
