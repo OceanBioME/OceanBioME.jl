@@ -712,8 +712,6 @@ NPDModels.group_element_tracers(::SiliceousPlankton, args...) = NamedTuple()
         @test_throws ArgumentError NutrientsPlanktonDetritus(grid; nutrients = Nutrients(; phosphate = OceanBioME.PO₄), detritus,
                                                              light_attenuation, inorganic_carbon = CarbonateSystem())
 
-        @test_throws ArgumentError NutrientsPlanktonDetritus(grid; nutrients, detritus, light_attenuation, oxygen = Oxygen())
-
         @test_throws ArgumentError NutrientsPlanktonDetritus(grid; nutrients, detritus, light_attenuation,
                                                              inorganic_carbon = ImplicitCalciumCarbonate(grid),
                                                              sediment = BurialSediment(grid))
@@ -1062,6 +1060,9 @@ end
 using OceanBioME.Models.NutrientsPlanktonDetritusModels.OxygenModels: oxygen_consumption_fraction
 
 @testset "Oxygen's low oxygen limit" begin
+    @test_throws ArgumentError Oxygen(; nitrification_oxygen_carbon_ratio = 31 / 122, nitrification_oxygen_nitrogen_ratio = 2)
+    @test_throws ArgumentError Oxygen(; nitrification_oxygen_carbon_ratio = nothing)
+
     @test oxygen_consumption_fraction(nothing, 1.0) == 1
     @test oxygen_consumption_fraction(5.0, 2.0) == 0
     @test oxygen_consumption_fraction(5.0, 5.0) == 0

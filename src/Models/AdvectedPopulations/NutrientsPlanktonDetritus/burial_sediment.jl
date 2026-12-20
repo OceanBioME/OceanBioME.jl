@@ -15,7 +15,7 @@ using OceanBioME.Sediments: sinking_flux, vertical_advection_scheme, calculate_b
 using ..CarbonChemistryModel: CarbonChemistry, calcium_carbonate_saturation
 
 using .InorganicCarbonModels: AbstractInorganicCarbon
-using .OxygenModels: oxygen_consumption_fraction
+using .OxygenModels: oxygen_consumption_fraction, nitrification_oxygen_nitrogen_ratio
 
 """
     TEOS10Conversion()
@@ -253,11 +253,13 @@ end
 
 @inline add_oxygen_tendency!(::Nothing, args...) = nothing
 
-@inline function add_oxygen_tendency!(O₂_tendency, i, j, k, oxygen, O₂, remineralised_carbon)
-    oxygen_carbon_ratio = oxygen.production_oxygen_carbon_ratio + oxygen.nitrification_oxygen_carbon_ratio
+# `remineralised` is in the plankton's base unit, which holds `carbon_ratio` of carbon and `nitrogen_ratio` of nitrogen
+@inline function add_oxygen_tendency!(O₂_tendency, i, j, k, oxygen, O₂, carbon_ratio, nitrogen_ratio, remineralised)
+    oxygen_ratio = oxygen.production_oxygen_carbon_ratio * carbon_ratio +
+                   nitrification_oxygen_nitrogen_ratio(oxygen, carbon_ratio / nitrogen_ratio) * nitrogen_ratio
 
-    @inbounds O₂_tendency[i, j, k] -= oxygen_consumption_fraction(oxygen.low_oxygen_limit, O₂[i, j, k]) *
-                                      oxygen_carbon_ratio * remineralised_carbon
+    @inbounds O₂_tendency[i, j, k] -= oxygen_consumption_fraction(oxygen.low_oxygen_limit, O₂[i, j, k], oxygen.low_oxygen_width) *
+                                      oxygen.oxygen_consumption_scale_factor[i, j, k] * oxygen_ratio * remineralised
 
     return nothing
 end
@@ -305,12 +307,15 @@ end
     buried = organic_phosphorus_burial(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
     remineralised = @inbounds floor_fluxes.organic_phosphorus[i, j, 1] - buried
 
-    remineralised_carbon = carbon_ratio(i, j, k, grid, bgc.plankton, bgc, fields) * remineralised
-    remineralised_alkalinity = (nitrogen_ratio(i, j, k, grid, bgc.plankton, bgc, fields) + 1) * remineralised
+    C = carbon_ratio(i, j, k, grid, bgc.plankton, bgc, fields)
+    N = nitrogen_ratio(i, j, k, grid, bgc.plankton, bgc, fields)
+
+    remineralised_carbon = C * remineralised
+    remineralised_alkalinity = (N + !bgc.inorganic_carbon.nitrogen_only_alkalinity) * remineralised
 
     @inbounds tendencies.PO₄[i, j, k] += remineralised / Δz
 
-    add_oxygen_tendency!(tendencies.O₂, i, j, k, bgc.oxygen, O₂, remineralised_carbon / Δz)
+    add_oxygen_tendency!(tendencies.O₂, i, j, k, bgc.oxygen, O₂, C, N, remineralised / Δz)
     add_iron_tendency!(tendencies.Fe, i, j, k, grid, sediment, bgc, fields, floor_fluxes, Δz)
     add_carbonate_tendencies!(carbonates, i, j, k, grid, sediment, fields, floor_fluxes,
                               remineralised_carbon, remineralised_alkalinity, Δz, gravitational_acceleration)

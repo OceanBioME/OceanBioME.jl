@@ -108,6 +108,9 @@ function Oxygen(FT::DataType = Float64;
                 denitrification_carbon_nitrogen_ratio = nothing, # mol C / mol N
                 nitrate_depletion_timescale = 10days)            # s
 
+    isnothing(nitrification_oxygen_carbon_ratio) == isnothing(nitrification_oxygen_nitrogen_ratio) &&
+        throw(ArgumentError("`Oxygen` needs one of `nitrification_oxygen_carbon_ratio` and `nitrification_oxygen_nitrogen_ratio`, not both or neither"))
+
     isnothing(low_oxygen_limit) || low_oxygen_limit > 0 ||
         throw(ArgumentError("`low_oxygen_limit` must be positive or `nothing`, but it is $low_oxygen_limit"))
 
