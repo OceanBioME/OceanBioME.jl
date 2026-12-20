@@ -228,6 +228,10 @@ tendency(model, name, k = 1) =
 
         @test_throws ArgumentError MARBL_plankton(; coccolithophores = true)
 
+        # the carbon dioxide needs the `DIC` and `Alk`
+        @test_throws ArgumentError NutrientsPlanktonDetritus(grid; plankton)
+        @test_throws ArgumentError NutrientsPlanktonDetritus(grid; plankton, inorganic_carbon = ImplicitCalciumCarbonate(grid; replicates = 2, particulate_fraction = nothing))
+
         # without a member which depends on the carbon dioxide there is no carbon dioxide
         @test isnothing(MARBL_plankton(grid).carbon_dioxide)
         @test isbits(MARBL_plankton(grid))
