@@ -1417,7 +1417,7 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels: solid_waste, particulat
 
     @test bottom ≈ Lₜ.production_ratio * R_C - Lₜ.scavenging_rate * M * FeL / (365 * 86400) - ramp * Lₜ.degradation_ratio * R_C
     @test top ≈ Lₜ.production_ratio * R_C -
-                Lₜ.photodegradation_rate * Lₜ.photodegradation_light_coefficient * log(PAR) * Lₜ.photodegradation_depth / Δz * Lig -
+                Lₜ.photodegradation_rate * log(PAR) * Lₜ.photodegradation_depth / Δz * Lig -
                 ramp * Lₜ.degradation_ratio * R_C
 
     # the uptake and bacterial degradation are not reduced above the low ligand threshold
@@ -1609,7 +1609,7 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels: nutrient_uptake
     # the parameters of MARBL (cesm2.2)
     marbl_particulate_iron = ProportionalRemineralisation(:POC; desorption_rate = 1e-4, reference_ratio = 3e-6)
 
-    marbl_ligand() = PrognosticLigand(; uptake_ratio = 0.2, photodegradation_rate = 4 / year,
+    marbl_ligand() = PrognosticLigand(; uptake_ratio = 0.2, photodegradation_rate = 0.4373 * 4 / year,
                                         low_ligand_threshold = nothing, interface_light = true)
 
     interface_light(grid, surface_PAR = 100; kwargs...) =
@@ -1678,6 +1678,16 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels: nutrient_uptake
         @test all(mass -> first(mass) > 0, masses)
 
         @test all(isapprox.(scavenging, sum(masses) .* (22 * Fe′ + 1.2 * FeL) ./ year, rtol = 1e-10))
+    end
+
+    @testset "The class the particulate iron follows is one the detritus stores the flux of" begin
+        grid = RectilinearGrid(architecture; size = (1, 1, Nz), extent = (1, 1, Nz * Δz))
+        iron = SimpleIron(; sinking = ImplicitSinking(grid, (; PFe = marbl_particulate_iron)))
+
+        @test_throws ArgumentError NutrientsPlanktonDetritus(grid; nutrients = Nutrients(; iron),
+                                                             detritus = Detritus(grid; implicit_sinking = true, store_flux = true))
+
+        @test_throws ArgumentError NutrientsPlanktonDetritus(grid; nutrients = Nutrients(; iron), detritus = Detritus(grid))
     end
 
     @testset "Particulate iron remineralises with the particulate organic carbon" begin

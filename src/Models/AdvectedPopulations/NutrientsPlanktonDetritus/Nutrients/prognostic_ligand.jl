@@ -4,8 +4,7 @@
                                    degradation_ratio = 9.4e-5,
                                    uptake_ratio = 0.4,
                                    scavenging_rate = 0.015,
-                                   photodegradation_rate = 0.018 / 86400,
-                                   photodegradation_light_coefficient = 0.4373,
+                                   photodegradation_rate = 0.4373 * 0.018 / 86400,
                                    photodegradation_depth = 10,
                                    low_ligand_threshold = 1.25e-3,
                                    interface_light = false)
@@ -16,7 +15,7 @@ A prognostic iron-binding ligand for the `total_ligand` of [`SimpleIron`](@ref),
 
     ∂Lig/∂t = production_ratio × Rₚ + dissolved_production_ratio × Dₚ
             - scavenging_rate × M × FeL
-            - photodegradation_rate × photodegradation_light_coefficient × ln(PAR) × (photodegradation_depth / Δz) × Lig
+            - photodegradation_rate × ln(PAR) × (photodegradation_depth / Δz) × Lig
             - clamp(Lig / low_ligand_threshold, 0, 1) × (uptake_ratio × U + degradation_ratio × Rₚ),
 
 where `Rₚ` is the remineralisation of the sinking particulate organic matter and `Dₚ` the plankton's dissolved
@@ -35,7 +34,7 @@ sinking detritus.
 
 The default `uptake_ratio`, `photodegradation_rate` and `low_ligand_threshold` are those of MARBL's development
 branch, and the default light is the cell's mean. MARBL cesm2.2 has `uptake_ratio = 0.2`,
-`photodegradation_rate = 4 / (365 * 86400)`, `low_ligand_threshold = nothing` and `interface_light = true`, with the
+`photodegradation_rate = 0.4373 * 4 / (365 * 86400)`, `low_ligand_threshold = nothing` and `interface_light = true`, with the
 other defaults, and a `ligand_stability` of `SimpleIron` of 1e8 m³/mmol (`KFeLig1`). `M` is as in cesm2.2. MARBL
 produces ligand from the dissolved organic carbon it makes (`DOC_prod`), which leaves out the losses remineralised at
 once (`parm_labile_ratio` = 0.94 of the plankton's non-grazing dissolved losses); here `Dₚ` is all of the dissolved
@@ -49,9 +48,7 @@ Keyword Arguments
 - `degradation_ratio`: ligand degraded by bacteria per carbon of particulate organic matter remineralised, mol / mol C (MARBL's `parm_Lig_degrade_rate0`)
 - `uptake_ratio`: ligand taken up with the iron, mol / mol Fe (MARBL's literal in `compute_Lig_terms`)
 - `scavenging_rate`: the scavenging rate of the ligand of ligand-bound iron per particle mass flux, yr⁻¹ (ng cm⁻² s⁻¹)⁻¹ with a year of 365 days (MARBL's `parm_Lig_scavenge_rate0`)
-- `photodegradation_rate`: the photodegradation rate, s⁻¹ (MARBL's literal in `compute_Lig_terms`)
-- `photodegradation_light_coefficient`: the photodegradation per natural logarithm of the `PAR` in W m⁻²
-  (dimensionless; MARBL's literal in `compute_Lig_terms`)
+- `photodegradation_rate`: s⁻¹ per ln(W m⁻²) (the product of MARBL's two literals in `compute_Lig_terms`)
 - `photodegradation_depth`: the depth over which the top cell's photodegradation acts, m (MARBL's literal in
   `compute_Lig_terms`)
 - `low_ligand_threshold`: below which the uptake and bacterial degradation fall in proportion to the ligand, mmol m⁻³,
@@ -70,7 +67,7 @@ PrognosticLigand{Float64} (:Lig)
 ├── Bacterial degradation: 9.4e-5 mol / mol C remineralised
 ├── Uptake: 0.4 mol / mol Fe
 ├── Scavenging: 0.015 yr⁻¹ (ng cm⁻² s⁻¹)⁻¹ of ligand-bound iron
-├── Photodegradation: 2.083333333333333e-7 s⁻¹ × 0.4373 ln(PAR) over 10.0 m, with the PAR of the top cell
+├── Photodegradation: 9.110416666666668e-8 s⁻¹ ln(PAR)⁻¹ over 10.0 m, with the PAR of the top cell
 └── Low ligand threshold: 0.00125 mmol/m³
 ```
 """
@@ -80,8 +77,7 @@ struct PrognosticLigand{FT, T, IL}
                      degradation_ratio :: FT # mol / mol C
                           uptake_ratio :: FT # mol / mol Fe
                        scavenging_rate :: FT # yr⁻¹ (ng cm⁻² s⁻¹)⁻¹
-                 photodegradation_rate :: FT # s⁻¹
-    photodegradation_light_coefficient :: FT
+                 photodegradation_rate :: FT # s⁻¹ ln(W m⁻²)⁻¹
                 photodegradation_depth :: FT # m
                   low_ligand_threshold :: T  # mmol m⁻³
 end
@@ -91,8 +87,7 @@ function PrognosticLigand(FT = Float64; production_ratio = 1e-4,                
                                         degradation_ratio = 9.4e-5,                      # mol / mol C
                                         uptake_ratio = 0.4,                              # mol / mol Fe
                                         scavenging_rate = 0.015,                         # yr⁻¹ (ng cm⁻² s⁻¹)⁻¹
-                                        photodegradation_rate = 0.018 / 86400,           # s⁻¹
-                                        photodegradation_light_coefficient = 0.4373,
+                                        photodegradation_rate = 0.4373 * 0.018 / 86400,  # s⁻¹ ln(W m⁻²)⁻¹
                                         photodegradation_depth = 10,                     # m
                                         low_ligand_threshold = 1.25e-3,                  # mmol m⁻³
                                         interface_light = false)
@@ -100,14 +95,14 @@ function PrognosticLigand(FT = Float64; production_ratio = 1e-4,                
     T = isnothing(low_ligand_threshold) ? Nothing : FT
 
     return PrognosticLigand{FT, T, interface_light}(production_ratio, dissolved_production_ratio, degradation_ratio, uptake_ratio,
-                                                    scavenging_rate, photodegradation_rate, photodegradation_light_coefficient,
-                                                    photodegradation_depth, low_ligand_threshold)
+                                                    scavenging_rate, photodegradation_rate, photodegradation_depth,
+                                                    low_ligand_threshold)
 end
 
 convert_ligand(FT, ligand::PrognosticLigand{<:Any, <:Any, IL}) where IL =
     PrognosticLigand(FT; ligand.production_ratio, ligand.dissolved_production_ratio, ligand.degradation_ratio, ligand.uptake_ratio,
-                         ligand.scavenging_rate, ligand.photodegradation_rate, ligand.photodegradation_light_coefficient,
-                         ligand.photodegradation_depth, ligand.low_ligand_threshold, interface_light = IL)
+                         ligand.scavenging_rate, ligand.photodegradation_rate, ligand.photodegradation_depth,
+                         ligand.low_ligand_threshold, interface_light = IL)
 
 ligand_summary(::PrognosticLigand) = "prognostic (:Lig)"
 ligand_tracers(::PrognosticLigand) = (:Lig, )
@@ -122,8 +117,7 @@ function Base.show(io::IO, ligand::PrognosticLigand{<:Any, <:Any, IL}) where IL
           "├── Bacterial degradation: ", ligand.degradation_ratio, " mol / mol C remineralised\n",
           "├── Uptake: ", ligand.uptake_ratio, " mol / mol Fe\n",
           "├── Scavenging: ", ligand.scavenging_rate, " yr⁻¹ (ng cm⁻² s⁻¹)⁻¹ of ligand-bound iron\n",
-          "├── Photodegradation: ", ligand.photodegradation_rate, " s⁻¹ × ", ligand.photodegradation_light_coefficient,
-                                    " ln(PAR) over ", ligand.photodegradation_depth, " m, with the PAR ",
+          "├── Photodegradation: ", ligand.photodegradation_rate, " s⁻¹ ln(PAR)⁻¹ over ", ligand.photodegradation_depth, " m, with the PAR ",
                                     IL ? "at the top face" : "of the top cell", "\n",
           "└── Low ligand threshold: ", isnothing(ligand.low_ligand_threshold) ? "none" : string(ligand.low_ligand_threshold, " mmol/m³"))
 end
@@ -160,7 +154,7 @@ const PrognosticLigandNPD{FT} = NutrientsPlanktonDetritus{FT, <:Nutrients{<:Any,
 
     production = ligand.production_ratio * Rₚ + ligand.dissolved_production_ratio * Dₚ
     scavenging = ligand.scavenging_rate * M * FeL / convert(FT, 365 * 86400) # MARBL's year
-    photodegradation = (k == size(grid, 3)) * (ligand.photodegradation_light_coefficient * ligand.photodegradation_rate) *
+    photodegradation = (k == size(grid, 3)) * ligand.photodegradation_rate *
                        subcolumn_average(PAR -> log(max(1, PAR)), PAR) *
                        ligand.photodegradation_depth / Δzᶜᶜᶜ(i, j, k, grid) * Lig
     biological = low_ligand_limitation(Lig, ligand.low_ligand_threshold) * (ligand.uptake_ratio * U + ligand.degradation_ratio * Rₚ)
