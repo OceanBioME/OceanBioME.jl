@@ -195,6 +195,45 @@ using GibbsSeaWater: gsw_p_from_z, gsw_t_from_ct, gsw_sp_from_sr
 
         set!(model, O₂ = 7.5)
         @test sediment_tendencies(model).O₂ ≈ with_oxygen.O₂ / 2
+
+        # with a width, half of the demand is taken half way across it
+        wide = burial_model(; biogeochemistry_kwargs = (; oxygen = Oxygen(; production_oxygen_carbon_ratio = 170 / 117,
+                                                                           nitrification_oxygen_carbon_ratio = 16 / 117,
+                                                                           low_oxygen_limit = 5, low_oxygen_width = 10)))
+        set!(wide, O₂ = 10)
+        @test sediment_tendencies(wide).O₂ ≈ with_oxygen.O₂ / 2
+
+        # and a width without a limit starts at no oxygen
+        unlimited = burial_model(; biogeochemistry_kwargs = (; oxygen = Oxygen(; production_oxygen_carbon_ratio = 170 / 117,
+                                                                                nitrification_oxygen_carbon_ratio = 16 / 117,
+                                                                                low_oxygen_width = 5)))
+        set!(unlimited, O₂ = 0)
+        @test sediment_tendencies(unlimited).O₂ == 0
+    end
+
+    @testset "Oxygen's options" begin
+        oxygen_tendency(; kwargs...) =
+            sediment_tendencies(burial_model(; biogeochemistry_kwargs = (; oxygen = Oxygen(; production_oxygen_carbon_ratio = 170 / 117, kwargs...)))).O₂
+
+        per_carbon = oxygen_tendency(nitrification_oxygen_carbon_ratio = 2 * 16 / 117)
+
+        @test per_carbon < 0
+
+        # MITgcmDIC's plankton have 117 C and 16 N per P
+        @test oxygen_tendency(nitrification_oxygen_nitrogen_ratio = 2) ≈ per_carbon
+
+        @test oxygen_tendency(nitrification_oxygen_carbon_ratio = 2 * 16 / 117, oxygen_consumption_scale_factor = 0.5) ≈ per_carbon / 2
+    end
+
+    @testset "nitrogen_only_alkalinity" begin
+        with_phosphate = sediment_tendencies(burial_model())
+
+        inorganic_carbon = ImplicitCalciumCarbonate(grid; replicates = 2, nitrogen_only_alkalinity = true)
+        nitrogen_only = sediment_tendencies(burial_model(; biogeochemistry_kwargs = (; inorganic_carbon)))
+
+        # the phosphate released lowers the alkalinity by one only without the flag
+        @test nitrogen_only.Alk1 - with_phosphate.Alk1 ≈ with_phosphate.PO₄
+        @test nitrogen_only.DIC1 == with_phosphate.DIC1
     end
 
     @testset "particulate iron" begin

@@ -174,9 +174,6 @@ function validate_multi_element_detritus(::MultiElementRefractoryDissolvedPartic
     isnothing(nutrients.nitrogen) && !isnothing(inorganic_carbon) &&
         throw(ArgumentError("`MultiElementRefractoryDissolvedParticulate` with inorganic carbon needs a nitrogen nutrient"))
 
-    isnothing(oxygen) ||
-        throw(ArgumentError("`MultiElementRefractoryDissolvedParticulate` does not work with `Oxygen`, whose nitrification follows the carbon remineralised"))
-
     sediment isa BurialSediment &&
         throw(ArgumentError("`MultiElementRefractoryDissolvedParticulate` does not work with `BurialSediment`, which takes up the particulate phosphorus only"))
 
