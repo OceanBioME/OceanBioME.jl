@@ -180,12 +180,12 @@ end
 
 validate_multi_element_detritus(detritus, nutrients, inorganic_carbon, oxygen, sediment) = nothing
 
-function validate_multi_element_detritus(::MultiElementRefractoryDissolvedParticulate, nutrients, inorganic_carbon, oxygen, sediment)
+function validate_multi_element_detritus(detritus::MultiElementRefractoryDissolvedParticulate, nutrients, inorganic_carbon, oxygen, sediment)
     isnothing(nutrients.nitrogen) && !isnothing(inorganic_carbon) &&
         throw(ArgumentError("`MultiElementRefractoryDissolvedParticulate` with inorganic carbon needs a nitrogen nutrient"))
 
-    sediment isa BurialSediment &&
-        throw(ArgumentError("`MultiElementRefractoryDissolvedParticulate` does not work with `BurialSediment`, which takes up the particulate phosphorus only"))
+    sediment isa BurialSediment && !(detritus.sinking isa ImplicitSinking) &&
+        throw(ArgumentError("`BurialSediment` needs a `MultiElementRefractoryDissolvedParticulate` to sink implicitly (`implicit_sinking = true`)"))
 
     return nothing
 end
