@@ -48,14 +48,14 @@ function carbonate_chemistry_regression(arch, case; tolerance = 1e-9)
 
             fields = map(inputs) do values
                 field = CenterField(grid)
-                set_from_marbl!(field, values, column)
+                set_from_reference!(field, values, column)
                 return field
             end
 
             computed = Field(KernelFunctionOperation{Center, Center, Center}(carbonate_system, grid, quantity, carbon_chemistry, fields))
             compute!(computed)
 
-            column_absolute, column_relative = marbl_difference(computed, expected, column)
+            column_absolute, column_relative = reference_difference(computed, expected, column)
             absolute = max(absolute, column_absolute)
             relative = max(relative, column_relative)
         end

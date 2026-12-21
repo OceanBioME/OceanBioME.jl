@@ -1,7 +1,4 @@
 using NCDatasets: NCDataset
-using Oceananigans
-using Oceananigans.Architectures: on_architecture
-
 using DataDeps
 
 # SHA256 of each file in https://doi.org/10.5281/zenodo.25390011
@@ -48,27 +45,4 @@ function marbl_column_grid(arch, case, column)
     level_bottoms = marbl_variable(case, "zw"; file = "initial_conditions") # m
 
     return RectilinearGrid(arch; size = Nz, z = vcat(-reverse(level_bottoms[1:Nz]), 0), topology = (Flat, Flat, Bounded))
-end
-
-# MARBL counts levels down from the surface and Oceananigans counts k up from the bottom
-bottom_up(values, column, Nz) = values[Nz:-1:1, column]
-
-set_from_marbl!(field, values, column) =
-    set!(field, reshape(bottom_up(values, column, size(field, 3)), 1, 1, :))
-
-"""
-    marbl_difference(field, values, column; threshold = 0, cells = :)
-
-The largest absolute difference between `field` and MARBL's `values` in the `cells` (counted up from the
-bottom) of `column`, and the largest relative difference where the magnitude of `values` exceeds `threshold`.
-The relative difference is `Inf` if the absolute difference exceeds `threshold` in any other cell.
-"""
-function marbl_difference(field, values, column; threshold = 0, cells = :)
-    computed = on_architecture(CPU(), interior(field))[1, 1, :][cells]
-    expected = bottom_up(values, column, size(field, 3))[cells]
-    difference = abs.(computed .- expected)
-
-    relative = @. ifelse(abs(expected) > threshold, difference / abs(expected), ifelse(difference > threshold, Inf, 0.0))
-
-    return maximum(difference), maximum(relative)
 end

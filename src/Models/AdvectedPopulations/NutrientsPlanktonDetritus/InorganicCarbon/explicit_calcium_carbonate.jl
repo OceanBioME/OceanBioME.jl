@@ -33,6 +33,7 @@ import Oceananigans.Biogeochemistry:
                     calcium_carbonate_sinking_speed = 10 / day,
                     open_bottom = true,
                     carbon_chemistry = CarbonChemistry(),
+                    prescribed_saturation = nothing,
                     nitrogen_only_alkalinity = false)
 
 The inorganic carbon component for the `inorganic_carbon` slot of a
@@ -49,9 +50,9 @@ and dissolves at a saturation-dependent rate
 
     dissolution = calcium_carbonate_dissolution_rate * max(0, 1 - Ω)^calcium_carbonate_dissolution_exponent * CaCO₃
 
-where `Ω` is the calcium carbonate saturation state (computed each step from `DIC`, `Alk`, `T`, `S` via
-`carbon_chemistry`). This dissolution law, and the default `calcium_carbonate_dissolution_rate` of
-0.197/day, follow PISCES-v2 [Aumont2015](@citet). An optional abiotic precipitation, **off by default**
+where `Ω` is the calcium carbonate saturation state, computed each step from `DIC`, `Alk`, `T`, `S` via
+`carbon_chemistry` unless a `prescribed_saturation` is given. This dissolution law, and the default
+`calcium_carbonate_dissolution_rate` of 0.197/day, follow PISCES-v2 [Aumont2015](@citet). An optional abiotic precipitation, **off by default**
 (`calcium_carbonate_precipitation_rate = 0`), follows a mirror law when the water is supersaturated
 
     precipitation = calcium_carbonate_precipitation_rate * max(0, Ω - 1)^calcium_carbonate_precipitation_exponent * CaCO₃
@@ -142,6 +143,8 @@ Keyword Arguments
 - `calcium_carbonate_sinking_speed`: downward sinking speed of `CaCO₃` (m/s), shared by all replicates
 - `open_bottom`: whether `CaCO₃` can sink out of the bottom of the domain
 - `carbon_chemistry`: the [`CarbonChemistry`](@ref) used to compute the calcium carbonate saturation `Ω`
+- `prescribed_saturation`: a field holding `Ω`, shared by every replicate, which is then used as it is instead of
+  being computed with `carbon_chemistry`
 - `nitrogen_only_alkalinity`: whether the alkalinity changes by exactly one for each nitrate or ammonium transformed,
   as in MARBL, rather than also with the phosphate which the plankton take up and release with nitrogen
 """
@@ -199,12 +202,16 @@ function ExplicitCalciumCarbonate(grid::AbstractGrid{FT};
                          calcium_carbonate_sinking_speed = convert(FT, 10 / day),
                          open_bottom = true,
                          carbon_chemistry = CarbonChemistry(FT),
+                         prescribed_saturation = nothing,
                          nitrogen_only_alkalinity = false) where FT
+
+    isnothing(carbon_chemistry) && isnothing(prescribed_saturation) &&
+        throw(ArgumentError("ExplicitCalciumCarbonate needs a carbon_chemistry unless it is given a prescribed_saturation"))
 
     sinking_velocity = setup_velocity_fields((; CaCO₃ = calcium_carbonate_sinking_speed), grid, open_bottom; three_D = true).CaCO₃
 
     field_names = saturation_field_names(Val(replicates))
-    calcium_carbonate_saturation = NamedTuple{field_names}(ntuple(_ -> CenterField(grid), replicates))
+    calcium_carbonate_saturation = NamedTuple{field_names}(ntuple(_ -> isnothing(prescribed_saturation) ? CenterField(grid) : prescribed_saturation, replicates))
 
     dissolution_rate = replicate_parameter(calcium_carbonate_dissolution_rate, replicates, FT,
                                           :calcium_carbonate_dissolution_rate)
@@ -219,7 +226,7 @@ function ExplicitCalciumCarbonate(grid::AbstractGrid{FT};
                                        dissolution_exponent,
                                        precipitation_rate,
                                        precipitation_exponent,
-                                       carbon_chemistry,
+                                       isnothing(prescribed_saturation) ? carbon_chemistry : nothing,
                                        sinking_velocity,
                                        calcium_carbonate_saturation,
                                        nitrogen_only_alkalinity)
@@ -308,6 +315,9 @@ function update_biogeochemical_state!(model, ic::ExplicitCalciumCarbonate, npd::
 
     return nothing
 end
+
+# a prescribed saturation is kept as it is
+update_biogeochemical_state!(model, ::ExplicitCalciumCarbonate{<:Any, <:Any, Nothing}, npd::NPD) = nothing
 
 # `quantity(carbon_chemistry; DIC, T, S, Alk, water_pressure, phosphate, silicate)` in every cell of `field`
 function compute_carbonate_system!(quantity, carbon_chemistry, field, model, (dic_name, alk_name))

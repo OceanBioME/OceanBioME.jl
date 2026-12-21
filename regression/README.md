@@ -1,7 +1,29 @@
-# MARBL regression
+# Regression against Fortran models
 
-Compares OceanBioME with output of the [MARBL](https://github.com/marbl-ecosys/MARBL) Fortran
-standalone driver (tag `cesm2.2-n00`, `call_compute_subroutines` test) for four cases:
+Compares OceanBioME with output of two Fortran biogeochemical models, one tendency evaluation per water column:
+[MARBL](https://github.com/marbl-ecosys/MARBL) (`marbl/`) and the PISCES of
+[NEMO](https://www.nemo-ocean.eu) 4.2.3 (`pisces/`). `common.jl` holds what both use: setting a column's fields
+from the reference, whose levels count down from the surface, and the largest differences from it.
+
+## Running
+
+```sh
+cd regression
+julia --project -e 'using Pkg; Pkg.instantiate()'
+julia --project run_regression.jl
+julia --project run_regression.jl --case=general5 --check=carbonate_chemistry --output=results.md
+julia --project run_regression.jl --check=tendencies
+PISCES_REGRESSION_DIRECTORY=/path/to/dumps julia --project run_regression.jl --model=pisces --case=BATS
+```
+
+`--model` is `marbl` (the default) or `pisces`. Without `--case` every case of the model runs, and without
+`--check` MARBL runs `carbonate_chemistry` and `light`, and PISCES `calcite_dissolution`. The script prints a
+markdown table of the largest absolute and relative difference for each case and quantity, writes it to `--output`
+(`<model>_regression.md` by default), and exits non-zero if any relative difference exceeds its tolerance.
+
+## MARBL
+
+Output of the MARBL Fortran standalone driver (tag `cesm2.2-n00`, `call_compute_subroutines` test) for four cases:
 
 | case | plankton |
 |---|---|
@@ -14,20 +36,7 @@ The MARBL output for each case (`<case>.history.nc`, `<case>.initial_conditions.
 `<case>.settings`) is published at [10.5281/zenodo.25390011](https://doi.org/10.5281/zenodo.25390011)
 and is downloaded with DataDeps on first use.
 
-## Running
-
-```sh
-cd regression
-julia --project -e 'using Pkg; Pkg.instantiate()'
-julia --project run_regression.jl
-julia --project run_regression.jl --case=general5 --check=carbonate_chemistry --output=results.md
-julia --project run_regression.jl --check=tendencies
-```
-
-The script prints a markdown table of the largest absolute and relative difference for each case and
-quantity, writes it to `--output`, and exits non-zero if any relative difference exceeds its tolerance.
-
-## Checks
+### Checks
 
 - `carbonate_chemistry`: `CarbonChemistry`, set up as MARBL's carbonate solver, against MARBL's
   `pH_3D`, `H2CO3`, `CO3`, and the calcite and aragonite saturation `CO3 / co3_sat_calc` and
@@ -39,16 +48,60 @@ quantity, writes it to `--output`, and exits non-zero if any relative difference
   radiation sub-column separately.
 
 - `tendencies`: the `MARBL` preset for each column, with the case's plankton (the general sets are in
-  `tendencies.jl`) and the preset's own nutrients, detritus, calcium carbonate and oxygen, MARBL's carbonate chemistry
+  `marbl/tendencies.jl`) and the preset's own nutrients, detritus, calcium carbonate and oxygen, MARBL's carbonate chemistry
   in place of the default, the preset's `BurialSediment` with MARBL's calcium and without the TEOS-10 conversion
   (with MARBL's `pressure` as the model's `pressure` field), and MARBL's state, light, dust and `o2_consumption_scalef` (which replaces the preset's oxygen
   in the case which has it, `cesm2.1`), with the iron of the dissolving dust and `iron_sed_flux` added as a forcing on `Fe`, against
   MARBL's `J_<tracer>`, separately above the floor cell and in it; the relative difference is only measured where `J`
   exceeds 1e-9 of its largest magnitude in the column, and elsewhere the absolute difference is held to that. Every
   tracer is held to the tolerance in every cell. The carbon dioxide of the coccolithophores is the model's own, from
-  MARBL's carbonate chemistry (`carbonate_chemistry.jl`) at MARBL's pressure.
+  MARBL's carbonate chemistry (`marbl/carbonate_chemistry.jl`) at MARBL's pressure.
 
 No column of the cases reaches the calcification of a bloom (`spC` above 2.5 mmol C/m³), and MARBL's
 `DOP_loss_P_bal` is zero in all of them, so the cases check neither.
 
 `test/test_MARBL_regression.jl` runs the `cesm2.1` carbonate, light and tendency checks as part of the test suite.
+
+## PISCES
+
+Output of NEMO 4.2.3's standard PISCES (`P4Z`, without the ligand tracer or the sediment model) in single water
+columns: the stations `BATS`, `HOT`, `KERFIX`, `NABE` and `DYFAMED` of the PISCES 1D demonstrator in the second model
+year, and any other case in the same form. NEMO is patched to write, at one time step, `pisces_<case>.nc` holding the
+state `p4z_sms` was called with (`<tracer>`), the state after sinking that its tendencies are evaluated from
+(`<tracer>_postsink`), the total tendency (`J_<tracer>`), that of each stage (`Jtrcbc_`, `Jbc_`, `Jbio_`, `Jlys_`,
+`Jsed_`, `Jflx_`) and of each process term (`T_<routine>_<term>__<tracer>`) before the scaling of negative
+concentrations, the fields carried between time steps, intermediate rates and factors, and the physical forcing; the
+README that comes with the files describes every variable. The cases are the `pisces_<case>.nc` files in the
+directory `PISCES_REGRESSION_DIRECTORY`, which also holds the namelists NEMO wrote for each
+(`<case>.output.namelist.pis`).
+
+`pisces/cases.jl` builds a column's grid from NEMO's level depths `gdepw` down to the bottom of the deepest wet level
+`mbkt`, and converts NEMO's tracers (mol/L, of carbon for `PO4`, `NO3` and `NH4`, g Chl/L for chlorophyll) to
+OceanBioME's units (mmol/m³ of the element, mg Chl/m³), with NEMO's C:P and C:N of 117:1 and 117:16. A check
+names the NEMO tracer behind each of its model's tracers. `pisces_tracer` gives the state after sinking,
+`set_from_pisces!` sets a model's tracers from it, `pisces_tendency` gives a total, stage or process tendency to compare
+with `reference_difference`, and `pisces_namelist_parameter` reads the parameters NEMO ran with.
+
+NEMO's calcite saturation (`F_lys_zomegaca`) and pH (`pisces_total_pH`) are prescribed to the models rather than
+computed by `CarbonChemistry`, which differs from NEMO's `p4zche.F90` and `p4zlys.F90` at the five demonstrator stations by up to
+2.1e-3 in pH and 0.9-1.4 % in the carbonate ion and saturation. NEMO
+
+1. applies the pressure corrections of K₁, K₂ and K_B on the seawater scale (`p4zche.F90:318-320,393`), where
+   `CarbonChemistry` applies them on the total scale;
+2. converts back from the seawater scale with a hydrogen fluoride constant that is itself on the seawater scale
+   (`p4zche.F90:388`), so its K₁, K₂ and K_B are 0.24-0.45 % larger even at the surface;
+3. takes K_W, whose constant is the total scale one, and K_P1-3 and K_Si as seawater scale constants
+   (`p4zche.F90:282,321`), giving a K_W 1.3-1.7 % and K_P and K_Si about 0.2 % from `CarbonChemistry`'s;
+4. adds `rtrn` (1.1e-16) to the denominator of the carbonate ion (`p4zlys.F90:81`), which is about 1e-14, lowering
+   the carbonate ion and saturation by 0.9-1.4 %.
+
+K₁ and K₂ account for up to 1.7e-3 of the pH, K_B for 6e-4 and K_W for 2e-4.
+
+### Checks
+
+- `calcite_dissolution`: `ExplicitCalciumCarbonate`, given NEMO's saturation and its `kdca` and `nca` as the
+  dissolution rate (per month of 365/12 days) and exponent, against NEMO's `Jlys_CaCO3`, `Jlys_DIC` and
+  `Jlys_Alkalini`. NEMO dissolves as `kdca (1 - Ω)^nca` below a saturation of 0.8 and as
+  `kdca 0.2^(nca - 0.11) (1 - Ω)^0.11` from 0.8 to 1 (`p4zlys.F90:96-113`), and `ExplicitCalciumCarbonate` has only
+  the first, so the check passes at `KERFIX` and `DYFAMED`, where no water is undersaturated, and fails at `BATS`,
+  `HOT` and `NABE`, which have cells between 0.8 and 1.
