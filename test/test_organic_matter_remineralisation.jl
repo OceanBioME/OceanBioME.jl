@@ -97,18 +97,21 @@ end
         @test top_down(G.NH₄) .+ top_down(G.DOC) .+ top_down(G.POC) .+ top_down(G.GOC) ≈ fixed rtol = 1e-12
         @test top_down(G.PO₄) ≈ - 2/3 .* fixed ./ 16 rtol = 1e-12
 
-        # with particulate classes which carry iron, the iron the dissolved iron loses is the organic matter's
-        model = organic_matter_model(grid; nutrients, light = 100, dissolved_remineralisation_rate = 0, fixed_nitrogen_partitioning = partitioning,
-                                     particulate_iron = (POC = :sPFe, GOC = :bPFe))
+        # with particulate classes which carry iron, with or without a ratio of their own, the iron the dissolved iron
+        # loses is the organic matter's
+        for fixed_iron_ratio in (nothing, 30e-6)
+            model = organic_matter_model(grid; nutrients, light = 100, dissolved_remineralisation_rate = 0, fixed_nitrogen_partitioning = partitioning,
+                                         particulate_iron = (POC = :sPFe, GOC = :bPFe), fixed_iron_ratio)
 
-        set!(model, NO₃ = 0.01, NH₄ = 0.001, PO₄ = 0.5, Fe = 1e-3, sPFe = 1e-5, bPFe = 1e-5, T = 25)
-        update_state!(model)
+            set!(model, NO₃ = 0.01, NH₄ = 0.001, PO₄ = 0.5, Fe = 1e-3, sPFe = 1e-5, bPFe = 1e-5, T = 25)
+            update_state!(model)
 
-        G = model.timestepper.Gⁿ
-        iron = sum(coefficient .* top_down(G[name]) for (name, coefficient) in pairs(OceanBioME.conserved_tracers(model.biogeochemistry).iron))
+            G = model.timestepper.Gⁿ
+            iron = sum(coefficient .* top_down(G[name]) for (name, coefficient) in pairs(OceanBioME.conserved_tracers(model.biogeochemistry).iron))
 
-        @test all(top_down(G.Fe) .< 0)
-        @test maximum(abs, iron) < 1e-12 * maximum(abs, top_down(G.Fe))
+            @test all(top_down(G.Fe) .< 0)
+            @test maximum(abs, iron) < 1e-12 * maximum(abs, top_down(G.Fe))
+        end
 
         # without a partitioning the detritus takes none
         model = organic_matter_model(grid; nutrients, light = 100, dissolved_remineralisation_rate = 0)

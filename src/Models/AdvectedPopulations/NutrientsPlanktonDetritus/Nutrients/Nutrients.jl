@@ -1,10 +1,12 @@
 module NutrientsModels 
 
 export Nutrients, SingleTracerNutrient, NitrateAmmonia, HyperbolicLightInhibition, ImplicitNitrogenFixation,
-       SimpleIron, ParticleScavenging, PrognosticLigand, N, PO₄, Fe, Si
+       SimpleIron, ParticleScavenging, PrognosticLigand, SpeciatedIron, OneLigandEquilibrium, ConcentrationScavenging, ColloidalCoagulation, IronPrecipitation, N, PO₄, Fe, Si
 
 using Adapt
+using Oceananigans: Oceananigans
 using Oceananigans.Units: day
+using Oceananigans.Grids: AbstractGrid
 
 using ..NutrientsPlanktonDetritusModels:
     NutrientsPlanktonDetritus,
@@ -31,7 +33,12 @@ using ..NutrientsPlanktonDetritusModels:
     denitrification,
     anoxic_fraction,
     available_nitrate,
-    fixed_organic_matter
+    fixed_organic_matter,
+    local_value,
+    convert_parameter,
+    tracer_name,
+    class_transfer_rate,
+    specific_free_iron_uptake
 
 using Oceananigans.Operators: Δzᶜᶜᶜ
 using Oceananigans.BoundaryConditions: getbc
@@ -41,11 +48,12 @@ using OceanBioME.Light: subcolumn_light, subcolumn_average
 
 import OceanBioME: implicit_sinking_production, followed_sinking
 
-import ..NutrientsPlanktonDetritusModels: implicit_floor_fluxes
+import ..NutrientsPlanktonDetritusModels: implicit_floor_fluxes, particulate_iron_production
 
 import Oceananigans.Biogeochemistry:
     required_biogeochemical_tracers,
     required_biogeochemical_auxiliary_fields,
+    biogeochemical_auxiliary_fields,
     update_biogeochemical_state!
 
 import Adapt: adapt_structure
@@ -102,6 +110,7 @@ include("prognosis.jl")
 include("nitrate_ammonia.jl")
 include("simple_iron.jl")
 include("prognostic_ligand.jl")
+include("speciated_iron.jl")
 include("defaults.jl")
 include("adapt_show_methods.jl")
 

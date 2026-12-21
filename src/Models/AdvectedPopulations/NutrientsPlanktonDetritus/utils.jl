@@ -65,6 +65,9 @@ group_element_tracers(::NitrateAmmonia, ::NPD{FT}, val_element) where FT =
 group_element_tracers(::SimpleIron, ::NPD{FT}, val_element) where FT =
     NamedTuple{(:Fe,)}((one(FT), ))
 
+group_element_tracers(::SpeciatedIron, ::NPD{FT}, val_element) where FT =
+    NamedTuple{(:Fe,)}((one(FT), ))
+
 group_element_tracers(::Abiotic, args...) = NamedTuple()
 group_element_tracers(::ImplicitProductivity, args...) = NamedTuple()
 group_element_tracers(::InstantRemineralisationDetritus, args...) = NamedTuple()

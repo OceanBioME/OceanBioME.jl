@@ -5,6 +5,16 @@ function solid_waste end
 function calcium_carbonate_dissolution end
 function inorganic_waste end
 function nutrient_uptake end
+function class_transfer_rate end
+
+# a parameter which is a number, a field, or a function called as `f(i, j, k, grid, bgc, fields, auxiliary_fields)`
+@inline local_value(x::Number, i, j, k, grid, bgc, fields, auxiliary_fields) = x
+@inline local_value(x::AbstractArray, i, j, k, grid, bgc, fields, auxiliary_fields) = @inbounds x[i, j, k]
+@inline local_value(x, i, j, k, grid, bgc, fields, auxiliary_fields) = x(i, j, k, grid, bgc, fields, auxiliary_fields)
+
+convert_parameter(FT, x::Number) = convert(FT, x)
+convert_parameter(FT, x::Tuple) = map(xₙ -> convert_parameter(FT, xₙ), x)
+convert_parameter(FT, x) = x
 
 @inline nitrogen_ratio(i, j, k, grid, plankton, bgc, fields) = nitrogen_ratio(plankton, bgc)
 @inline nitrogen_ratio(plankton, ::NutrientsPlanktonDetritus{FT}) where FT = one(FT)
@@ -41,6 +51,9 @@ tracer_name(::Val{name}) where name = name
 
 # the iron the plankton put into the particles of the detritus class `class` (mmol Fe m⁻³ s⁻¹)
 @inline particulate_iron_production(i, j, k, grid, plankton, ::Val, ::NutrientsPlanktonDetritus{FT}, fields, auxiliary_fields) where FT = zero(FT)
+
+# the rate at which the plankton take up the free (inorganic) iron per unit of it (1/s), given its `previous` value
+@inline specific_free_iron_uptake(i, j, k, grid, plankton, ::NutrientsPlanktonDetritus{FT}, fields, auxiliary_fields, previous) where FT = zero(FT)
 
 # mmol Fe m⁻³ s⁻¹
 @inline gross_iron_uptake(i, j, k, grid, plankton, bgc, fields, auxiliary_fields) =

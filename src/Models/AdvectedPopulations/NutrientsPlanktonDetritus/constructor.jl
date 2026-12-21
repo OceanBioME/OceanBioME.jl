@@ -76,6 +76,7 @@ function NutrientsPlanktonDetritus(grid::AbstractGrid{FT};
     NutrientsModels.validate_iron_scavenging(nutrients.iron, detritus, inorganic_carbon)
     validate_particulate_iron_sinking(nutrients.iron, plankton)
     validate_scavenged_iron_sinking(nutrients.iron, detritus)
+    validate_speciated_iron(nutrients.iron, detritus)
     validate_followed_classes(component_sinking(nutrients.iron), component_sinking(detritus))
     validate_followed_classes(component_sinking(detritus), component_sinking(detritus))
     validate_followed_classes(component_sinking(inorganic_carbon), component_sinking(inorganic_carbon))
@@ -142,6 +143,13 @@ validate_scavenged_iron_sinking(iron, detritus) = nothing
 
 validate_scavenged_iron_sinking(::SimpleIron{<:Any, <:ParticleScavenging, Nothing}, ::MultiElementRefractoryDissolvedParticulate) =
     throw(ArgumentError("`ParticleScavenging` with a `MultiElementRefractoryDissolvedParticulate` needs `SimpleIron` to have a `sinking` for the particulate iron (class `PFe`)"))
+
+# the scavenged and coagulated iron of a `SpeciatedIron` goes to the iron the particulate classes carry
+validate_speciated_iron(iron, detritus) = nothing
+
+validate_speciated_iron(::SpeciatedIron, detritus) =
+    detritus isa DissolvedParticulate && !isnothing(detritus.particulate_iron) ||
+        throw(ArgumentError("`SpeciatedIron` needs a `DissolvedParticulate` detritus whose particulate classes carry `particulate_iron`"))
 
 # a `ProportionalRemineralisation` class follows a class of the sinking it reads (`followed_sinking`), which stores its flux
 component_sinking(component) = hasproperty(component, :sinking) ? component.sinking : nothing

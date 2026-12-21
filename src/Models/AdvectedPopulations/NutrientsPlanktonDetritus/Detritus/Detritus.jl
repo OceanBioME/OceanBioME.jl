@@ -1,7 +1,7 @@
 module DetritusModels
 
 export Detritus, DissolvedParticulate, InstantRemineralisationDetritus, CarbonNitrogenDissolvedParticulate, MultiElementRefractoryDissolvedParticulate
-export ClassTransfers, AggregationTerm, Fragmentation, ReactivityContinuum, ImplicitBacterialRemineralisation
+export ClassTransfers, AggregationTerm, Fragmentation, ReactivityContinuum, ImplicitBacterialRemineralisation, ImplicitBacterialIronUptake
 
 using Adapt
 using Oceananigans.Grids: AbstractGrid
@@ -25,12 +25,14 @@ using ..NutrientsPlanktonDetritusModels:
     nmol_per_cm²_per_mmol_per_m²,
     tracer_name,
     solid_silicon_waste,
-    particulate_iron_production,
-    zooplankton_carbon
+    zooplankton_carbon,
+    local_value,
+    convert_parameter
 
 import ..NutrientsPlanktonDetritusModels: dissolved_waste, solid_waste, calcium_carbonate_dissolution, inorganic_waste, nutrient_uptake,
                                           sinking_particle_mass_flux, stores_sinking_flux, hard_organic_carbon_ratio,
-                                          particulate_remineralisation, fixed_organic_matter
+                                          particulate_remineralisation, fixed_organic_matter, class_transfer_rate,
+                                          particulate_iron_production
 
 using ..NutrientsPlanktonDetritusModels.NutrientsModels:
     Nutrients,
