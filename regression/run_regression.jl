@@ -1,50 +1,64 @@
 #####
-##### Compare OceanBioME against the MARBL Fortran standalone driver
+##### Compare OceanBioME against the MARBL Fortran standalone driver or NEMO's PISCES
 #####
 ##### Usage:
-#####   julia --project run_regression.jl                                  # every case and check
+#####   julia --project run_regression.jl                                  # every MARBL case and check
 #####   julia --project run_regression.jl --case=general5 --check=carbonate_chemistry
 #####   julia --project run_regression.jl --case="cesm2.1, general2" --output=results.md
+#####   julia --project run_regression.jl --model=pisces --case=BATS
 #####
 
 using ArgParse: @add_arg_table!, ArgParseSettings, parse_args
 using Printf: @sprintf
 
 include("common.jl")
+
 include("marbl/cases.jl")
 include("marbl/carbonate_chemistry.jl")
 include("marbl/light.jl")
 include("marbl/tendencies.jl")
 
-settings = ArgParseSettings(description = "Compare OceanBioME against MARBL Fortran driver output.")
+include("pisces/cases.jl")
+include("pisces/calcite_dissolution.jl")
+
+settings = ArgParseSettings(description = "Compare OceanBioME against MARBL Fortran driver or NEMO PISCES output.")
 
 @add_arg_table! settings begin
+    "--model"
+        help = "marbl or pisces"
+        default = "marbl"
     "--case"
-        help = "Comma separated cases: cesm2.1, cesm2.1+cocco, general2, general5"
-        default = "cesm2.1, cesm2.1+cocco, general2, general5"
+        help = "Comma separated cases, MARBL: cesm2.1, cesm2.1+cocco, general2, general5; PISCES: those in PISCES_REGRESSION_DIRECTORY (default: all of the model's)"
     "--check"
-        help = "Comma separated checks: carbonate_chemistry, light, tendencies"
-        default = "carbonate_chemistry, light"
+        help = "Comma separated checks, MARBL: carbonate_chemistry, light, tendencies (default: carbonate_chemistry, light); PISCES: calcite_dissolution (default)"
     "--output"
-        help = "Markdown file the results table is written to"
-        default = "marbl_regression.md"
+        help = "Markdown file the results table is written to (default: <model>_regression.md)"
 end
 
 arguments = parse_args(settings)
 
-cases = strip.(split(arguments["case"], ","))
-checks = strip.(split(arguments["check"], ","))
+model = Symbol(arguments["model"])
 
-run_check(::Val{:carbonate_chemistry}, arch, case) = carbonate_chemistry_regression(arch, case)
-run_check(::Val{:light}, arch, case) = light_regression(arch, case)
-run_check(::Val{:tendencies}, arch, case) = tendency_regression(arch, case)
+default_cases(::Val{:marbl}) = "cesm2.1, cesm2.1+cocco, general2, general5"
+default_cases(::Val{:pisces}) = join(pisces_cases(), ", ")
+
+default_checks = (marbl = "carbonate_chemistry, light", pisces = "calcite_dissolution")
+
+cases = strip.(split(something(arguments["case"], default_cases(Val(model))), ","))
+checks = strip.(split(something(arguments["check"], default_checks[model]), ","))
+output = something(arguments["output"], "$(model)_regression.md")
+
+run_check(::Val{:marbl}, ::Val{:carbonate_chemistry}, arch, case) = carbonate_chemistry_regression(arch, case)
+run_check(::Val{:marbl}, ::Val{:light}, arch, case) = light_regression(arch, case)
+run_check(::Val{:marbl}, ::Val{:tendencies}, arch, case) = tendency_regression(arch, case)
+run_check(::Val{:pisces}, ::Val{:calcite_dissolution}, arch, case) = calcite_dissolution_regression(arch, case)
 
 lines = ["| case | check | quantity | max abs difference | max rel difference | tolerance | |",
          "|---|---|---|---|---|---|---|"]
 
 all_pass = true
 
-for case in cases, check in checks, row in run_check(Val(Symbol(check)), CPU(), case)
+for case in cases, check in checks, row in run_check(Val(model), Val(Symbol(check)), CPU(), case)
     pass = row.relative ≤ row.tolerance
     global all_pass &= pass
 
@@ -54,6 +68,6 @@ end
 
 table = join(lines, "\n")
 println(table)
-write(arguments["output"], table * "\n")
+write(output, table * "\n")
 
 exit(all_pass ? 0 : 1)
