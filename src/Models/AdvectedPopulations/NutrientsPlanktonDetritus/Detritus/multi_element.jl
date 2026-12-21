@@ -10,7 +10,7 @@ using ..NutrientsPlanktonDetritusModels:
 """
     MultiElementRefractoryDissolvedParticulate(grid; kwargs...)
 
-A detritus component for the `detritus` slot of a [`NutrientsPlanktonDetritus`](@ref) model after MARBL (cesm2.2):
+A detritus component for the `detritus` slot of a [`NutrientsPlanktonDetritus`](@ref) model after MARBL ([Long2021](@citet), cesm2.2):
 dissolved organic carbon, nitrogen and phosphorus, each in a semi-labile (`DOC`, `DON`, `DOP`) and a refractory
 (`rDOC`, `rDON`, `rDOP`) pool, and sinking particulate organic carbon and phosphorus (`POC`, `POP`). The
 particulate nitrogen, iron and silicon are carried by the `POC` at the plankton's ratios to carbon.

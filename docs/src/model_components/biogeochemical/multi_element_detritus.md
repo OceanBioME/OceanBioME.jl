@@ -1,6 +1,6 @@
 # [MultiElementRefractoryDissolvedParticulate](@id multi_element_detritus)
 
-[`MultiElementRefractoryDissolvedParticulate`](@ref) is a detritus component for the `detritus` slot of a [`NutrientsPlanktonDetritus`](@ref npd_framework) model which follows the dissolved and particulate organic matter of MARBL (`marbl_interior_tendency_mod.F90`, tag `cesm2.2-n00`). It tracks dissolved organic carbon, nitrogen and phosphorus, each in a semi-labile (`DOC`, `DON`, `DOP`) and a refractory (`rDOC`, `rDON`, `rDOP`) pool, and sinking particulate organic carbon and phosphorus (`POC`, `POP`).
+[`MultiElementRefractoryDissolvedParticulate`](@ref) is a detritus component for the `detritus` slot of a [`NutrientsPlanktonDetritus`](@ref npd_framework) model which follows the dissolved and particulate organic matter of MARBL ([Long2021](@citet); `marbl_interior_tendency_mod.F90`, tag `cesm2.2-n00`). It tracks dissolved organic carbon, nitrogen and phosphorus, each in a semi-labile (`DOC`, `DON`, `DOP`) and a refractory (`rDOC`, `rDON`, `rDOP`) pool, and sinking particulate organic carbon and phosphorus (`POC`, `POP`).
 
 ## Model equations
 
