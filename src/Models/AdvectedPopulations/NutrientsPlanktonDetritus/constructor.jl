@@ -1,5 +1,6 @@
 using Oceananigans.Units
 
+using OceanBioME: ImplicitSinking
 using OceanBioME.Light:
     TwoBandPhotosyntheticallyActiveRadiation,
     PrescribedAttenuationPAR
@@ -73,6 +74,7 @@ function NutrientsPlanktonDetritus(grid::AbstractGrid{FT};
     validate_rain_ratio(plankton, inorganic_carbon)
     validate_interface_light(detritus, light_attenuation)
     validate_multi_element_detritus(detritus, nutrients, inorganic_carbon, oxygen, sediment)
+    validate_hard_organic_carbon(detritus, inorganic_carbon)
 
     underlying_biogeochemistry =
         NutrientsPlanktonDetritus{eltype(grid)}(nutrients,
@@ -141,6 +143,16 @@ function validate_multi_element_detritus(::MultiElementRefractoryDissolvedPartic
 
     sediment isa BurialSediment &&
         throw(ArgumentError("`MultiElementRefractoryDissolvedParticulate` does not work with `BurialSediment`, which takes up the particulate phosphorus only"))
+
+    return nothing
+end
+
+# the `POC` of an implicitly sinking `MultiElementRefractoryDissolvedParticulate` includes that carried by the calcium carbonate flux
+validate_hard_organic_carbon(detritus, inorganic_carbon) = nothing
+
+function validate_hard_organic_carbon(::MultiElementRefractoryDissolvedParticulate{<:Any, <:ImplicitSinking}, inorganic_carbon::ImplicitCalciumCarbonate)
+    stores_sinking_flux(inorganic_carbon) ||
+        throw(ArgumentError("An implicitly sinking `MultiElementRefractoryDissolvedParticulate` needs the $(summary(inorganic_carbon)) to store its flux (`store_flux = true`)"))
 
     return nothing
 end
