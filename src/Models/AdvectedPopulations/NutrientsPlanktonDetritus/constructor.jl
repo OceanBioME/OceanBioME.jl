@@ -76,6 +76,7 @@ function NutrientsPlanktonDetritus(grid::AbstractGrid{FT};
     validate_followed_classes(component_sinking(detritus), component_sinking(detritus))
     validate_followed_classes(component_sinking(inorganic_carbon), component_sinking(inorganic_carbon))
     validate_rain_ratio(plankton, inorganic_carbon)
+    validate_many_phyto_zoo(plankton, nutrients, detritus)
     validate_interface_light(detritus, light_attenuation)
     validate_multi_element_detritus(detritus, nutrients, inorganic_carbon, oxygen, sediment)
     validate_interface_light(nutrients.iron, light_attenuation)
@@ -422,3 +423,20 @@ MITgcmDIC(grid::AbstractGrid{FT};
           light_attenuation = PrescribedAttenuationPAR(grid, surface_PAR),
           kwargs...) where FT =
     NutrientsPlanktonDetritus(grid; nutrients, plankton, detritus, inorganic_carbon, oxygen, light_attenuation, kwargs...)
+
+validate_many_phyto_zoo(plankton, nutrients, detritus) = nothing
+
+# its uptake is split between nitrate and ammonia, its silicifiers take up silicate, and it takes up the dissolved
+# organic phosphorus of the multi-element detritus
+function validate_many_phyto_zoo(plankton::ManyPhytoZoo, nutrients, detritus)
+    nutrients.nitrogen isa NitrateAmmonia ||
+        throw(ArgumentError("`ManyPhytoZoo` needs `NitrateAmmonia` as the nitrogen nutrient"))
+
+    any(a -> haskey(a.nutrient_half_saturations, :Si), plankton.autotrophs) && isnothing(nutrients.silicate) &&
+        throw(ArgumentError("A `ManyPhytoZoo` with a silicifying autotroph needs a silicate nutrient"))
+
+    detritus isa MultiElementRefractoryDissolvedParticulate ||
+        throw(ArgumentError("`ManyPhytoZoo` needs `MultiElementRefractoryDissolvedParticulate` as the detritus"))
+
+    return nothing
+end

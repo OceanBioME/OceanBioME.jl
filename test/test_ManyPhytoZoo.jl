@@ -178,4 +178,25 @@ tendency(model, name, k = 1) =
         @test_throws ArgumentError NutrientsPlanktonDetritus(grid; nutrients = Nutrients(NitrateAmmonia(), OceanBioME.PO₄, OceanBioME.SimpleIron(), OceanBioME.Si),
                                                              plankton = ManyPhytoZoo())
     end
+
+    @testset "Unsupported nutrients and detritus" begin
+        grid = RectilinearGrid(architecture; size = (1, 1, 1), extent = (1, 1, 10))
+
+        iron = SimpleIron(scavenging = 0, sinking = ImplicitSinking(grid, (; PFe = 100)))
+        detritus = MultiElementRefractoryDissolvedParticulate(grid; implicit_sinking = true)
+        inorganic_carbon = ImplicitCalciumCarbonate(grid; particulate_fraction = nothing, store_flux = true)
+        light_attenuation = SingleBandPhotosyntheticallyActiveRadiation(grid, 100; interface_field = ZFaceField(grid))
+
+        build(nutrients, detritus) = NutrientsPlanktonDetritus(grid; nutrients, plankton = ManyPhytoZoo(), detritus, inorganic_carbon,
+                                                               oxygen = marbl_oxygen(Float64), light_attenuation)
+
+        # a single nitrogen nutrient
+        @test_throws ArgumentError build(Nutrients(OceanBioME.N, OceanBioME.PO₄, iron, OceanBioME.Si), detritus)
+
+        # a silicifier without silicate
+        @test_throws ArgumentError build(Nutrients(NitrateAmmonia(), OceanBioME.PO₄, iron, nothing), detritus)
+
+        # a detritus without dissolved organic phosphorus
+        @test_throws ArgumentError build(Nutrients(NitrateAmmonia(), OceanBioME.PO₄, iron, OceanBioME.Si), Detritus(grid))
+    end
 end
