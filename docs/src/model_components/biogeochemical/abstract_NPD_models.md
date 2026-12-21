@@ -10,7 +10,7 @@ The `NutrientsPlanktonDetritus` framework organises the biogeochemistry into fiv
 |------|---------|-----------------|
 | Nutrients | `nutrients` | `Nutrients` (constructed with `NitrateAmmonia`, `N`, `PO₄`, `Fe`, or `Si` sub-components) |
 | Plankton | `plankton` | `Abiotic`, `ImplicitProductivity`, `PhytoZoo` |
-| Detritus | `detritus` | `InstantRemineralisationDetritus`, `Detritus`, `DissolvedParticulate`, `CarbonNitrogenDissolvedParticulate` |
+| Detritus | `detritus` | `InstantRemineralisationDetritus`, `Detritus`, `DissolvedParticulate`, `CarbonNitrogenDissolvedParticulate`, `MultiElementRefractoryDissolvedParticulate` |
 | Inorganic Carbon | `inorganic_carbon` | `nothing` (default), `CarbonateSystem` |
 | Oxygen | `oxygen` | `nothing` (default), `Oxygen` |
 
@@ -46,6 +46,7 @@ There are several options for handling detritus in the NPD constructor. Detritus
 - **`Detritus`** — a single sinking detritus pool (`D`); requires `grid` as an argument to configure sinking speeds.
 - **`DissolvedParticulate`** — configurable dissolved and particulate organic pools (for example, `DOM`, `sPOM`, `bPOM`); requires `grid` to configure particulate sinking speeds.
 - **`CarbonNitrogenDissolvedParticulate`** — variable-Redfield carbon and nitrogen tracked separately in dissolved, small-particulate, and large-particulate pools (`DON`, `DOC`, `sPON`, `sPOC`, `bPON`, `bPOC`); requires `grid`.
+- **`MultiElementRefractoryDissolvedParticulate`** — MARBL's semi-labile and refractory dissolved organic carbon, nitrogen and phosphorus (`DOC`, `DON`, `DOP`, `rDOC`, `rDON`, `rDOP`) and sinking particulate organic carbon and phosphorus (`POC`, `POP`); requires `grid` and a light attenuation model which records `PAR` at the cell faces. See the [multi-element detritus](@ref multi_element_detritus) page.
 
 ### Inorganic carbon
 

@@ -263,3 +263,18 @@ function group_element_tracers(::CarbonNitrogenDissolvedParticulate{<:Any, <:Imp
 
     return (; DOC = rO)
 end
+
+# with implicit sinking the particulate classes are not tracers
+detritus_tracers(detritus, group) = group[filter(in(required_biogeochemical_tracers(detritus)), keys(group))]
+
+group_element_tracers(detritus::MultiElementRefractoryDissolvedParticulate, bgc::NPD{FT}, ::Val{:carbon}) where FT =
+    detritus_tracers(detritus, (DOC = one(FT), rDOC = one(FT), POC = organic_carbon_calcium_carbonate_factor(bgc)))
+
+group_element_tracers(detritus::MultiElementRefractoryDissolvedParticulate, bgc::NPD{FT}, ::Val{:nitrogen}) where FT =
+    detritus_tracers(detritus, (DON = one(FT), rDON = one(FT), POC = nitrogen_ratio(bgc.plankton, bgc) / carbon_ratio(bgc.plankton, bgc)))
+
+group_element_tracers(detritus::MultiElementRefractoryDissolvedParticulate, bgc::NPD{FT}, ::Val{:phosphate}) where FT =
+    detritus_tracers(detritus, (DOP = one(FT), rDOP = one(FT), POP = one(FT)))
+
+group_element_tracers(detritus::MultiElementRefractoryDissolvedParticulate, bgc, ::Val{:iron}) =
+    detritus_tracers(detritus, (; POC = iron_ratio(bgc.plankton, bgc) / carbon_ratio(bgc.plankton, bgc)))

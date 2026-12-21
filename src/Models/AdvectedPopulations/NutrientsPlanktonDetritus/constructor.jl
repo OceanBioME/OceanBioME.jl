@@ -40,7 +40,8 @@ Keyword Arguments
   include [`PhytoZoo`](@ref) and [`ImplicitProductivity`](@ref)
 - `detritus`: the non-living organic component, defaults to [`InstantRemineralisationDetritus`](@ref)
   which returns waste straight to the nutrient pool. Options include [`Detritus`](@ref),
-  [`DissolvedParticulate`](@ref), and [`CarbonNitrogenDissolvedParticulate`](@ref)
+  [`DissolvedParticulate`](@ref), [`CarbonNitrogenDissolvedParticulate`](@ref), and
+  [`MultiElementRefractoryDissolvedParticulate`](@ref)
 - `inorganic_carbon`: optional inorganic carbon component, defaults to `nothing`; can be a
   [`CarbonateSystem`](@ref) which adds dissolved inorganic carbon (`DIC`) and alkalinity (`Alk`)
 - `oxygen`: optional oxygen component, defaults to `nothing`; can be an [`Oxygen`](@ref) which adds
@@ -70,6 +71,8 @@ function NutrientsPlanktonDetritus(grid::AbstractGrid{FT};
     NutrientsModels.validate_iron_scavenging(nutrients.iron, detritus, inorganic_carbon)
     validate_particulate_iron_sinking(nutrients.iron, plankton)
     validate_rain_ratio(plankton, inorganic_carbon)
+    validate_interface_light(detritus, light_attenuation)
+    validate_multi_element_detritus(detritus, nutrients, inorganic_carbon, oxygen, sediment)
 
     underlying_biogeochemistry =
         NutrientsPlanktonDetritus{eltype(grid)}(nutrients,
@@ -113,6 +116,31 @@ function validate_rain_ratio(plankton::ImplicitProductivity, ::CarbonateSystem)
     plankton.rain_ratio isa GrowthDependentRainRatio &&
         throw(ArgumentError("A `GrowthDependentRainRatio` needs calcium carbonate which sinks on its own " *
                             "(`ImplicitCalciumCarbonate` or `ExplicitCalciumCarbonate`), not a `CarbonateSystem`"))
+
+    return nothing
+end
+
+# the photodegradation of `MultiElementRefractoryDissolvedParticulate` reads the `PAR` at the top face of the surface cell
+validate_interface_light(detritus, light_attenuation) = nothing
+
+function validate_interface_light(::MultiElementRefractoryDissolvedParticulate, light_attenuation)
+    :PAR_interface in keys(biogeochemical_auxiliary_fields(light_attenuation)) ||
+        throw(ArgumentError("`MultiElementRefractoryDissolvedParticulate` needs a light attenuation model which records `PAR` at the cell faces (an `interface_field`)"))
+
+    return nothing
+end
+
+validate_multi_element_detritus(detritus, nutrients, inorganic_carbon, oxygen, sediment) = nothing
+
+function validate_multi_element_detritus(::MultiElementRefractoryDissolvedParticulate, nutrients, inorganic_carbon, oxygen, sediment)
+    isnothing(nutrients.nitrogen) && !isnothing(inorganic_carbon) &&
+        throw(ArgumentError("`MultiElementRefractoryDissolvedParticulate` with inorganic carbon needs a nitrogen nutrient"))
+
+    isnothing(oxygen) ||
+        throw(ArgumentError("`MultiElementRefractoryDissolvedParticulate` does not work with `Oxygen`, whose nitrification follows the carbon remineralised"))
+
+    sediment isa BurialSediment &&
+        throw(ArgumentError("`MultiElementRefractoryDissolvedParticulate` does not work with `BurialSediment`, which takes up the particulate phosphorus only"))
 
     return nothing
 end
