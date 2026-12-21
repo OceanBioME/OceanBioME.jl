@@ -7,7 +7,7 @@ using OceanBioME.Light:
 
 using Oceananigans.Fields: ConstantField
 
-using .PlanktonModels: limiting_nutrients
+using .PlanktonModels: limiting_nutrients, GrowthLimitedCalcification
 
 """
     NutrientsPlanktonDetritus(grid;
@@ -76,6 +76,7 @@ function NutrientsPlanktonDetritus(grid::AbstractGrid{FT};
     validate_followed_classes(component_sinking(detritus), component_sinking(detritus))
     validate_followed_classes(component_sinking(inorganic_carbon), component_sinking(inorganic_carbon))
     validate_rain_ratio(plankton, inorganic_carbon)
+    validate_many_phyto_zoo(plankton, nutrients, detritus)
     validate_interface_light(detritus, light_attenuation)
     validate_multi_element_detritus(detritus, nutrients, inorganic_carbon, oxygen, sediment)
     validate_interface_light(nutrients.iron, light_attenuation)
@@ -119,6 +120,14 @@ validate_particulate_iron_sinking(iron, plankton) = nothing
 function validate_particulate_iron_sinking(iron::SimpleIron, ::ImplicitProductivity{<:Any, <:Any, <:Any, <:IronQuota})
     isnothing(iron.sinking) &&
         throw(ArgumentError("An `IronQuota` needs `SimpleIron` to have a `sinking` for the particulate iron (class `PFe`)"))
+
+    return nothing
+end
+
+# and the iron `ManyPhytoZoo` puts in the particulate iron
+function validate_particulate_iron_sinking(iron::SimpleIron, ::ManyPhytoZoo)
+    isnothing(iron.sinking) &&
+        throw(ArgumentError("`ManyPhytoZoo` needs `SimpleIron` to have a `sinking` for the particulate iron (class `PFe`)"))
 
     return nothing
 end
@@ -193,6 +202,21 @@ validate_hard_organic_carbon(detritus, inorganic_carbon) = nothing
 function validate_hard_organic_carbon(::MultiElementRefractoryDissolvedParticulate{<:Any, <:ImplicitSinking}, inorganic_carbon::ImplicitCalciumCarbonate)
     stores_sinking_flux(inorganic_carbon) ||
         throw(ArgumentError("An implicitly sinking `MultiElementRefractoryDissolvedParticulate` needs the $(summary(inorganic_carbon)) to store its flux (`store_flux = true`)"))
+
+    return nothing
+end
+
+function validate_rain_ratio(plankton::ManyPhytoZoo, ::CarbonateSystem)
+    any(a -> !isnothing(a.calcification), plankton.autotrophs) &&
+        throw(ArgumentError("A `ManyPhytoZoo` with a calcifying autotroph needs an `inorganic_carbon` with calcium carbonate, not a `CarbonateSystem`"))
+
+    return nothing
+end
+
+# the calcifiers split the calcium carbonate they release between what sinks and what dissolves themselves
+function validate_rain_ratio(plankton::ManyPhytoZoo, ::ImplicitCalciumCarbonate{<:Any, <:Any, <:Any, <:Any, <:Number})
+    any(a -> !isnothing(a.calcification), plankton.autotrophs) &&
+        throw(ArgumentError("A `ManyPhytoZoo` with a calcifying autotroph needs `ImplicitCalciumCarbonate` to have `particulate_fraction = nothing`"))
 
     return nothing
 end
@@ -399,3 +423,104 @@ MITgcmDIC(grid::AbstractGrid{FT};
           light_attenuation = PrescribedAttenuationPAR(grid, surface_PAR),
           kwargs...) where FT =
     NutrientsPlanktonDetritus(grid; nutrients, plankton, detritus, inorganic_carbon, oxygen, light_attenuation, kwargs...)
+
+validate_many_phyto_zoo(plankton, nutrients, detritus) = nothing
+
+# its uptake is split between nitrate and ammonia, its silicifiers take up silicate, and it takes up the dissolved
+# organic phosphorus of the multi-element detritus
+function validate_many_phyto_zoo(plankton::ManyPhytoZoo, nutrients, detritus)
+    nutrients.nitrogen isa NitrateAmmonia ||
+        throw(ArgumentError("`ManyPhytoZoo` needs `NitrateAmmonia` as the nitrogen nutrient"))
+
+    any(a -> haskey(a.nutrient_half_saturations, :Si), plankton.autotrophs) && isnothing(nutrients.silicate) &&
+        throw(ArgumentError("A `ManyPhytoZoo` with a silicifying autotroph needs a silicate nutrient"))
+
+    detritus isa MultiElementRefractoryDissolvedParticulate ||
+        throw(ArgumentError("`ManyPhytoZoo` needs `MultiElementRefractoryDissolvedParticulate` as the detritus"))
+
+    return nothing
+end
+
+#####
+##### MARBL's plankton
+#####
+
+"""
+    MARBL_small_phytoplankton([FT = Float64;] kwargs...)
+
+MARBL's small phytoplankton in CESM2.1: an [`Autotroph`](@ref) with a [`GrowthLimitedCalcification`](@ref OceanBioME.Models.NutrientsPlanktonDetritusModels.PlanktonModels.GrowthLimitedCalcification).
+"""
+MARBL_small_phytoplankton(FT = Float64; calcification = GrowthLimitedCalcification(FT), kwargs...) = Autotroph(FT; calcification, kwargs...)
+
+"""
+    MARBL_diatoms([FT = Float64;] kwargs...)
+
+MARBL's diatoms in CESM2.1: an [`Autotroph`](@ref) which takes up silicon.
+"""
+MARBL_diatoms(FT = Float64;
+              nutrient_half_saturations = (NO₃ = 0.5, NH₄ = 0.05, PO₄ = 0.05, DOP = 0.5, Fe = 7e-5, Si = 0.7), # mmol/m³ (kNO3, kNH4, kPO4, kDOP, kFe, kSiO3)
+              initial_light_slope = 0.28 / day,       # mmol C m² / (mg Chl W s) (alphaPI)
+              maximum_chlorophyll_nitrogen_ratio = 4, # mg Chl / mmol N (thetaN_max)
+              minimum_aggregation_rate = 0.02 / day,  # 1/s (agg_rate_min)
+              loss_threshold = 0.02,                  # mmol C/m³ (loss_thres)
+              kwargs...) =
+    Autotroph(FT; nutrient_half_saturations, initial_light_slope, maximum_chlorophyll_nitrogen_ratio,
+                  minimum_aggregation_rate, loss_threshold, kwargs...)
+
+"""
+    MARBL_diazotrophs([FT = Float64;] kwargs...)
+
+MARBL's diazotrophs in CESM2.1: an [`Autotroph`](@ref) which fixes nitrogen.
+"""
+MARBL_diazotrophs(FT = Float64;
+                  nutrient_half_saturations = (NO₃ = 2, NH₄ = 0.2, PO₄ = 0.015, DOP = 0.075, Fe = 4.5e-5), # mmol/m³ (kNO3, kNH4, kPO4, kDOP, kFe)
+                  nitrogen_fixer = true,             # (Nfixer)
+                  maximum_growth_rate = 2.5 / day,   # 1/s (PCref)
+                  temperature_threshold = 15,        # °C (temp_thres)
+                  loss_threshold = 0.02,             # mmol C/m³ (loss_thres)
+                  cold_loss_threshold = 0.001,       # mmol C/m³ (loss_thres2)
+                  maximum_iron_quota = 60e-6,        # mol Fe / mol C (gQfe_0)
+                  kwargs...) =
+    Autotroph(FT; nutrient_half_saturations, nitrogen_fixer, maximum_growth_rate, temperature_threshold,
+                  loss_threshold, cold_loss_threshold, maximum_iron_quota, kwargs...)
+
+"""
+    MARBL_zooplankton([FT = Float64;] kwargs...)
+
+MARBL's zooplankton in CESM2.1: a [`Heterotroph`](@ref) grazing the autotrophs `sp`, `diat` and `diaz`.
+"""
+MARBL_zooplankton(FT = Float64;
+                  grazing = (Grazing(FT; prey = :sp),
+                             Grazing(FT; prey = :diat,
+                                         maximum_grazing_rate = 3.15 / day, # 1/s (z_umax_0)
+                                         zooplankton_fraction = 0.25,       # (graze_zoo)
+                                         particulate_fraction = 0.39,       # (graze_poc)
+                                         detritus_fraction = 0.24),         # (f_zoo_detr)
+                             Grazing(FT; prey = :diaz,
+                                         particulate_fraction = 0.1)),      # (graze_poc)
+                  kwargs...) =
+    Heterotroph(FT; grazing, kwargs...)
+
+"""
+    MARBL_plankton([FT = Float64;] kwargs...)
+
+MARBL's plankton in CESM2.1: a [`ManyPhytoZoo`](@ref) of small phytoplankton `sp`
+([`MARBL_small_phytoplankton`](@ref)), diatoms `diat` ([`MARBL_diatoms`](@ref)), diazotrophs `diaz`
+([`MARBL_diazotrophs`](@ref)) and one zooplankton `zoo` ([`MARBL_zooplankton`](@ref)). The keyword arguments are
+passed to [`ManyPhytoZoo`](@ref).
+
+Example
+=======
+
+```jldoctest
+julia> using OceanBioME
+
+julia> MARBL_plankton()
+ManyPhytoZoo (:spC, :spChl, :spP, :spFe, :spCaCO₃, :diatC, :diatChl, :diatP, :diatFe, :diatSi, :diazC, :diazChl, :diazP, :diazFe, :zooC)
+├── Autotrophs: sp, diat, diaz
+└── Zooplankton: zoo grazing (:sp,), (:diat,), (:diaz,)
+```
+"""
+MARBL_plankton(FT = Float64; kwargs...) =
+    ManyPhytoZoo(FT; autotrophs = (sp = MARBL_small_phytoplankton(FT), diat = MARBL_diatoms(FT), diaz = MARBL_diazotrophs(FT)),
+                     zooplankton = (; zoo = MARBL_zooplankton(FT)), kwargs...)

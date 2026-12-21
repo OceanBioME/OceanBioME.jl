@@ -9,7 +9,9 @@ using Oceananigans.Units: days
 using ..NutrientsPlanktonDetritusModels:
     NutrientsPlanktonDetritusModels,
     NutrientsPlanktonDetritus,
-    inorganic_nitrogen_waste
+    inorganic_nitrogen_waste,
+    dinitrogen_fixation_carbon,
+    nitrate_photosynthesis
 
 using ..NutrientsPlanktonDetritusModels.NutrientsModels:
     Nutrients,
@@ -34,6 +36,7 @@ import ..NutrientsPlanktonDetritusModels:
 """
     Oxygen([FT = Float64;]
            production_oxygen_carbon_ratio = 131/122,
+           nitrogen_fixation_oxygen_carbon_ratio = production_oxygen_carbon_ratio,
            nitrification_oxygen_carbon_ratio = 31/122,
            nitrification_oxygen_nitrogen_ratio = nothing,
            low_oxygen_limit = nothing,
@@ -50,7 +53,9 @@ remineralisation of organic waste and by nitrification.
 
 With nitrate and ammonium nutrients ([`NitrateAmmonia`](@ref)) the production is
 `production_oxygen_carbon_ratio` times the primary production plus the O₂ of nitrification for the nitrate taken
-up, and the consumption is `production_oxygen_carbon_ratio` times the carbon remineralised by the plankton and the
+up (counted at the plankton's nitrogen to carbon ratio) plus `nitrogen_fixation_oxygen_carbon_ratio -
+production_oxygen_carbon_ratio` times the carbon fixed with nitrogen from N₂, and the consumption is
+`production_oxygen_carbon_ratio` times the carbon remineralised by the plankton and the
 detritus plus the O₂ of nitrification. With any other nutrients the nitrogen taken up is counted as nitrate and
 the nitrogen remineralised is nitrified at once.
 
@@ -63,6 +68,8 @@ Keyword Arguments
 
 - `production_oxygen_carbon_ratio`: moles of O₂ produced per mole of carbon fixed (mol O₂ / mol C; MARBL's
   `1 / parm_Remin_D_C_O2` is 138/117)
+- `nitrogen_fixation_oxygen_carbon_ratio`: moles of O₂ produced per mole of carbon fixed with nitrogen from N₂, with
+  [`NitrateAmmonia`](@ref) (mol O₂ / mol C; MARBL's `1 / parm_Red_D_C_O2_diaz` is 150/117)
 - `nitrification_oxygen_carbon_ratio`: moles of O₂ consumed by nitrification per mole of carbon at the plankton's
   carbon to nitrogen ratio (mol O₂ / mol C)
 - `nitrification_oxygen_nitrogen_ratio`: moles of O₂ consumed per mole of nitrogen nitrified (mol O₂ / mol N),
@@ -87,6 +94,7 @@ Keyword Arguments
 """
 struct Oxygen{FT, C, N, L, W, S, D}
            production_oxygen_carbon_ratio :: FT
+    nitrogen_fixation_oxygen_carbon_ratio :: FT
         nitrification_oxygen_carbon_ratio :: C
       nitrification_oxygen_nitrogen_ratio :: N
                          low_oxygen_limit :: L
@@ -99,6 +107,7 @@ end
 
 function Oxygen(FT::DataType = Float64;
                 production_oxygen_carbon_ratio = 131/122,        # mol O₂ / mol C
+                nitrogen_fixation_oxygen_carbon_ratio = production_oxygen_carbon_ratio, # mol O₂ / mol C
                 nitrification_oxygen_nitrogen_ratio = nothing,   # mol O₂ / mol N
                 nitrification_oxygen_carbon_ratio = isnothing(nitrification_oxygen_nitrogen_ratio) ? 31/122 : nothing, # mol O₂ / mol C
                 low_oxygen_limit = nothing,                      # mmol O₂ / m³
@@ -122,6 +131,7 @@ function Oxygen(FT::DataType = Float64;
                                                                  oxygen_consumption_scale_factor
 
     return Oxygen(convert(FT, production_oxygen_carbon_ratio),
+                  convert(FT, nitrogen_fixation_oxygen_carbon_ratio),
                   convert(Union{Nothing, FT}, nitrification_oxygen_carbon_ratio),
                   convert(Union{Nothing, FT}, nitrification_oxygen_nitrogen_ratio),
                   convert(Union{Nothing, FT}, limit),
@@ -134,6 +144,7 @@ end
 
 Adapt.adapt_structure(to, oxygen::Oxygen) =
     Oxygen(oxygen.production_oxygen_carbon_ratio,
+           oxygen.nitrogen_fixation_oxygen_carbon_ratio,
            oxygen.nitrification_oxygen_carbon_ratio,
            oxygen.nitrification_oxygen_nitrogen_ratio,
            oxygen.low_oxygen_limit,
@@ -205,7 +216,9 @@ end
     scale_factor = @inbounds oxygen.oxygen_consumption_scale_factor[i, j, k]
 
     production = rP * primary_production(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields) +
-                 rN * nutrient_uptake(i, j, k, grid, Val(:NO₃), bgc.plankton, bgc, fields, auxiliary_fields)
+                 rN * nitrate_photosynthesis(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields) +
+                 (oxygen.nitrogen_fixation_oxygen_carbon_ratio - rP) *
+                 dinitrogen_fixation_carbon(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields)
 
     remineralised_carbon = inorganic_carbon_waste(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields) +
                            inorganic_carbon_waste(i, j, k, grid, bgc.detritus, bgc, fields, auxiliary_fields)

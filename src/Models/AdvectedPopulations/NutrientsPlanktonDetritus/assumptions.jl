@@ -44,6 +44,16 @@ function nutrient_uptake end
 # the nitrate lost to denitrification (mmol N m⁻³ s⁻¹)
 @inline denitrification(i, j, k, grid, oxygen, bgc, fields, auxiliary_fields) = 0
 
+# the carbon the plankton fix with nitrogen they take from N₂ (mmol C m⁻³ s⁻¹)
+@inline dinitrogen_fixation_carbon(i, j, k, grid, plankton, bgc, fields, auxiliary_fields) = 0
+
+# the carbon the plankton fix with nitrate, at their nitrogen to carbon ratio (mmol N m⁻³ s⁻¹)
+@inline nitrate_photosynthesis(i, j, k, grid, plankton, bgc, fields, auxiliary_fields) =
+    nutrient_uptake(i, j, k, grid, Val(:NO₃), plankton, bgc, fields, auxiliary_fields)
+
+# the dissolved organic phosphorus the plankton take (mmol P m⁻³ s⁻¹)
+@inline nutrient_uptake(i, j, k, grid, ::Val{:DOP}, plankton, bgc, fields, auxiliary_fields) = zero(grid)
+
 # the remineralisation of the sinking particulate organic matter (the plankton's units per second)
 function particulate_remineralisation end
 
