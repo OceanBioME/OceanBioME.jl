@@ -7,7 +7,7 @@
 | Slot | Component | Tracers |
 |------|-----------|---------|
 | `nutrients` | [`NitrateAmmonia`](@ref) with nitrification limited by light, phosphate, silicate, and [`SimpleIron`](@ref) with [`ParticleScavenging`](@ref), a [`PrognosticLigand`](@ref) and particulate iron which sinks with the particulate organic carbon ([iron and ligand](@ref iron_and_ligand)) | `NO₃`, `NH₄`, `PO₄`, `Si`, `Fe`, `Lig` |
-| `plankton` | [`ManyPhytoZoo`](@ref many_phyto_zoo): small phytoplankton, diatoms, diazotrophs and one zooplankton; with `coccolithophores = true` also coccolithophores, and the small phytoplankton no longer calcify | `spC`, `spChl`, `spP`, `spFe`, `spCaCO₃`, `diatC`, `diatChl`, `diatP`, `diatFe`, `diatSi`, `diazC`, `diazChl`, `diazP`, `diazFe`, `zooC`, and `T` |
+| `plankton` | [`MARBL_plankton`](@ref), a [`ManyPhytoZoo`](@ref many_phyto_zoo): small phytoplankton, diatoms, diazotrophs and one zooplankton; with `coccolithophores = true` also coccolithophores, and the small phytoplankton no longer calcify | `spC`, `spChl`, `spP`, `spFe`, `spCaCO₃`, `diatC`, `diatChl`, `diatP`, `diatFe`, `diatSi`, `diazC`, `diazChl`, `diazP`, `diazFe`, `zooC`, and `T` |
 | `detritus` | [`MultiElementRefractoryDissolvedParticulate`](@ref multi_element_detritus) sinking implicitly, with mineral ballast and, with a `dust_deposition`, dust | `DOC`, `DON`, `DOP`, `rDOC`, `rDON`, `rDOP` |
 | `inorganic_carbon` | [`ImplicitCalciumCarbonate`](@ref) with MARBL's dissolution lengths and alkalinity | `DIC`, `Alk` |
 | `oxygen` | [`Oxygen`](@ref) with nitrification, denitrification and the oxygen of nitrogen fixation | `O₂` |
