@@ -1,7 +1,7 @@
 module DetritusModels
 
 export Detritus, DissolvedParticulate, InstantRemineralisationDetritus, CarbonNitrogenDissolvedParticulate, MultiElementRefractoryDissolvedParticulate
-export ClassTransfers, AggregationTerm, Fragmentation
+export ClassTransfers, AggregationTerm, Fragmentation, ReactivityContinuum
 
 using Adapt
 using Oceananigans.Grids: AbstractGrid
@@ -71,6 +71,7 @@ include("instant_remineralisation.jl")
 include("single_detritus.jl")
 include("single_element.jl")
 include("particle_contents.jl")
+include("reactivity_continuum.jl")
 include("carbon_nitrogen.jl")
 include("multi_element.jl")
 
@@ -79,6 +80,13 @@ update_biogeochemical_state!(model, detritus::AbstractSinkingDetritus{<:Implicit
 
 update_biogeochemical_state!(model, detritus::AbstractSinkingDetritus{<:ExplicitSinking}, npd::NutrientsPlanktonDetritus) =
     compute_sinking_speeds!(model, detritus.sinking, npd)
+
+function update_biogeochemical_state!(model, detritus::DissolvedParticulate{<:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:ExplicitSinking}, npd::NutrientsPlanktonDetritus)
+    compute_sinking_speeds!(model, detritus.sinking, npd)
+    compute_remineralisation_rates!(model, detritus.particulate_remineralisation_rate, detritus, npd)
+
+    return nothing
+end
 
 implicit_floor_fluxes(detritus::AbstractSinkingDetritus, npd::NutrientsPlanktonDetritus) =
     class_floor_fluxes(detritus.sinking)

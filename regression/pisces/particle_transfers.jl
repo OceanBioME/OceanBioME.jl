@@ -49,14 +49,14 @@ end
     return w.speed + max(0, w.maximum_speed - w.speed) * max(0, depth - top) / w.length_scale
 end
 
-function pisces_detritus_model(grid, case, column; terms, remineralisation_rates = (0, 0), auxiliary_fields = NamedTuple())
+function pisces_detritus_model(grid, case, column; terms, auxiliary_fields = NamedTuple())
     parameter(name) = pisces_namelist_parameter(case, name)
 
     large_particle_sinking_speed = PISCESLargeParticleSinkingSpeed(parameter("wsbio2") / day, parameter("wsbio2max") / day, parameter("wsbio2scale"))
 
     detritus = DissolvedParticulate(grid, :DOC, (:POC, :GOC);
                                     dissolved_remineralisation_rate = 0,
-                                    particulate_remineralisation_rate = remineralisation_rates,
+                                    particulate_remineralisation_rate = (0, 0),
                                     dissolved_fraction_of_remineralisation = (1, 1),
                                     sinking_speeds = (parameter("wsbio") / day, large_particle_sinking_speed),
                                     class_transfers = isempty(terms) ? nothing : ClassTransfers(terms...; shear = auxiliary_fields.xdiss))
@@ -92,8 +92,8 @@ end
 
 Compare a `DissolvedParticulate` with `DOC`, `POC` and `GOC`, the class transfers of PISCES's aggregation
 (`p4zagg.F90`, coefficients converted to mmol C/m³) and shrinking of `GOC` into `POC` (`p4zpoc.F90`), with NEMO's
-shear `xdiss` and its remineralisation rates `remintpoc_used` and `remintgoc_used` times `M_tgfunc` prescribed,
-against NEMO's process terms in every column of `case`: each statement of `p4z_agg` and the remineralisation and
+shear `xdiss` prescribed and the remineralisation rates of a [`pisces_reactivity_continuum`](@ref), against NEMO's
+process terms in every column of `case`: each statement of `p4z_agg` and the remineralisation and
 shrinking of `p4z_poc` for the three classes, the detritus's tendency of each class against the sum of those terms,
 the particulate iron moved at the detritus's rates (`class_transfer_rate`, `class_remineralisation_rate`) against
 NEMO's iron terms of the two routines, and the sinking speeds against `wsbio3` and `wsbio4`. NEMO's aggregation iron
@@ -140,10 +140,6 @@ function particle_transfers_regression(arch, case; tolerance = 1e-12)
         centre(values) = (field = CenterField(grid); set_from_reference!(field, values, column); field)
         surface(values) = (field = Field{Center, Center, Nothing}(grid); set!(field, values[column]); field)
 
-        rate(name) = pisces_variable(case, name) ./ day .* pisces_variable(case, "M_tgfunc") # 1/s
-        poc_rate, goc_rate = centre(rate("remintpoc_used")), centre(rate("remintgoc_used"))
-        shrinking_rate = centre(solgoc .* rate("remintgoc_used"))
-
         auxiliary_fields = (xdiss = centre(pisces_variable(case, "xdiss")),
                             mixed_layer_depth = surface(pisces_variable(case, "hmld")),
                             euphotic_depth = surface(pisces_variable(case, "heup_01")),
@@ -162,9 +158,10 @@ function particle_transfers_regression(arch, case; tolerance = 1e-12)
         end
 
         terms = (map(term -> pisces_aggregation_term(term...), pisces_aggregation_terms)...,
-                 Fragmentation(source = :GOC, destination = :POC, rate = shrinking_rate))
+                 Fragmentation(source = :GOC, destination = :POC, rate = PISCESShrinkingRate(solgoc)))
 
-        model = pisces_detritus_model(grid, case, column; terms, auxiliary_fields, remineralisation_rates = (poc_rate, goc_rate))
+        class_transfers = ClassTransfers(terms...; shear = auxiliary_fields.xdiss)
+        model = pisces_lability_model(grid, case, column; class_transfers, auxiliary_fields)
 
         for (class, nemo_name) in pairs(pisces_detritus_tracers)
             expected = pisces_tendency(case, nemo_name; term = "T_agg") .+ pisces_tendency(case, nemo_name; term = "T_poc")
