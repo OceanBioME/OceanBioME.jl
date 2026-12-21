@@ -443,6 +443,25 @@ using Oceananigans.TimeSteppers: update_state!
             @test G.DIC ≈ F_CaCO₃ / Δz
             @test G.PO₄ == G.Si == G.Fe == 0
         end
+
+        # the water column's and the sediment's denitrification are scaled together (interior:3405-3409), so with no
+        # nitrate neither takes any and the column loses only the nitrogen buried
+        @testset "no nitrate, O₂ = $O₂" for O₂ in (7.5, 0.5)
+            set!(model, O₂ = O₂, NO₃ = 0)
+            update_state!(model)
+
+            Gⁿ = model.timestepper.Gⁿ
+            diagnostics = map(value, burial_diagnostics(model))
+
+            column_nitrogen_tendency = sum(coefficient * sum(Float64, on_architecture(CPU(), interior(Gⁿ[name]))) * Δz
+                                           for (name, coefficient) in pairs(conserved_tracers(bgc).nitrogen))
+
+            @test diagnostics.sedimentary_denitrification == 0
+            @test diagnostics.PON_burial > 0
+            @test column_nitrogen_tendency ≈ -diagnostics.PON_burial rtol = 1e-10
+            @test value(Gⁿ.NO₃) >= 0
+            @test sediment_tendencies(model).NO₃ == 0
+        end
     end
 end
 
