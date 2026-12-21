@@ -628,6 +628,19 @@ end
 @inline nutrient_uptake(i, j, k, grid, ::Val{:Fe}, p::PISCESPlankton, bgc, fields, auxiliary_fields) =
     total_growth(i, j, k, grid, p, bgc, fields, auxiliary_fields).Fe
 
+# p4zprod.F90:326,347: the uptake of free iron per unit of it, which is `free_iron_preference` times the uptake per unit
+# of the bioavailable iron, and the `previous` rate where it is dark
+@inline function specific_free_iron_uptake(i, j, k, grid, p::PISCESPlankton, bgc::NPD, fields, auxiliary_fields, previous)
+    U = nutrient_uptake(i, j, k, grid, Val(:Fe), p, bgc, fields, auxiliary_fields)
+    plig = complexed_iron_fraction(i, j, k, fields)
+    Fe = @inbounds fields.Fe[i, j, k]
+    light = band_light(i, j, k, fields)
+
+    rate = p.free_iron_preference * U / (p.concentration_regularisation + (plig + p.free_iron_preference * (1 - plig)) * Fe)
+
+    return ifelse(light[1] + light[2] + light[3] > p.light_threshold, rate, previous)
+end
+
 @inline nutrient_uptake(i, j, k, grid, ::Val{:Si}, p::PISCESPlankton, bgc, fields, auxiliary_fields) =
     total_growth(i, j, k, grid, p, bgc, fields, auxiliary_fields).Si
 
