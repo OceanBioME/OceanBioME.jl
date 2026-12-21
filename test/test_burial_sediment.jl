@@ -447,3 +447,18 @@ using Oceananigans.TimeSteppers: update_state!
         end
     end
 end
+
+@testset "BurialSediment's multi-element parameters are numbers, or `Ref`s when given as `Ref`s" begin
+    grid = RectilinearGrid(architecture; size = (1, 1, 1), extent = (1, 1, 10))
+
+    sediment = BurialSediment(grid; organic_carbon_burial_coefficient = Ref(2.54), sedimentary_denitrification_coefficient = 1)
+
+    @test sediment.organic_carbon_burial_coefficient isa Ref
+    @test sediment.silica_burial_coefficient === 1.0
+    @test sediment.sedimentary_denitrification_coefficient === 1.0
+    @test isnothing(BurialSediment(grid).sedimentary_denitrification_coefficient)
+
+    sediment.organic_carbon_burial_coefficient[] = 2
+
+    @test sediment.organic_carbon_burial_coefficient[] == 2
+end

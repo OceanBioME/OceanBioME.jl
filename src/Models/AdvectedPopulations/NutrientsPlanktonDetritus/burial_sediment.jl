@@ -26,7 +26,7 @@ takes, with the TEOS-10 sea pressure at the floor.
 """
 struct TEOS10Conversion end
 
-struct BurialSediment{P, D, CC, SC, FI}
+struct BurialSediment{P, OC, ON, OP, SB, MS, D, CC, SC, FI}
                particulate_burial_intercept :: P  # –
              particulate_burial_coefficient :: P  # –
          particulate_burial_half_saturation :: P  # mmol C m⁻² s⁻¹
@@ -34,11 +34,11 @@ struct BurialSediment{P, D, CC, SC, FI}
                calcite_saturation_threshold :: P  # –
           saturated_calcite_burial_fraction :: P  # –
                        iron_return_fraction :: P  # –
-          organic_carbon_burial_coefficient :: P  # –
-        organic_nitrogen_burial_coefficient :: P  # –
-      organic_phosphorus_burial_coefficient :: P  # –
-                  silica_burial_coefficient :: P  # –
-             maximum_silica_burial_fraction :: P  # –
+          organic_carbon_burial_coefficient :: OC # –
+        organic_nitrogen_burial_coefficient :: ON # –
+      organic_phosphorus_burial_coefficient :: OP # –
+                  silica_burial_coefficient :: SB # –
+             maximum_silica_burial_fraction :: MS # –
     sedimentary_denitrification_coefficient :: D  # mol N / mol C
                            carbon_chemistry :: CC
                         seawater_conversion :: SC
@@ -79,8 +79,10 @@ its class. With a `sedimentary_denitrification_coefficient` the floor cell also 
 denitrification, no more than the nitrate over the [`Oxygen`](@ref) component's `nitrate_depletion_timescale`, and
 remineralisation by other oxidants, in place of the water column's denitrification and oxygen consumption there.
 
-The parameters are stored in `Ref`s and can be changed while a simulation runs, except whether there is a
-`sedimentary_denitrification_coefficient`, which is fixed when the sediment is built.
+The first seven parameters below are stored in `Ref`s and can be changed while a simulation runs. The burial
+coefficients, `maximum_silica_burial_fraction` and `sedimentary_denitrification_coefficient` are stored as the numbers
+given; give one as a `Ref` to change it while a simulation runs. Whether there is a
+`sedimentary_denitrification_coefficient` is fixed when the sediment is built.
 
 Keyword Arguments
 =================
@@ -150,24 +152,25 @@ function BurialSediment(grid;
                           Ref(convert(FT, calcite_saturation_threshold)),
                           Ref(convert(FT, saturated_calcite_burial_fraction)),
                           Ref(convert(FT, iron_return_fraction)),
-                          Ref(convert(FT, organic_carbon_burial_coefficient)),
-                          Ref(convert(FT, organic_nitrogen_burial_coefficient)),
-                          Ref(convert(FT, organic_phosphorus_burial_coefficient)),
-                          Ref(convert(FT, silica_burial_coefficient)),
-                          Ref(convert(FT, maximum_silica_burial_fraction)),
-                          denitrification_parameter(FT, sedimentary_denitrification_coefficient),
+                          burial_parameter(FT, organic_carbon_burial_coefficient),
+                          burial_parameter(FT, organic_nitrogen_burial_coefficient),
+                          burial_parameter(FT, organic_phosphorus_burial_coefficient),
+                          burial_parameter(FT, silica_burial_coefficient),
+                          burial_parameter(FT, maximum_silica_burial_fraction),
+                          burial_parameter(FT, sedimentary_denitrification_coefficient),
                           carbon_chemistry,
                           seawater_conversion,
                           calculate_bottom_indices(grid))
 end
 
-denitrification_parameter(FT, ::Nothing) = nothing
-denitrification_parameter(FT, coefficient) = Ref(convert(FT, coefficient))
+burial_parameter(FT, parameter::Number) = convert(FT, parameter)
+burial_parameter(FT, parameter::Ref) = parameter
+burial_parameter(FT, ::Nothing) = nothing
 
 parameter_value(::Nothing) = nothing
 parameter_value(parameter) = parameter[]
 
-# the `Ref`s become numbers, which `[]` also indexes
+# a `Ref` becomes its number, which `[]` also indexes
 Adapt.adapt_structure(to, s::BurialSediment) =
     BurialSediment(s.particulate_burial_intercept[],
                    s.particulate_burial_coefficient[],
