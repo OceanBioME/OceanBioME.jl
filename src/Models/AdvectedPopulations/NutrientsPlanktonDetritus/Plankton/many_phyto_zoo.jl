@@ -624,7 +624,7 @@ end
     end
 
     photosynthesis = subcolumn_average(specific_photosynthesis, PAR) * B.C
-    photoacclimation = subcolumn_average(PAR -> specific_photoacclimation(PAR) * B.Chl, PAR)
+    photoacclimation = subcolumn_average(specific_photoacclimation, PAR) * B.Chl
 
     @inbounds begin
         NO₃ = tracers.NO₃[i, j, k] / kₙ.NO₃
