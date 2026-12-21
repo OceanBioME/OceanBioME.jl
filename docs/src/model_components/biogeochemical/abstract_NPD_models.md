@@ -29,7 +29,10 @@ When using positional arguments, the four slots are passed in order: `Nutrients(
   ```math
   \begin{cases} 0 & PAR_{bottom} \geq PAR_{lim}, \\ 1 & PAR_{top} \leq PAR_{lim}, \\ \ln\left(PAR_{bottom} / PAR_{lim}\right) / \ln\left(PAR_{bottom} / PAR_{top}\right) & \text{otherwise}, \end{cases}
   ```
-  where ``PAR_{top}`` and ``PAR_{bottom}`` are the light at the top and bottom faces of the cell, so the light attenuation model must record ``PAR`` at the cell faces (an `interface_field`); building the model with one which does not throws an `ArgumentError`.
+  where ``PAR_{top}`` and ``PAR_{bottom}`` are the light at the top and bottom faces of the cell, so the light attenuation model must record ``PAR`` at the cell faces (an `interface_field`); building the model with one which does not throws an `ArgumentError`. With a [`HyperbolicLightInhibition`](@ref) instead the nitrification is multiplied by ``1 / (1 + PAR / PAR_{1/2})``, as in PISCES. Two further options are off by default:
+  - `oxygen_limited_nitrification = true` multiplies the nitrification by ``1 - a``, where ``a = 1 - f`` is the oxygen component's anoxic fraction (see the oxygen component below; zero without one).
+  - `anammox_nitrate_ratio` (``r_a``, mol N / mol N) adds the oxidation of ammonium with nitrate where there is no oxygen, ``A = \max(0, \min(a \lambda NH_4, (NO_3 - N_{res}) / (r_a \tau)))`` at the nitrification rate ``\lambda``, which the light does not reduce and which takes ``r_a A`` nitrate, the nitrogen of both being lost. ``\tau`` and ``N_{res}`` are the oxygen component's `nitrate_depletion_timescale` and `residual_nitrate`. PISCES's `p4z_rem` (`p4zrem.F90:157-166`, NEMO 4.2) has both options.
+  - `nitrogen_fixation`, an [`ImplicitNitrogenFixation`](@ref), releases the nitrogen fixed from N₂ by implicit diazotrophs as ammonium, less what the detritus takes into organic matter. Its rate is PISCES's (`p4z_sed`, `p4zsed.F90`, NEMO 4.2), which depends on the temperature, light, ammonium, nitrate, iron and phosphate.
 - **`PO₄`** — a phosphate tracer.
 - **`Fe`** — an iron tracer.
 - **`Si`** — a silicate tracer.
@@ -71,19 +74,23 @@ The `Oxygen` component can be used to track dissolved oxygen.
 With [`NitrateAmmonia`](@ref) nutrients the oxygen evolves like
 
 ```math
-\frac{\partial O_2}{\partial t} = R_P \, PP + R_N U_{NO_3} + (R_{fix} - R_P) \, C_{N_2} - s \left[f R_P \left(C_{plankton} + C_{detritus}\right) + f_N R_N \, nitrification\right],
+\frac{\partial O_2}{\partial t} = R_P \, PP + R_N \left(U_{NO_3} + F_{N_2}\right) + (R_{fix} - R_P) \, C_{N_2} - s \left[R_P \left(f_P C_{plankton} + f C_{detritus}\right) + f_N R_N \, nitrification\right],
 ```
 
-where ``PP`` is the primary production (in carbon), ``U_{NO_3}`` the nitrate taken up (for a plankton which fixes nitrogen, the nitrogen of the carbon it fixes with nitrate at its nitrogen to carbon ratio), ``C_{N_2}`` the carbon fixed with nitrogen from N₂ (zero unless the plankton fix nitrogen, as [`ManyPhytoZoo`](@ref)'s diazotrophs do), ``R_{fix}`` is `nitrogen_fixation_oxygen_carbon_ratio` (by default ``R_P``), ``C_{plankton}`` and ``C_{detritus}`` the carbon remineralised by the plankton and the detritus, ``R_P`` is `production_oxygen_carbon_ratio` and ``R_N`` is the O₂ taken per nitrogen nitrified: `nitrification_oxygen_nitrogen_ratio`, or when that is not given `nitrification_oxygen_carbon_ratio` times the plankton's carbon to nitrogen ratio. With other nutrients the nitrogen taken up is counted as nitrate and the nitrogen remineralised is nitrified at once. The other terms are options which are off by default:
+where ``PP`` is the primary production (in carbon), ``U_{NO_3}`` the nitrate taken up (for a plankton which fixes nitrogen, the nitrogen of the carbon it fixes with nitrate at its nitrogen to carbon ratio), ``C_{N_2}`` the carbon fixed with nitrogen from N₂ (zero unless the plankton fix nitrogen, as [`ManyPhytoZoo`](@ref)'s diazotrophs do), ``F_{N_2}`` the nitrogen fixed by `NitrateAmmonia`'s `nitrogen_fixation`, which produces the oxygen its nitrification will take, ``R_{fix}`` is `nitrogen_fixation_oxygen_carbon_ratio` (by default ``R_P``), ``C_{plankton}`` and ``C_{detritus}`` the carbon remineralised by the plankton and the detritus, ``R_P`` is `production_oxygen_carbon_ratio` and ``R_N`` is the O₂ taken per nitrogen nitrified: `nitrification_oxygen_nitrogen_ratio`, or when that is not given `nitrification_oxygen_carbon_ratio` times the plankton's carbon to nitrogen ratio. With other nutrients the nitrogen taken up is counted as nitrate and the nitrogen remineralised is nitrified at once. The other terms are options which are off by default:
 
 - `low_oxygen_limit` (``O_{min}``, mmol O₂/m³) and `low_oxygen_width` (``\Delta O``, by default equal to the limit) reduce the consumption where the oxygen is low: ``f = \min(\max((O_2 - O_{min}) / \Delta O, 0), 1)``. The remineralisation itself is not changed. With a width or denitrification and no limit the limit is zero, and with no width ``f`` is one above the limit and zero at and below it.
+- `low_oxygen_half_saturation` (``K``, mmol O₂/m³) makes the rise hyperbolic: ``1 - f = \min(\max((O_{min} + \Delta O - O_2) / \Delta O \times (K + O_{min}) / (K + O_2), 0), 1)``, which is PISCES's `nitrfac` (`p4zint.F90`, NEMO 4.2), ``\min(\max(0.4 (6 - O_2) / (oxymin + O_2), 0), 1)`` in μmol O₂/L, with ``O_{min} = (2.4 - oxymin) / 1.4``, ``\Delta O = 6 - O_{min}`` and ``K = oxymin``.
 - `limit_nitrification_oxygen = true` also reduces the oxygen taken by nitrification, ``f_N = f``; otherwise ``f_N = 1``.
+- `limit_plankton_oxygen = false` leaves the oxygen taken by the plankton's remineralisation unreduced, ``f_P = 1``, as in PISCES; otherwise ``f_P = f``.
 - `oxygen_consumption_scale_factor` (``s``), a number or a field, multiplies the consumption.
 - `denitrification_carbon_nitrogen_ratio` (``R_{denit}``, mol C / mol N) turns on denitrification, which needs [`NitrateAmmonia`](@ref) nutrients. The part of the detritus' carbon remineralisation which takes no oxygen takes nitrate instead,
   ```math
   denitrification = \min\left((1 - f) \frac{C_{detritus}}{R_{denit}}, \frac{\max(NO_3, 0)}{\tau}\right),
   ```
   where ``\tau`` is `nitrate_depletion_timescale`. The nitrate is lost from the model (there is no N₂ tracer), so nitrogen is then not conserved.
+- `residual_nitrate` (``N_{res}``, mmol N/m³) is the nitrate which denitrification and anammox leave: they take no more than ``\max(NO_3 - N_{res}, 0) / \tau``.
+- `denitrification_nitrate_threshold` (``N_{min}``, mmol N/m³) multiplies the first term of the denitrification by ``1 - \min(\max((N_{min} - NO_3) / (N_{min} + NO_3), 0), 1)``, PISCES's `1 - nitrfac2`; the rest of the remineralisation which takes no oxygen takes no nitrate either.
 
 These are the terms of MARBL's `compute_denitrif` and `compute_local_tendencies` (`marbl_interior_tendency_mod.F90`, tag `cesm2.2-n00`) without its sediment, and MARBL's values are not the defaults:
 
@@ -106,6 +113,42 @@ nitrogen = NitrateAmmonia(; nitrification_rate = 0.06 / day,           # parm_ka
 inorganic_carbon = CarbonateSystem(; nitrogen_only_alkalinity = true)
 nothing # hide
 ```
+
+The same options reproduce the nitrogen and oxygen terms of standard PISCES in NEMO 4.2 (`p4zint.F90`, `p4zrem.F90`, `p4zprod.F90`, `p4zmicro.F90`, `p4zmeso.F90` and `p4zsed.F90`; values from `namelist_pisces_ref` and `trcini_pisces.F90`). PISCES's concentrations are in mol/L, and its nitrate, ammonium and phosphate in carbon units, so ``1`` mol C/L of nitrate is ``10^6 \times 16 / 117`` mmol N/m³ and of phosphate ``10^6 / 117`` mmol P/m³:
+
+```@example oxygen
+rno3 = 16 / 117   # mol N / mol C
+o2ut = 138 / 117  # mol O₂ / mol C
+o2nit = 32 / 117  # mol O₂ / mol C, O₂ / (nitrogen as carbon) nitrified
+rdenit = ((o2ut + o2nit) * 0.80 - rno3 - rno3 * 0.60) / rno3 # nitrate (as carbon) / carbon denitrified
+oxymin = 1        # μmol O₂ / L = mmol O₂ / m³
+limit = (0.4 * 6 - oxymin) / 1.4
+
+oxygen = Oxygen(; production_oxygen_carbon_ratio = o2ut,
+                  nitrification_oxygen_nitrogen_ratio = o2nit / rno3,
+                  low_oxygen_limit = limit,
+                  low_oxygen_width = 6 - limit,
+                  low_oxygen_half_saturation = oxymin,
+                  limit_plankton_oxygen = false,
+                  denitrification_carbon_nitrogen_ratio = 1 / (rno3 * rdenit),
+                  denitrification_nitrate_threshold = 1e-6 * 1e6 * rno3, # 1e-6 mol C / L
+                  nitrate_depletion_timescale = 1hour,                 # the time step
+                  residual_nitrate = 1e6 * rno3 * eps(1.0) / 2)        # rtrn
+
+nitrogen = NitrateAmmonia(; nitrification_rate = 0.05 / day,                         # nitrif
+                            nitrification_light_limit = HyperbolicLightInhibition(), # emoy
+                            oxygen_limited_nitrification = true,
+                            anammox_nitrate_ratio = 3 / 5,                           # rdenita
+                            nitrogen_fixation = ImplicitNitrogenFixation())
+nothing # hide
+```
+
+The `light` of the `HyperbolicLightInhibition` should be the PAR averaged over the mixed layer (PISCES's `emoy`) and that
+of the `ImplicitNitrogenFixation` the daily mean PAR (`etot_ndcy`), and both take PISCES's sea ice concentration
+`fr_i` as their `sea_ice_concentration`. The fixed nitrogen becomes ammonium less what the detritus takes into organic
+matter through its `fixed_organic_matter`, which in PISCES is two thirds with the carbon, phosphate and iron that go
+with it. The oxygen taken by the remineralisation is not limited to the oxygen there is in a time step, as PISCES's is
+(`p4zrem.F90:118`), which in PISCES also limits the remineralisation.
 
 
 Users can over-ride the default parameters for any component by optionally passing in parameter values. Not all parameters need to be specified.  Any parameters that are not specified will be set to the default value.
