@@ -22,7 +22,7 @@ settings = ArgParseSettings(description = "Compare OceanBioME against MARBL Fort
         help = "Comma separated cases: cesm2.1, cesm2.1+cocco, general2, general5"
         default = "cesm2.1, cesm2.1+cocco, general2, general5"
     "--check"
-        help = "Comma separated checks: carbonate_chemistry, light, tendencies (not for cesm2.1+cocco)"
+        help = "Comma separated checks: carbonate_chemistry, light, tendencies"
         default = "carbonate_chemistry, light"
     "--output"
         help = "Markdown file the results table is written to"

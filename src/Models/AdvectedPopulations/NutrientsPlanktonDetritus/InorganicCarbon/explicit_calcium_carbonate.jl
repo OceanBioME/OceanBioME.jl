@@ -303,27 +303,28 @@ biogeochemical_auxiliary_fields(ic::ExplicitCalciumCarbonate) = ic.calcium_carbo
 
 function update_biogeochemical_state!(model, ic::ExplicitCalciumCarbonate, npd::NPD)
     for (saturation, carbonate_names) in zip(values(ic.calcium_carbonate_saturation), carbonate_field_names(ic))
-        compute_calcium_carbonate_saturation!(ic.carbon_chemistry, saturation, model, carbonate_names)
+        compute_carbonate_system!(calcium_carbonate_saturation, ic.carbon_chemistry, saturation, model, carbonate_names)
     end
 
     return nothing
 end
 
-function compute_calcium_carbonate_saturation!(carbon_chemistry, saturation, model, (dic_name, alk_name))
+# `quantity(carbon_chemistry; DIC, T, S, Alk, water_pressure, phosphate, silicate)` in every cell of `field`
+function compute_carbonate_system!(quantity, carbon_chemistry, field, model, (dic_name, alk_name))
     grid = model.grid
     arch = architecture(grid)
 
-    launch!(arch, grid, :xyz, _compute_calcium_carbonate_saturation!,
-            carbon_chemistry, saturation, grid, fields(model),
+    launch!(arch, grid, :xyz, _compute_carbonate_system!,
+            quantity, carbon_chemistry, field, grid, fields(model),
             Val(dic_name), Val(alk_name), defaults.gravitational_acceleration)
 
-    fill_halo_regions!(saturation, model.grid, model.clock, fields(model))
+    fill_halo_regions!(field, model.grid, model.clock, fields(model))
 
     return nothing
 end
 
-@kernel function _compute_calcium_carbonate_saturation!(carbon_chemistry, saturation, grid, model_fields,
-                                              ::Val{dic_name}, ::Val{alk_name}, g) where {dic_name, alk_name}
+@kernel function _compute_carbonate_system!(quantity, carbon_chemistry, field, grid, model_fields,
+                                            ::Val{dic_name}, ::Val{alk_name}, g) where {dic_name, alk_name}
     i, j, k = @index(Global, NTuple)
 
     T   = @inbounds model_fields.T[i, j, k]
@@ -336,7 +337,7 @@ end
 
     water_pressure = hydrostatic_pressure(model_fields, i, j, k, grid, g) # bar, gauge (surface = 0)
 
-    @inbounds saturation[i, j, k] = calcium_carbonate_saturation(carbon_chemistry; DIC, T, S, Alk, water_pressure, phosphate, silicate)
+    @inbounds field[i, j, k] = quantity(carbon_chemistry; DIC, T, S, Alk, water_pressure, phosphate, silicate)
 end
 
 @inline hydrostatic_pressure(model_fields::NamedTuple{N}, i, j, k, grid, g) where N =
