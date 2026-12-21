@@ -17,7 +17,7 @@ julia --project run_regression.jl --model=pisces --case=BATS
 ```
 
 `--model` is `marbl` (the default) or `pisces`. Without `--case` every case of the model runs, and without
-`--check` MARBL runs `carbonate_chemistry` and `light`, and PISCES `calcite_dissolution`, `light`, `phytoplankton_growth`, `phytoplankton_losses`, `particle_transfers`, `particle_lability`, `nitrogen_redox`, `bacterial_remineralisation` and `fixed_organic_matter`. The script prints a
+`--check` MARBL runs `carbonate_chemistry` and `light`, and PISCES `calcite_dissolution`, `light`, `phytoplankton_growth`, `phytoplankton_losses`, `particle_transfers`, `particle_lability`, `nitrogen_redox`, `bacterial_remineralisation`, `fixed_organic_matter` and `iron_chemistry`. The script prints a
 markdown table of the largest absolute and relative difference for each case and quantity, writes it to `--output`
 (`<model>_regression.md` by default), and exits non-zero if any relative difference exceeds its tolerance.
 
@@ -191,3 +191,34 @@ K₁ and K₂ account for up to 1.7e-3 of the pH, K_B for 6e-4 and K_W for 2e-4.
   `NitrateAmmonia` with the `ImplicitNitrogenFixation` of the `nitrogen_redox` check, against `T_sed_zfact__DOC`,
   `__POC`, `__GOC` (at NEMO's 16/117 mol N / mol C, as `Abiotic`'s currency is nitrogen), `__NH4` and `__PO4`. The
   tolerance is that of `nitrogen_redox`, whose fixation differs by up to 1.6e-10 where the light is almost zero.
+- `iron_chemistry`: a `SpeciatedIron` with the parameters of the case's namelist (`ligand`, `xlam1`,
+  `xlamdust`, `scaveff`, `kfep`), with `particle_transfers`'s `DissolvedParticulate` whose `POC` and `GOC` carry the
+  iron `sPFe` and `bPFe`, and scavenging by `POC`, `GOC`, calcite and biogenic silica, against NEMO's iron chemistry
+  (`p4zfechem.F90`): the free and bound iron `F_fechem_zFe3` and `F_fechem_zFeL1`, the complexed fraction `M_plig`, the
+  colloidal iron `F_fechem_zfecoll`, the solubility `F_fechem_fe3sol` and every process term
+  `T_fechem_<term>__<tracer>`; the tendencies of `Fe`, `sPFe` and `bPFe` against NEMO's `Fer`, `SFe` and `BFe` of `Jbio_`
+  plus the iron of nitrogen fixation `T_sed_zfact`; and the sinking speeds of the particulate iron against `wsbio3` and
+  `wsbio4`. The iron of the plankton and the detritus comes from a model with NEMO's temperature
+  (`phytoplankton_growth`'s, with `bacterial_remineralisation`'s `ImplicitBacterialRemineralisation` with a
+  `ImplicitBacterialIronUptake` (`feratb`, `xkferb`), the `ImplicitNitrogenFixation` of `nitrogen_redox` and `fixed_organic_matter`'s
+  partition with a `fixed_iron_ratio` of 30e-6), where it is compared: the `PISCESPlankton`'s uptake rate of free iron
+  against `consfe3_out`; the bacteria's uptake efficiency against `F_rem_zdepeff` (below the mixed layer and euphotic
+  depths NEMO scales it by the depths of its T points, so there it is held to 1e-2, as the bacterial carbon in
+  `bacterial_remineralisation`); and, with NEMO's bacterial carbon and efficiency, the bacterial iron and the iron of
+  fixed nitrogen of each particulate class and of the dissolved iron against `T_rem_zbactfer` and `T_sed_zfact` (the
+  latter held to `nitrogen_redox`'s 1e-9). The release of the particulate iron at the rates of `particle_lability`'s
+  `ReactivityContinuum` is compared with `T_poc_zofer__Fer` and `T_poc_zofer2__Fer`. Prescribed: `etot`, the pH
+  `-log10(hi_in)`, `consfe3_in`, `xdiss`, the remineralisation rates, `CaCO3` and `GSi`, the dust concentration
+  (recovered from `T_bc_zdustdep__Fer` of the second level, `p4zbc.F90:98-105`) and NEMO's grazing iron (`T_micro`,
+  `T_meso`), whose component is not written yet. The iron chemistry is given NEMO's own temperature and salinity,
+  `M_tempis` and `M_salinprac`, as the model's `T` and `S`: `SpeciatedIron` uses the model's `T` and `S`
+  directly, where NEMO converts its conservative temperature to an in-situ temperature as if it were potential temperature
+  and its absolute salinity to practical salinity (`p4zche.F90:170-186`), so a model with NEMO's `T` and `S` differs from
+  NEMO in the stability constant and the solubility below the surface. NEMO's `rtrn` is the `concentration_regularisation`
+  of the complexed fraction; NEMO's aggregation iron flux divides by `POC + rtrn` (`p4zagg.F90:89`), so that term of its
+  particulate iron tendencies is divided by `POC / (POC + rtrn)` before comparison. Free iron above its solubility is
+  reached in one cell (`KERFIX_Fex3`), its oxidation by nitrate in the 16 anoxic cells with nitrate of
+  `HOT_O2x0.02_200-1200m_NO3x0_450-850m`, colloidal iron above half the bound iron in 26 cells of each `HOT` case, and
+  dark cells which keep a `consfe3` of earlier steps in all but `DYFAMED`; the least oxygen factor of the scavenging
+  (10⁻³) and the least particle concentration are not reached. The relative difference is only measured where NEMO's
+  value exceeds 1e-9 of its largest magnitude in the column, and elsewhere the absolute difference is held to that.

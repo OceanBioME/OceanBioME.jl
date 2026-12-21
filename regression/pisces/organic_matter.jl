@@ -9,7 +9,7 @@ using Oceananigans.TimeSteppers: compute_tendencies!
 `ImplicitBacterialRemineralisation` with the parameters NEMO ran `case` with, its `hmld` and `heup_01` of `column`, and its
 micro- and mesozooplankton carbon `ZOO + ZOO2` prescribed as the zooplankton.
 """
-function pisces_bacterial_remineralisation(grid, case, column)
+function pisces_bacterial_remineralisation(grid, case, column; kwargs...)
     parameter(name) = pisces_namelist_parameter(case, name)
 
     surface(name) = (field = Field{Center, Center, Nothing}(grid); set!(field, pisces_variable(case, name)[column]); field)
@@ -25,7 +25,8 @@ function pisces_bacterial_remineralisation(grid, case, column)
                                            mixed_layer_depth = surface("hmld"),
                                            euphotic_depth = surface("heup_01"),
                                            zooplankton,
-                                           regularisation = pisces_attribute(case, "rtrn"))
+                                           regularisation = pisces_attribute(case, "rtrn"),
+                                           kwargs...)
 end
 
 """
