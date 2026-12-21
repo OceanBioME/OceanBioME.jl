@@ -33,10 +33,9 @@ function many_phyto_zoo_column(grid; plankton = ManyPhytoZoo(eltype(grid)), inor
                                   oxygen,
                                   light_attenuation = SingleBandPhotosyntheticallyActiveRadiation(grid, 100; interface_field = ZFaceField(grid)))
 
-    model = NonhydrostaticModel(grid; biogeochemistry)
+    model = NonhydrostaticModel(grid; biogeochemistry, tracers = :T)
 
     plankton_state = map(required_biogeochemical_tracers(plankton)) do name
-        name == :T ? 20 :
         endswith(string(name), "Chl") ? 0.2 :
         endswith(string(name), "Fe") ? 2e-5 :
         endswith(string(name), "P") ? 0.008 :
@@ -44,7 +43,7 @@ function many_phyto_zoo_column(grid; plankton = ManyPhytoZoo(eltype(grid)), inor
     end
 
     set!(model; NamedTuple{required_biogeochemical_tracers(plankton)}(plankton_state)...,
-         NO₃ = 5, NH₄ = 0.5, PO₄ = 0.5, Fe = 5e-4, Si = 5, DOC = 10, DON = 1, DOP = 0.1, DIC = 2000, Alk = 2300, O₂ = 200)
+         T = 20, NO₃ = 5, NH₄ = 0.5, PO₄ = 0.5, Fe = 5e-4, Si = 5, DOC = 10, DON = 1, DOP = 0.1, DIC = 2000, Alk = 2300, O₂ = 200)
 
     return model
 end
@@ -58,13 +57,13 @@ tendency(model, name, k = 1) =
     @testset "Tracers" begin
         @test required_biogeochemical_tracers(ManyPhytoZoo()) ==
             (:spC, :spChl, :spP, :spFe, :spCaCO₃, :diatC, :diatChl, :diatP, :diatFe, :diatSi,
-             :diazC, :diazChl, :diazP, :diazFe, :zooC, :T)
+             :diazC, :diazChl, :diazP, :diazFe, :zooC)
 
         plankton = two_by_two()
 
         @test required_biogeochemical_tracers(plankton) ==
             (:flagellateC, :flagellateChl, :flagellateP, :flagellateFe, :flagellateCaCO₃,
-             :diatomC, :diatomChl, :diatomP, :diatomFe, :diatomSi, :microC, :mesoC, :T)
+             :diatomC, :diatomChl, :diatomP, :diatomFe, :diatomSi, :microC, :mesoC)
 
         @test sprint(show, plankton) == """
             ManyPhytoZoo $(required_biogeochemical_tracers(plankton))
@@ -80,7 +79,7 @@ tendency(model, name, k = 1) =
         model = many_phyto_zoo_column(grid; plankton)
         time_step!(model, 600)
 
-        return all(name -> any(!iszero, Array(interior(model.timestepper.Gⁿ[name]))), filter(!=(:T), required_biogeochemical_tracers(plankton)))
+        return all(name -> any(!iszero, Array(interior(model.timestepper.Gⁿ[name]))), required_biogeochemical_tracers(plankton))
     end
 
     @testset "Built and stepped inside a function ($name)" for (name, plankton) in (("CESM2.1", ManyPhytoZoo()), ("two by two", two_by_two()))

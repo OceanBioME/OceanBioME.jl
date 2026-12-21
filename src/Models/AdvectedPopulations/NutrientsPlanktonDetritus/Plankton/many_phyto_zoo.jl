@@ -300,10 +300,12 @@ A plankton component for the `plankton` slot of a [`NutrientsPlanktonDetritus`](
 phytoplankton and zooplankton, after MARBL (`marbl_interior_tendency_mod.F90`, tag `cesm2.2-n00`). Its unit is
 carbon. Each [`Autotroph`](@ref) has carbon, chlorophyll, phosphorus and iron tracers (and silicon and calcium
 carbonate for silicifiers and calcifiers) and each [`Heterotroph`](@ref) a carbon tracer, named after their keys in
-`autotrophs` and `zooplankton`. It needs the temperature `T` (°C), nitrate and ammonium ([`NitrateAmmonia`](@ref)),
-`PO₄`, `Fe`, `Si` for silicifiers, and the dissolved organic phosphorus `DOP` of a
-[`MultiElementRefractoryDissolvedParticulate`](@ref); calcifiers need an [`ImplicitCalciumCarbonate`](@ref OceanBioME.Models.NutrientsPlanktonDetritusModels.InorganicCarbonModels.ImplicitCalciumCarbonate) with
+`autotrophs` and `zooplankton`. It needs nitrate and ammonium ([`NitrateAmmonia`](@ref)), `PO₄`, `Fe`, `Si` for
+silicifiers, and the dissolved organic phosphorus `DOP` of a [`MultiElementRefractoryDissolvedParticulate`](@ref);
+calcifiers need an [`ImplicitCalciumCarbonate`](@ref OceanBioME.Models.NutrientsPlanktonDetritusModels.InorganicCarbonModels.ImplicitCalciumCarbonate) with
 `particulate_fraction = nothing`.
+
+It reads the temperature tracer `T` (°C), which the model must have and the biogeochemistry does not require.
 
 The defaults are MARBL's in CESM2.1: small phytoplankton `sp`, diatoms `diat`, diazotrophs `diaz` and one
 zooplankton `zoo`.
@@ -346,7 +348,7 @@ Example
 julia> using OceanBioME
 
 julia> ManyPhytoZoo()
-ManyPhytoZoo (:spC, :spChl, :spP, :spFe, :spCaCO₃, :diatC, :diatChl, :diatP, :diatFe, :diatSi, :diazC, :diazChl, :diazP, :diazFe, :zooC, :T)
+ManyPhytoZoo (:spC, :spChl, :spP, :spFe, :spCaCO₃, :diatC, :diatChl, :diatP, :diatFe, :diatSi, :diazC, :diazChl, :diazP, :diazFe, :zooC)
 ├── Autotrophs: sp, diat, diaz
 └── Zooplankton: zoo grazing (:sp,), (:diat,), (:diaz,)
 ```
@@ -454,7 +456,7 @@ tracer_name(::Val{name}) where name = name
 members(p::ManyPhytoZoo) = (values(p.autotrophs)..., values(p.zooplankton)...)
 
 required_biogeochemical_tracers(p::ManyPhytoZoo) =
-    (map(tracer_name, filter(!isnothing, mapreduce(member -> values(member.tracers), (a, b) -> (a..., b...), members(p))))..., :T)
+    map(tracer_name, filter(!isnothing, mapreduce(member -> values(member.tracers), (a, b) -> (a..., b...), members(p))))
 
 required_biogeochemical_auxiliary_fields(::ManyPhytoZoo) = (:PAR, )
 
