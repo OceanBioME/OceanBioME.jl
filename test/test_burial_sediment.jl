@@ -5,7 +5,6 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels: nitrogen_ratio, iron_ra
 using OceanBioME.Models.CarbonChemistryModel: calcium_carbonate_saturation
 using GibbsSeaWater: gsw_p_from_z, gsw_t_from_ct, gsw_sp_from_sr
 using OceanBioME: conserved_tracers
-using OceanBioME.Models.NutrientsPlanktonDetritusModels.PlanktonModels: small_phytoplankton, diatoms
 using Oceananigans.Architectures: on_architecture
 using Oceananigans.TimeSteppers: update_state!
 
@@ -302,7 +301,7 @@ using Oceananigans.TimeSteppers: update_state!
 
     function many_phyto_zoo(grid)
         FT = eltype(grid)
-        return ManyPhytoZoo(FT; autotrophs = (sp = small_phytoplankton(FT), diat = diatoms(FT)),
+        return ManyPhytoZoo(FT; autotrophs = (sp = MARBL_small_phytoplankton(FT), diat = MARBL_diatoms(FT)),
                                 zooplankton = (; zoo = Heterotroph(FT; grazing = (Grazing(FT; prey = (:sp, :diat)), ))))
     end
 
