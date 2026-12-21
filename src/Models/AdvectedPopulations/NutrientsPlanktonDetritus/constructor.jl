@@ -475,6 +475,9 @@ of 1026 kg/m³, the fluoride constant of Dickson and Riley (`KF_dickson_riley`) 
 The two differ by about one part in a million. It only acts on the coccolithophores and on the burial of calcium
 carbonate.
 
+The biogeochemistry reads the temperature tracer `T` and, for the sediment and the coccolithophores, the salinity
+tracer `S`. The model must have them, as an ocean model does, and the biogeochemistry does not require them.
+
 The iron MARBL releases from dissolving dust and adds from the sediments is not included, and should be applied as
 Oceananigans `Forcing` on the `Fe` tracer.
 
@@ -483,11 +486,10 @@ Keyword Arguments
 
 - `grid`: (required) the geometry to build the model on
 - `coccolithophores`: whether to add MARBL's coccolithophores (its `+cocco` configuration, in which the small
-  phytoplankton do not calcify); the model then also needs the tracer `S`
+  phytoplankton do not calcify)
 - `dust_deposition`: the dust deposited at the surface (kg/m²/s), passed to the default `detritus`, or `nothing`
 - `carbon_chemistry`: the carbon chemistry of the default `plankton` and `sediment`
 - `sediment`: the sediment; with `nothing` the bottom is closed, and what reaches the sea floor remineralises there.
-  The default [`BurialSediment`](@ref) takes the salinity from the model, which must then have the tracer `S`
 - `open_bottom`: whether the particulates sink out of the bottom of the domain, by default only with a `sediment`
 - `surface_PAR`: the surface photosynthetically active radiation passed to the default light model
 - any other keyword argument is forwarded to [`NutrientsPlanktonDetritus`](@ref) (e.g. `nutrients`, `plankton`,
@@ -504,7 +506,7 @@ julia> grid = RectilinearGrid(size = (1, 1, 10), extent = (1, 1, 1000));
 julia> biogeochemistry = MARBL(grid);
 
 julia> Oceananigans.Biogeochemistry.required_biogeochemical_tracers(biogeochemistry)
-(:NO₃, :NH₄, :PO₄, :Fe, :Lig, :Si, :spC, :spChl, :spP, :spFe, :spCaCO₃, :diatC, :diatChl, :diatP, :diatFe, :diatSi, :diazC, :diazChl, :diazP, :diazFe, :zooC, :T, :DOC, :DON, :DOP, :rDOC, :rDON, :rDOP, :DIC, :Alk, :O₂)
+(:NO₃, :NH₄, :PO₄, :Fe, :Lig, :Si, :spC, :spChl, :spP, :spFe, :spCaCO₃, :diatC, :diatChl, :diatP, :diatFe, :diatSi, :diazC, :diazChl, :diazP, :diazFe, :zooC, :DOC, :DON, :DOP, :rDOC, :rDON, :rDOP, :DIC, :Alk, :O₂)
 ```
 """
 function MARBL(grid::AbstractGrid{FT};

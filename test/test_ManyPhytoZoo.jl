@@ -270,11 +270,11 @@ end
     @testset "Tracers" begin
         @test required_biogeochemical_tracers(MARBL(grid)) ==
             (:NO₃, :NH₄, :PO₄, :Fe, :Lig, :Si, :spC, :spChl, :spP, :spFe, :spCaCO₃, :diatC, :diatChl, :diatP, :diatFe, :diatSi,
-             :diazC, :diazChl, :diazP, :diazFe, :zooC, :T, :DOC, :DON, :DOP, :rDOC, :rDON, :rDOP, :DIC, :Alk, :O₂)
+             :diazC, :diazChl, :diazP, :diazFe, :zooC, :DOC, :DON, :DOP, :rDOC, :rDON, :rDOP, :DIC, :Alk, :O₂)
 
         with_coccolithophores = required_biogeochemical_tracers(MARBL(grid; coccolithophores = true))
 
-        @test all(name -> name in with_coccolithophores, (:coccoC, :coccoChl, :coccoP, :coccoFe, :coccoCaCO₃, :S))
+        @test all(name -> name in with_coccolithophores, (:coccoC, :coccoChl, :coccoP, :coccoFe, :coccoCaCO₃))
         @test !(:spCaCO₃ in with_coccolithophores)
     end
 
@@ -286,10 +286,9 @@ end
         @test biogeochemistry.sediment isa BurialSediment
         @test bgc.detritus.sinking.open_bottom
 
-        # the sediment takes the salinity from the model
-        model = NonhydrostaticModel(grid; biogeochemistry, tracers = :S)
+        model = NonhydrostaticModel(grid; biogeochemistry, tracers = (:T, :S))
         set_state!(model, bgc.plankton)
-        set!(model, Lig = 1e-3, S = 35)
+        set!(model, Lig = 1e-3)
 
         initial_carbon = total(model, conserved_tracers(bgc).carbon)
 
@@ -308,7 +307,7 @@ end
         biogeochemistry = MARBL(grid; coccolithophores, sediment = nothing, dust_deposition = 1e-9)
         bgc = biogeochemistry.underlying_biogeochemistry
 
-        model = NonhydrostaticModel(grid; biogeochemistry)
+        model = NonhydrostaticModel(grid; biogeochemistry, tracers = (:T, :S))
         set_state!(model, bgc.plankton)
         set!(model, Lig = 1e-3)
 

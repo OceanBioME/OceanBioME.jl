@@ -14,7 +14,9 @@
 | `light_attenuation` | [`SingleBandPhotosyntheticallyActiveRadiation`](@ref light) with the light at the cell faces | |
 | `sediment` | [`BurialSediment`](@ref burial_sediment) with MARBL's burial coefficients and sedimentary denitrification | |
 
-With coccolithophores the tracers `coccoC`, `coccoChl`, `coccoP`, `coccoFe` and `coccoCaCO₃` replace `spCaCO₃`, and the salinity `S` is one of the model's required tracers, for the carbon dioxide they depend on. The sediment also takes the salinity from the model, for the calcite saturation, so without coccolithophores the model must be given the tracer `S`, as an ocean model has.
+With coccolithophores the tracers `coccoC`, `coccoChl`, `coccoP`, `coccoFe` and `coccoCaCO₃` replace `spCaCO₃`.
+
+The biogeochemistry reads the temperature tracer `T` and, for the sediment and the coccolithophores, the salinity tracer `S`. The model must have them, as an ocean model does, and the biogeochemistry does not require them.
 
 Each default can be replaced by keyword, as for the other presets, and any other keyword argument goes to [`NutrientsPlanktonDetritus`](@ref).
 
@@ -55,7 +57,7 @@ grid = RectilinearGrid(size = (1, 1, 20), extent = (1, 1, 1000))
 
 biogeochemistry = MARBL(grid; dust_deposition = 1e-9, surface_PAR = 100)
 
-model = NonhydrostaticModel(grid; biogeochemistry, tracers = :S, advection = nothing)
+model = NonhydrostaticModel(grid; biogeochemistry, tracers = (:T, :S), advection = nothing)
 
 set!(model, T = 15, S = 35, NO₃ = 10, NH₄ = 0.5, PO₄ = 1, Si = 10, Fe = 5e-4, Lig = 1e-3, DIC = 2100, Alk = 2350, O₂ = 200,
             DOC = 10, DON = 1, DOP = 0.1,
