@@ -315,12 +315,10 @@ using Oceananigans.TimeSteppers: update_state!
             inorganic_carbon = ImplicitCalciumCarbonate(grid; particulate_fraction = nothing, store_flux = true, nitrogen_only_alkalinity = true)
             state = (spC = 1, diatC = 1, zooC = 1, spChl = 0.2, diatChl = 0.2, spP = 0.008, diatP = 0.008, spFe = 2e-5, diatFe = 2e-5,
                      spCaCO₃ = 0.1, diatSi = 0.1, PO₄ = 1.5, Fe = 5e-4, Si = 20)
-            tracers = :S
         else
             nutrients = Nutrients(OceanBioME.NitrateAmmonia{FT}(), OceanBioME.PO₄, nothing, nothing)
             inorganic_carbon = ImplicitCalciumCarbonate(grid; store_flux = true)
             state = (P = 1, Z = 0.5, PO₄ = 1.5)
-            tracers = (:T, :S)
         end
 
         biogeochemistry = NutrientsPlanktonDetritus(grid; nutrients, plankton, inorganic_carbon, oxygen = marbl_oxygen(FT),
@@ -328,7 +326,7 @@ using Oceananigans.TimeSteppers: update_state!
                                                     light_attenuation = SingleBandPhotosyntheticallyActiveRadiation(grid, 100; interface_field = ZFaceField(grid)),
                                                     sediment = marbl_sediment(grid))
 
-        model = NonhydrostaticModel(grid; biogeochemistry, tracers, advection = nothing)
+        model = NonhydrostaticModel(grid; biogeochemistry, tracers = (:T, :S), advection = nothing)
         set!(model; state..., T = 10, S = 35, NO₃ = 20, NH₄ = 0.5, DOC = 10, DON = 1, DOP = 0.1, DIC, Alk = 2300, O₂ = 200)
         update_state!(model)
 
