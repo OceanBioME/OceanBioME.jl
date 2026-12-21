@@ -1,8 +1,6 @@
 # A plankton community is a tuple of members, each with a `NamedTuple` of `tracers` whose values are `Val(name)`,
 # or `nothing` for an element the member does not have.
 
-tracer_name(::Val{name}) where name = name
-
 member_tracer_names(members) =
     map(tracer_name, filter(!isnothing, mapreduce(member -> values(member.tracers), (a, b) -> (a..., b...), members)))
 

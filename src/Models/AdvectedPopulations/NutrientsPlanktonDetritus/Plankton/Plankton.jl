@@ -65,6 +65,8 @@ import ..NutrientsPlanktonDetritusModels:
     silicon_ratio,
     calcium_carbonate_rain_ratio
 
+using ..NutrientsPlanktonDetritusModels: tracer_name
+
 import ..NutrientsPlanktonDetritusModels:
     component_tendency,
     dinitrogen_fixation_carbon,

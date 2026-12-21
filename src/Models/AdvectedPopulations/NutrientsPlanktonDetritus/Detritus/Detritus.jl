@@ -22,7 +22,10 @@ using ..NutrientsPlanktonDetritusModels:
     hard_organic_remineralisation,
     sinking_flux_into,
     organic_matter_mass_per_carbon,
-    nmol_per_cm²_per_mmol_per_m²
+    nmol_per_cm²_per_mmol_per_m²,
+    tracer_name,
+    solid_silicon_waste,
+    particulate_iron_production
 
 import ..NutrientsPlanktonDetritusModels: dissolved_waste, solid_waste, calcium_carbonate_dissolution, inorganic_waste, nutrient_uptake,
                                           sinking_particle_mass_flux, stores_sinking_flux, hard_organic_carbon_ratio,
@@ -67,6 +70,7 @@ include("class_transfers.jl")
 include("instant_remineralisation.jl")
 include("single_detritus.jl")
 include("single_element.jl")
+include("particle_contents.jl")
 include("carbon_nitrogen.jl")
 include("multi_element.jl")
 

@@ -100,22 +100,36 @@ for thing in (PhytoZoo, Detritus, DissolvedParticulate)
     for element in (:nitrogen, :iron, :phosphate)
         ratio_name = Symbol(element, :_ratio)
         @eval begin
-            function group_element_tracers(group::$thing, bgc, ::Val{$(QuoteNode(element))})
+            function group_element_tracers(group::$thing, bgc, val_element::Val{$(QuoteNode(element))})
                 ratio = $(ratio_name)(bgc.plankton, bgc)
                 names = organic_tracers(group)
-                return NamedTuple{names}(repeat([ratio], length(names)))
+                return merge(NamedTuple{names}(repeat([ratio], length(names))), carried_element_tracers(group, bgc, val_element))
             end
         end
     end
 
     @eval begin
-        function group_element_tracers(group::$thing, bgc, ::Val{:silicate})
+        function group_element_tracers(group::$thing, bgc, val_element::Val{:silicate})
             ratio = silicon_ratio(bgc.plankton, bgc)
             names = organic_tracers(group)
-            return NamedTuple{names}(repeat([ratio], length(names)))
+            return merge(NamedTuple{names}(repeat([ratio], length(names))), carried_element_tracers(group, bgc, val_element))
         end
     end
 end
+
+# the iron and biogenic silica the particulate classes of a `DissolvedParticulate` carry as tracers of their own
+organic_tracers(dp::DissolvedParticulate) = filter(name -> !(name in carried_tracers(dp)), required_biogeochemical_tracers(dp))
+
+carried_tracers(dp::DissolvedParticulate) =
+    (DetritusModels.content_tracers(dp.particulate_iron)..., DetritusModels.content_tracers(dp.biogenic_silica)...)
+
+carried_element_tracers(group, ::NPD, element) = NamedTuple()
+
+carried_element_tracers(dp::DissolvedParticulate, ::NPD{FT}, ::Val{:iron}) where FT =
+    NamedTuple{DetritusModels.content_tracers(dp.particulate_iron)}(map(name -> one(FT), DetritusModels.content_tracers(dp.particulate_iron)))
+
+carried_element_tracers(dp::DissolvedParticulate, ::NPD{FT}, ::Val{:silicate}) where FT =
+    NamedTuple{DetritusModels.content_tracers(dp.biogenic_silica)}(map(name -> one(FT), DetritusModels.content_tracers(dp.biogenic_silica)))
 
 # calcium carbonate which sinks on its own rather than being carried by the organic detritus
 const SeparateCalciumCarbonate = Union{ExplicitCalciumCarbonate, ImplicitCalciumCarbonate}
