@@ -17,7 +17,7 @@ julia --project run_regression.jl --model=pisces --case=BATS
 ```
 
 `--model` is `marbl` (the default) or `pisces`. Without `--case` every case of the model runs, and without
-`--check` MARBL runs `carbonate_chemistry` and `light`, and PISCES `calcite_dissolution`, `light` and `phytoplankton_growth`. The script prints a
+`--check` MARBL runs `carbonate_chemistry` and `light`, and PISCES `calcite_dissolution`, `light`, `phytoplankton_growth` and `particle_transfers`. The script prints a
 markdown table of the largest absolute and relative difference for each case and quantity, writes it to `--output`
 (`<model>_regression.md` by default), and exits non-zero if any relative difference exceeds its tolerance.
 
@@ -125,3 +125,20 @@ K₁ and K₂ account for up to 1.7e-3 of the pH, K_B for 6e-4 and K_W for 2e-4.
   `p4zopt.F90:266`, `traqsr.F90:401`), which matters where the mixed layer is deeper (`DYFAMED`); the band means are
   computed so. The relative difference is only measured where NEMO's value exceeds 1e-9 of its largest magnitude in
   the column, and elsewhere the absolute difference is held to that.
+- `particle_transfers`: a `DissolvedParticulate` with `DOC`, `POC` and `GOC` and the `ClassTransfers` of PISCES's
+  aggregation (the bilinear terms of `p4zagg.F90:79-105`, with 0.3 of the `DOC` able to aggregate, NEMO's coefficients
+  in (mol C/L)⁻¹ day⁻¹ converted to (mmol C/m³)⁻¹ s⁻¹) and the shrinking of `GOC` into `POC` at `solgoc` times its
+  remineralisation rate (`p4zpoc.F90:128,535`), against the process terms of `p4zagg.F90` and `p4zpoc.F90`: each of
+  NEMO's aggregation statements (`T_agg_zagg`, `zaggdoc`, `zaggdoc2`, `zaggdoc3`) for the classes it changes, by a
+  model with only its terms; the remineralisation and shrinking (`T_poc_zorem`, `zorem2`, `orem3`) from the rates the
+  detritus applies (`class_remineralisation_rate`, `class_transfer_rate`); the detritus's tendency of each class with all
+  the terms against the sum of the `T_agg` and `T_poc` terms; NEMO's particulate iron (`SFe`, `BFe`) moved at those
+  rates against its iron terms of the two routines (`T_agg_zaggfe`, `T_poc_zofer`, `T_poc_zofer2`); and the sinking
+  speeds, `wsbio` for `POC` and a function of the depth below the mixed layer and euphotic zone for `GOC`
+  (`p4zsink.F90:89-96`), at the bottom face of each level, against `wsbio3` and `wsbio4`. NEMO's shear `xdiss`, its
+  remineralisation rates `remintpoc_used` and `remintgoc_used` times `M_tgfunc`, `hmld` and `heup_01` are prescribed.
+  NEMO's aggregation iron flux is `zagg × SFe / (POC + rtrn)` (`p4zagg.F90:89`), so the iron moved at the detritus's
+  rate is multiplied by `POC / (POC + rtrn)`, with the dump's `rtrn`; without it the difference is
+  `rtrn / (POC + rtrn)`, up to 1.4e-8. With the namelists' `wsbio2max = wsbio2` the `GOC` speed is the same at every
+  depth. The relative difference is only measured where NEMO's value exceeds 1e-9 of its largest magnitude in the
+  column, and elsewhere the absolute difference is held to that.
