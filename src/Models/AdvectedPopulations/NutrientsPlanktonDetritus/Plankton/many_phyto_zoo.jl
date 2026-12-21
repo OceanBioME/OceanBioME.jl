@@ -251,7 +251,7 @@ calcifiers need an [`ImplicitCalciumCarbonate`](@ref OceanBioME.Models.Nutrients
 
 It reads the temperature tracer `T` (°C), which the model must have and the biogeochemistry does not require.
 
-[`MARBL_plankton`](@ref) builds MARBL's set in CESM2.1.
+[`MARBL_plankton`](@ref OceanBioME.Models.NutrientsPlanktonDetritusModels.MARBL_plankton) builds MARBL's set in CESM2.1.
 
 Keyword Arguments
 =================
