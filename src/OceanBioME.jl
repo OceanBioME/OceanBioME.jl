@@ -9,21 +9,24 @@ export Biogeochemistry
 
 
 export NutrientsPlanktonDetritus
-export NPZD, LOBSTER, ImplicitBiology, PISCES, DepthDependantSinkingSpeed, PrescribedLatitude, ModelLatitude, PISCESModel
+export NPZD, LOBSTER, ImplicitBiology, MITgcmDIC, PISCES, DepthDependantSinkingSpeed, PrescribedLatitude, ModelLatitude, PISCESModel
 
-export Nutrients, NitrateAmmonia
-export CarbonateSystem, ExplicitCalciumCarbonate
-export Abiotic, ImplicitProductivity, PhytoZoo
+export Nutrients, NitrateAmmonia, SimpleIron, ParticleScavenging, PrognosticLigand
+export IronDustDeposition, IronDustDepositionForcing
+export CarbonateSystem, ExplicitCalciumCarbonate, ImplicitCalciumCarbonate
+export Abiotic, ImplicitProductivity, IronQuota, GrowthDependentRainRatio, PhytoZoo
 export Detritus, DissolvedParticulate, InstantRemineralisationDetritus, CarbonNitrogenDissolvedParticulate
 export Oxygen
 
 export SugarKelp, SugarKelpParticles, GiantKelp
 
-export InstantRemineralisationSediment, SimpleMultiGSediment
+export InstantRemineralisationSediment, SimpleMultiGSediment, BurialSediment, TEOS10Conversion, burial_diagnostics
 export DepthDependantSinkingSpeed, PrescribedLatitude, ModelLatitude, PISCESModel
 
 # Macroalgae models
 export BiogeochemicalParticles, SugarKelp, SugarKelpParticles
+
+export DissolvingMineral, DissolvingParticles, StokesSinking
 
 # Box model
 export BoxModel, BoxModelGrid, SpeedyOutput, load_output
@@ -35,10 +38,12 @@ export Particles
 export TwoBandPhotosyntheticallyActiveRadiation, 
        PrescribedPhotosyntheticallyActiveRadiation,
        MultiBandPhotosyntheticallyActiveRadiation,
-       PrescribedAttenuationPAR
+       PrescribedAttenuationPAR,
+       PARFromShortwave
 
 # airsea flux
-export GasExchange, CarbonDioxideGasExchangeBoundaryCondition, OxygenGasExchangeBoundaryCondition, GasExchangeBoundaryCondition
+export GasExchange, CarbonDioxideGasExchangeBoundaryCondition, OxygenGasExchangeBoundaryCondition, GasExchangeBoundaryCondition,
+       GarciaGordonOxygenSaturation
 
 # carbon chemistry
 export CarbonChemistry
@@ -47,7 +52,8 @@ export CarbonChemistry
 export Sediments, FlatSediment
 
 # Utilities
-export column_advection_timescale, sinking_advection_timescale, Budget
+export column_advection_timescale, sinking_advection_timescale, Budget, ExplicitSinking, ImplicitSinking,
+       DepthDependentDissolutionLength
 
 # Positivity preservation utilities
 export ScaleNegativeTracers, ZeroNegativeTracers
@@ -57,6 +63,7 @@ export ColumnField, isacolumn
 
 using Oceananigans.Architectures: architecture, device, CPU
 using Oceananigans.Biogeochemistry: AbstractBiogeochemistry, AbstractContinuousFormBiogeochemistry
+using Oceananigans.Fields: ZeroField
 using Oceananigans.Grids: RectilinearGrid, Flat
 
 using Adapt
@@ -131,16 +138,22 @@ Biogeochemistry(underlying_biogeochemistry::AbstractContinuousFormBiogeochemistr
                               particles,
                               modifiers)
 
-required_biogeochemical_tracers(bgc::CompleteBiogeochemistry) = required_biogeochemical_tracers(bgc.underlying_biogeochemistry)
+required_biogeochemical_tracers(bgc::CompleteBiogeochemistry) = 
+    required_biogeochemical_tracers(bgc.underlying_biogeochemistry)
 
-required_biogeochemical_auxiliary_fields(bgc::CompleteBiogeochemistry) = required_biogeochemical_auxiliary_fields(bgc.underlying_biogeochemistry)
+required_biogeochemical_auxiliary_fields(bgc::CompleteBiogeochemistry) = 
+    required_biogeochemical_auxiliary_fields(bgc.underlying_biogeochemistry)
 
-biogeochemical_drift_velocity(bgc::CompleteBiogeochemistry, val_name) = biogeochemical_drift_velocity(bgc.underlying_biogeochemistry, val_name)
+biogeochemical_drift_velocity(bgc::CompleteBiogeochemistry, val_name) = 
+    biogeochemical_drift_velocity(bgc.underlying_biogeochemistry, val_name)
 
-biogeochemical_auxiliary_fields(bgc::CompleteBiogeochemistry) = merge(biogeochemical_auxiliary_fields(bgc.underlying_biogeochemistry),
-                                                                      biogeochemical_auxiliary_fields(bgc.light_attenuation))
+biogeochemical_auxiliary_fields(bgc::CompleteBiogeochemistry) = 
+    merge(biogeochemical_auxiliary_fields(bgc.underlying_biogeochemistry),
+          biogeochemical_auxiliary_fields(bgc.light_attenuation))
 
-@inline chlorophyll(bgc::CompleteBiogeochemistry, model) = chlorophyll(bgc.underlying_biogeochemistry, model)
+@inline chlorophyll(bgc::CompleteBiogeochemistry, model) = 
+    chlorophyll(bgc.underlying_biogeochemistry, model)
+@inline chlorophyll(::Nothing, model) = ZeroField()
 
 @inline adapt_structure(to, bgc::ContinuousBiogeochemistry) = 
     ContinuousBiogeochemistry(adapt(to, bgc.underlying_biogeochemistry),
@@ -156,7 +169,6 @@ biogeochemical_auxiliary_fields(bgc::CompleteBiogeochemistry) = merge(biogeochem
                             nothing,
                             nothing)
 
-
 function update_tendencies!(bgc::CompleteBiogeochemistry, model)
     update_tendencies!(bgc, bgc.sediment, model)
     update_tendencies!(bgc, bgc.particles, model)
@@ -170,12 +182,16 @@ update_tendencies!(bgc, modifiers::Tuple, model) = [update_tendencies!(bgc, modi
 @inline (bgc::DiscreteBiogeochemistry)(args...) = 
     bgc.underlying_biogeochemistry(args..., biogeochemical_auxiliary_fields(bgc))
 
+@inline (bgc::ContinuousBiogeochemistry{nothing})(i, j, k, grid, args...) = zero(grid)
+@inline (bgc::DiscreteBiogeochemistry{nothing})(i, j, k, grid, args...) = zero(grid)
+
 function update_biogeochemical_state!(bgc::CompleteBiogeochemistry, model)
     # TODO: change the order of arguments here since they should definitly be the other way around
     update_biogeochemical_state!(model, bgc.modifiers)
     update_biogeochemical_state!(model, bgc.light_attenuation)
     update_biogeochemical_state!(model, bgc.underlying_biogeochemistry)
     update_biogeochemical_state!(model, bgc.sediment)
+    update_biogeochemical_state!(model, bgc.particles)
 end
 
 update_biogeochemical_state!(model, modifiers::Tuple) = [update_biogeochemical_state!(model, modifier) for modifier in modifiers]

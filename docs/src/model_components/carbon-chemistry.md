@@ -23,9 +23,13 @@ T = 25.4
 S = 36.45
 carbon_chemistry(; DIC, Alk, T, S)
 ```
-This is sufficient when computing ``fCO_2`` at the surface, but if we wanted to know ``fCO_2`` at depth where there is higher pressure we can specify the pressure in bar like:
+This is sufficient when computing ``fCO_2`` at the surface, but if we wanted to know ``fCO_2`` at depth where there is higher pressure we can specify the sea water pressure above atmospheric (i.e. zero at the surface) in bar like:
 ```@example carbon-chem
-carbon_chemistry(; DIC, Alk, T, S, P = 100)
+carbon_chemistry(; DIC, Alk, T, S, water_pressure = 100)
+```
+This is a different quantity from the atmospheric pressure (in atm, 1 by default), which is only used when converting the fugacity to a partial pressure (``pCO_2``):
+```@example carbon-chem
+carbon_chemistry(; DIC, Alk, T, S, atmospheric_pressure = 0.98, output = Val(:pCO₂))
 ```
 
 We may also be interested in the total pH so we can request that be outputted:
@@ -43,7 +47,7 @@ And the silicate and phosphate concentrations are assumed to be zero but can sim
 carbon_chemistry(; DIC, Alk, T, S, silicate = 2, phosphate = 1)
 ```
 
-The same code can also be used to compute ``fCO_2`` when the pH (free) is already known by passing it in the same way:
+The same code can also be used to compute ``fCO_2`` when the (total scale) pH is already known by passing it in the same way:
 ```@example carbon-chem
 carbon_chemistry(; DIC, pH = 8.1, T, S)
 ```
@@ -268,7 +272,8 @@ Alk &\approx \frac{[DIC][\ce{H^+}]K_1}{[\ce{H^+}]^2 + K_1[\ce{H^+}] + K_1K_2}\\
 
 This gives us a second equation from total alkalinity (which we must already know) with one unknown, ``[\ce{H^+}]``. 
 Our model solves for ``[\ce{H^+}]`` using a bisection method to an accuracy of ``10^{-10}``, having approximated the equilibrium constants from parametrisations described below.
-We can then determine the pH as, ``pH = -\log_{10}([\ce{H^+}])``.
+We can then determine the pH as, ``pH = -\log_{10}([\ce{H^+}])``, which is on the "total" scale (`Val(:pHᵗ)`) since ``[\ce{H^+}]`` includes the hydrogen ions bound in ``\ce{HSO_4^-}``.
+The "free" scale pH (`Val(:pHᶠ)`) only counts the free hydrogen ions, ``[\ce{H^+}]/(1 + [\text{Sulf}]/K_S)``, and the "seawater" scale pH (`Val(:pHˢ)`) also counts those bound in ``\ce{HF}``, ``[\ce{H^+}] + [\ce{HF}]``.
 
 ### Carbon dioxide
 Now that we know ``[DIC]``, ``Alk``, and ``[\ce{H^+}]`` we can return to the equation for total dissolved inorganic carbon to find the concentration of aqueous carbon dioxide
@@ -328,8 +333,11 @@ The chemical system described above has a large number of equilibrium constants,
 By default, this model parameterises them based on the "best practice" guidelines of [dickson2007](@citet).
 These parameterisations are:
 ```@example carbon-chem
-using OceanBioME.Models.CarbonChemistryModel: K0, K1, K2, KB, KW, KS, KF, KP1, KP2, KP3, KSi, KSP_calcite, KSP_aragonite
-K0() # Weiss & Price (1980, Mar. Chem., 8, 347-359; Eq 13 with table 6 values)
+using OceanBioME.Models.CarbonChemistryModel: FF, K0, K1, K2, KB, KW, KS, KF, KP1, KP2, KP3, KSi, KSP_calcite, KSP_aragonite, KF_dickson_riley
+K0() # Weiss (1974, Mar. Chem., 2, 203-215)
+```
+```@example carbon-chem
+FF() # Weiss & Price (1980, Mar. Chem., 8, 347-359; Eq 13 with table 6 values)
 ```
 ```@example carbon-chem
 K1() # Millero (1995, Geochim. Cosmochim. Acta, 59, 664)
@@ -347,7 +355,10 @@ KW() # Millero (1995, Geochim. Cosmochim. Acta, 59, 661–677)
 KS() # Dickson (1990, Chem. Thermodyn., 22, 113–127)
 ```
 ```@example carbon-chem
-KF() # Dickson and Riley (1979, Mar. Chem., 7, 89–99)
+KF() # Perez and Fraga (1987, Mar. Chem., 21, 161–168)
+```
+```@example carbon-chem
+KF_dickson_riley() # alternative: Dickson and Riley (1979, Mar. Chem., 7, 89–99)
 ```
 ```@example carbon-chem
 KP1() # Millero (1995, Geochim. Cosmochim. Acta, 59, 661–677)

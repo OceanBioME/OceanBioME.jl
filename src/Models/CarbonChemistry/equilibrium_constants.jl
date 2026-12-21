@@ -7,6 +7,9 @@
 Parameterisation for the pressure effect on thermodynamic constants.
 
 Form from Millero, F. J. (2007, Chemical Reviews, 107(2), 308–341).
+
+The pressure, `P`, is the sea water pressure above atmospheric (i.e. zero at the surface) in bar,
+and `nothing` gives no correction.
 """
 struct PressureCorrection{FT}
     a₀ :: FT
@@ -82,6 +85,49 @@ end
 summary(::IO, ::K0) = string("Solubility constant")
 show(io::IO, k0::K0) = print(io, "Solubility constant\n",
     "    ln(k₀/k°) = $(k0.constant) + $(k0.inverse_T) / T + $(k0.log_T) (log(T) - log(100)) + $(k0.T²) T² + ($(k0.S) + $(k0.ST) T + $(k0.ST²) T²)S")
+
+"""
+    FF(; constant = -162.8301,
+         inverse_T =  218.2968 * 100,
+         log_T =  90.9241,
+         T² = -1.47696 / 100^2,
+         S =  0.025695,
+         ST = -0.025225 / 100,
+         ST² =  0.0049867 / 100^2)
+
+Parameterisation for the carbon dioxide solubility used to convert a *dry air* mole
+fraction into a dissolved concentration,
+
+    ff = K₀ (1 - pH₂O) γ,
+
+i.e. the solubility `K0` corrected for the water vapour pressure of saturated air and for
+the non-ideality of the gas phase. It is therefore the quantity to multiply a dry air mole
+fraction by (as opposed to `K0`, which multiplies a fugacity), and it has the same units as
+`K0` (mol / kg / atm).
+
+Default values from Weiss, R.F. and Price, B.A. (1980, Mar. Chem., 8, 347-359), equation 13
+with the table 6 values.
+"""
+@kwdef struct FF{FT}
+     constant :: FT = -162.8301
+    inverse_T :: FT =  218.2968 * 100
+        log_T :: FT =  90.9241
+           T² :: FT = -1.47696 / 100^2
+            S :: FT =  0.025695
+           ST :: FT = -0.025225 / 100
+          ST² :: FT =  0.0049867 / 100^2
+end
+
+@inline (c::FF)(T::FT, S; P = nothing) where FT =
+    exp(c.constant
+        + c.inverse_T / T
+        + c.log_T * (log(T) - log(convert(FT, 100)))
+        + c.T² * T^convert(FT, 2)
+        + (c.S + c.ST * T + c.ST² * T^convert(FT, 2)) * S)
+
+summary(::IO, ::FF) = string("Dry air solubility constant")
+show(io::IO, ff::FF) = print(io, "Dry air solubility constant\n",
+    "    ln(ff/k°) = $(ff.constant) + $(ff.inverse_T) / T + $(ff.log_T) (log(T) - log(100)) + $(ff.T²) T² + ($(ff.S) + $(ff.ST) T + $(ff.ST²) T²)S")
 
 """
     K1(FT = Float64;
@@ -435,6 +481,7 @@ show(io::IO, c::KS) = print(io, "Bisulfate dissociation constant\n",
           constant = -9.68,
           inverse_T = 874.0,
           sqrt_S =  0.111,
+          sqrt_Is = 0.0,
           log_S = 0.0,
           log_S_KS = 0.0,
           pressure_correction = 
@@ -455,6 +502,7 @@ struct KF{IS, KS, FT, PC}
                constant :: FT 
               inverse_T :: FT 
                  sqrt_S :: FT 
+                sqrt_Is :: FT
                   log_S :: FT 
                log_S_KS :: FT 
 
@@ -467,13 +515,14 @@ struct KF{IS, KS, FT, PC}
                 constant = -9.68,
                 inverse_T = 874.0,
                 sqrt_S = 0.111,
+                sqrt_Is = 0.0,
                 log_S = 0.0,
                 log_S_KS = 0.0,
 
                 pressure_correction::PC =
                     PressureCorrection(FT; a₀=-9.78, a₁=-0.0090, a₂=-0.000942, b₀=-0.00391, b₁=0.000054)) where {IS, KS, PC}
 
-        return new{IS, KS, FT, PC}(ionic_strength, sulfate_constant, constant, inverse_T, sqrt_S, log_S, log_S_KS, pressure_correction)
+        return new{IS, KS, FT, PC}(ionic_strength, sulfate_constant, constant, inverse_T, sqrt_S, sqrt_Is, log_S, log_S_KS, pressure_correction)
     end
 
 end
@@ -483,6 +532,7 @@ end
     exp(c.constant
         + c.inverse_T / T
         + c.sqrt_S * √S
+        + c.sqrt_Is * √Is
         + log(1 + c.log_S * S)
         + log(1 + c.log_S_KS * S / KS))
 
@@ -491,8 +541,38 @@ show(io::IO, c::KF) = print(io, "Hydrogen fluoride dissociation constant\n",
     "    ln(kᶠ/k°) = $(c.constant)
                 + $(c.inverse_T) / T
                 + $(c.sqrt_S) √S
+                + $(c.sqrt_Is) √Is
                 + log(1 + $(c.log_S) S)
                 + log(1 + $(c.log_S_KS) S / Kˢ)")   
+
+"""
+    KF_dickson_riley(; ionic_strength = IonicStrength(),
+                       sulfate_constant = KS(; ionic_strength),
+                       pressure_correction =
+                           PressureCorrection(; a₀=-9.78, a₁=-0.0090, a₂=-0.000942, b₀=-0.00391, b₁=0.000054))
+
+Instance of `KF` with the Dickson and Riley (1979, Mar. Chem., 7, 89–99) values, converted to the
+total pH scale, as used by MARBL.
+
+    ln(kᶠ/k°) = 1590.2 / T - 12.641 + 1.525 √Is + log(1 - 0.001005 S) + log(1 + 0.14 / 96.062 (S / 1.80655) / Kˢ)
+
+The pressure correction is the default of `KF`, which is the one MARBL applies (Millero, 1995, p. 675).
+"""
+KF_dickson_riley(FT = Float64;
+                 ionic_strength::IS = IonicStrength{FT}(),
+                 sulfate_constant::KS = KS(FT; ionic_strength),
+                 pressure_correction::PC =
+                     PressureCorrection(FT; a₀=-9.78, a₁=-0.0090, a₂=-0.000942, b₀=-0.00391, b₁=0.000054)) where {IS, KS, PC} =
+    KF(FT;
+       ionic_strength,
+       sulfate_constant,
+       constant = -12.641,
+       inverse_T = 1590.2,
+       sqrt_S = 0.0,
+       sqrt_Is = 1.525,
+       log_S = -0.001005,
+       log_S_KS = 0.14 / 96.062 / 1.80655,
+       pressure_correction)
 
 """
     KP(constant,

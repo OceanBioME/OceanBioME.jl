@@ -5,6 +5,14 @@ using Oceananigans.Models: total_velocities, AbstractModel
 using Oceananigans.Operators: Azᶜᶜᶠ
 using Oceananigans.Utils: launch!
 
+"""
+    implicit_floor_fluxes(biogeochemistry)
+
+Return a `NamedTuple` of the fluxes of the implicitly sinking classes of `biogeochemistry` out of the bottom of each
+column (positive downward, per m² per s). A sediment adds a flux named for a tracer to that tracer's sinking flux.
+"""
+implicit_floor_fluxes(biogeochemistry) = NamedTuple()
+
 function update_tracked_fields!(sediment, model)
     grid = model.grid
     arch = architecture(grid)
@@ -22,16 +30,27 @@ function update_tracked_fields!(sediment, model)
         launch!(arch, grid, :xy, copy_to_sediment!, source, destination, bottom_indices)
     end
 
-    # tracked fluxs
+    # tracked fluxes
     field_names = sinking_fluxes(sediment)
+    floor_fluxes = implicit_floor_fluxes(model.biogeochemistry.underlying_biogeochemistry)
 
     for field_name in field_names
-        source = model_fields[field_name]
-        advection = vertical_advection_scheme(model, field_name)
-        w = biogeochemical_drift_velocity(model.biogeochemistry, Val(field_name)).w
         destination = sediment.tracked_fields[field_name]
 
-        launch!(arch, grid, :xy, compute_sinking_flux!, destination, source, advection, w, bottom_indices, grid)
+        if haskey(model_fields, field_name)
+            source = model_fields[field_name]
+            advection = vertical_advection_scheme(model, field_name)
+            w = biogeochemical_drift_velocity(model.biogeochemistry, Val(field_name)).w
+            launch!(arch, grid, :xy, compute_sinking_flux!, destination, source, advection, w, bottom_indices, grid)
+        else
+            fill!(destination, 0)
+        end
+
+        floor_flux = get(floor_fluxes, field_name, nothing)
+
+        if !isnothing(floor_flux)
+            destination .= destination .+ floor_flux
+        end
     end
 
     return nothing
@@ -49,7 +68,7 @@ end
     end
 end
 
-# fluxs
+# fluxes
 
 @inline vertical_advection_scheme(advection, name) = advection
 @inline vertical_advection_scheme(advection::FluxFormAdvection, name) = advection.z

@@ -4,31 +4,35 @@ using OceanBioME.Models.SedimentModels: InstantRemineralisation, SimpleMultiG
 using OceanBioME.Sediments: BiogeochemicalSediment
 
 display_name(::NutrientsPlanktonDetritus) = "NutrientsPlanktonDetritus"
-display_name(::BiogeochemicalSediment{<:SimpleMultiG}) = "Multi-G"
-display_name(::BiogeochemicalSediment{<:OceanBioME.Models.SedimentModels.InstantRemineralisation}) = "Instant remineralisation"
+display_name(::BiogeochemicalSediment{<:Any, <:SimpleMultiG}) = "Multi-G"
+display_name(::BiogeochemicalSediment{<:Any, <:InstantRemineralisation}) = "Instant remineralisation"
 display_name(::RectilinearGrid) = "Rectilinear grid"
 display_name(::LatitudeLongitudeGrid) = "Latitude longitude grid"
 display_name(::ImmersedBoundaryGrid) = "Immersed boundary grid"
 
-function display_name(architecture, grid, sediment_model, biogeochemistry, timestepper)
+function display_name(architecture, grid, sediment_model, biogeochemistry, model_name)
     arch_name = typeof(architecture)
     sediment_name = display_name(sediment_model)
     bgc_name = display_name(biogeochemistry.underlying_biogeochemistry)
     grid_name = display_name(grid)
 
-    @info "Testing sediment on $arch_name with $timestepper and $sediment_name on $bgc_name with $grid_name"
+    @info "Testing sediment on $arch_name with $model_name and $sediment_name on $bgc_name with $grid_name"
 
-    return "$architecture, $timestepper, $sediment_name, $bgc_name, $grid_name"
+    return "$architecture, $model_name, $sediment_name, $bgc_name, $grid_name"
 end
 
-set_sinkers!(::NutrientsPlanktonDetritus{<:Any, <:Any, <:Detritus}, model) = set!(model, D = 1)
-set_sinkers!(::NutrientsPlanktonDetritus{<:Any, <:Any, <:DissolvedParticulate{1, 2}}, model) = set!(model, sPOM = 1, bPOM = 1)
-#=set_sinkers!(::NutrientsPlanktonDetritus{<:Any, <:Any, <:DissolvedPar}, model) =
-    set!(model, sPON = 1, bPON = 1, sPOC = 6.56, bPOC = 6.56)=#
+set_sinkers!(::NutrientsPlanktonDetritus{<:Any, <:Any, <:Any, <:Detritus}, model) = set!(model, D = 1)
+set_sinkers!(::NutrientsPlanktonDetritus{<:Any, <:Any, <:Any, <:DissolvedParticulate{1, 2}}, model) = set!(model, sPOM = 1, bPOM = 1)
+set_sinkers!(::NutrientsPlanktonDetritus{<:Any, <:Any, <:Any, <:CarbonNitrogenDissolvedParticulate}, model) =
+    set!(model, sPON = 1, bPON = 1, sPOC = 6.56, bPOC = 6.56)
 
 sum_of_volume_integrals(biogeochemistry, tracers) = sum(map(f -> Field(Integral(f)), values(tracers)))
-#=sum_of_volume_integrals(::NutrientsPlanktonDetritus{<:Any, <:Any, <:VariableRedfieldDetritus}, tracers) =
-    sum([Field(Integral(f)) for (n, f) in pairs(tracers) if n in (:NO₃, :NH₄, :P, :Z, :sPON, :bPON, :DON)])=#
+sum_of_volume_integrals(::NutrientsPlanktonDetritus{<:Any, <:Any, <:Any, <:CarbonNitrogenDissolvedParticulate}, tracers) =
+    sum([Field(Integral(f)) for (n, f) in pairs(tracers) if n in (:NO₃, :NH₄, :P, :Z, :sPON, :bPON, :DON)])
+# `O₂` carries no nitrogen and isn't conserved against the sediment inventory, so it has to be
+# excluded from what this test calls "total nitrogen"
+sum_of_volume_integrals(::NutrientsPlanktonDetritus{<:Any, <:Any, <:Any, <:DissolvedParticulate, <:Any, <:Oxygen}, tracers) =
+    sum([Field(Integral(f)) for (n, f) in pairs(tracers) if n != :O₂])
 
 sum_of_area_integrals(sediment, fields) = sum(map(f -> Field(Integral(f, dims = (1, 2))), values(fields)))
 sum_of_area_integrals(::SimpleMultiG{Nothing}, fields) =
@@ -71,15 +75,14 @@ function test_sediment(grid, biogeochemistry, model_name, advection = WENO(order
 
     final_total_nitrogen = CUDA.@allowscalar total_nitrogen[1, 1, 1]
 
-    # simple multi-G is only good to this precision, IR is fine to default
-    @test isapprox(initial_total_nitrogen, final_total_nitrogen,rtol = 0.2e-6)
+    @test isapprox(initial_total_nitrogen, final_total_nitrogen, rtol = 1e-8)#0.2e-6)
 
-    @test all(interior(sediment_nitrogen) .!= 0)
+    @test CUDA.@allowscalar all(interior(sediment_nitrogen) .!= 0)
 
     return model
 end
 
-bottom_height(x, y) = -1000 + 500 * exp(- (x^2 + y^2) / 250) # a perfect hill
+bottom_height(x, y) = -500 + 400 * exp(- (x^2 + y^2) / 25) # a perfect hill
 
 rectilinear_grid = RectilinearGrid(
     architecture;
@@ -87,9 +90,13 @@ rectilinear_grid = RectilinearGrid(
     extent = (10, 10, 500)
 )
 
+# bounds-preserving WENO needs a horizontal halo one larger than its buffer, and `immersed_latlon_grid`
+# needs one more halo point in every direction, so `WENO(order = 3, bounds)` needs a halo of (4, 4, 3)
+# (and the halo can't be larger than the grid)
 latlon_grid = LatitudeLongitudeGrid(
     architecture;
-    size = (3, 3, 16),
+    size = (4, 4, 16),
+    halo = (4, 4, 3),
     latitude = (0, 10),
     longitude = (0, 10),
     z = (-500, 0)
@@ -100,43 +107,56 @@ immersed_latlon_grid = ImmersedBoundaryGrid(
     GridFittedBottom(bottom_height)
 )
 
-grids = (rectilinear_grid, latlon_grid, immersed_latlon_grid)
-sediment_timesteppers = (:QuasiAdamsBashforth2, :RungeKutta3)
-models = (NonhydrostaticModel, HydrostaticFreeSurfaceModel) # I don't think we need to test on both models anymore
-#=
+stretched_size = 16
+
+# the floor is above the bottom of the grid, where the cell thickness and the spacing of the cell centres differ
+immersed_stretched_grid = ImmersedBoundaryGrid(
+    RectilinearGrid(
+        architecture;
+        size = (4, 4, stretched_size),
+        halo = (4, 4, 3),
+        x = (0, 10),
+        y = (0, 10),
+        z = [-500 * (1 - k / stretched_size)^2 for k in 0:stretched_size]
+    ),
+    GridFittedBottom(-200)
+)
+
+grids = (rectilinear_grid, latlon_grid, immersed_latlon_grid, immersed_stretched_grid)
+models = (NonhydrostaticModel, HydrostaticFreeSurfaceModel) # exercises both `substep_sediment!` methods (RK3 and AB2)
+
 @testset "Sediment integration" begin
-    for grid in grids, timestepper in sediment_timesteppers
-        npzd_ir = NutrientPhytoplanktonZooplanktonDetritus(;
-            grid,
-            sediment_model = InstantRemineralisationSediment(grid; timestepper)
+    for grid in grids
+        npzd_ir = NPZD(
+            grid;
+            sediment = InstantRemineralisationSediment(grid)
         )
 
-        lobster_ir = LOBSTER(;
-            grid,
-            sediment_model = InstantRemineralisationSediment(
+        lobster_ir = LOBSTER(
+            grid;
+            sediment = InstantRemineralisationSediment(
                 grid;
                 sinking_tracers = (:sPOM, :bPOM),
-                remineralisation_reciever = :NH₄,
-                timestepper
+                remineralisation_reciever = :NH₄
             )
         )
 
-        simple_lobster_multi_g = LOBSTER(;
-            grid,
+        simple_lobster_multi_g = LOBSTER(
+            grid;
             sediment = SimpleMultiGSediment(grid),
-            oxygen = true
+            oxygen = Oxygen()
         )
 
-        full_lobster_multi_g = LOBSTER(;
-            grid,
+        full_lobster_multi_g = LOBSTER(
+            grid;
+            detritus = CarbonNitrogenDissolvedParticulate(grid; open_bottom = true),
             sediment = SimpleMultiGSediment(
                 grid;
                 sinking_nitrogen = (:sPON, :bPON),
                 sinking_carbon = (:sPOC, :bPOC)
             ),
-            oxygen = true,
-            carbonates = true,
-            variable_redfield = true
+            oxygen = Oxygen(),
+            inorganic_carbon = CarbonateSystem()
         )
 
         bgcs = [npzd_ir, lobster_ir, simple_lobster_multi_g, full_lobster_multi_g]
@@ -152,7 +172,7 @@ models = (NonhydrostaticModel, HydrostaticFreeSurfaceModel) # I don't think we n
                 continue
             end
 
-            test_name = display_name(architecture, grid, biogeochemistry.sediment, biogeochemistry, timestepper)
+            test_name = display_name(architecture, grid, biogeochemistry.sediment, biogeochemistry, model)
 
             @testset "$(test_name)" begin
                 test_sediment(grid, biogeochemistry, model)
@@ -160,4 +180,3 @@ models = (NonhydrostaticModel, HydrostaticFreeSurfaceModel) # I don't think we n
         end
     end
 end
-=#

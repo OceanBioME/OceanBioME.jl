@@ -1,24 +1,21 @@
 # this should be in Oceananigans
 
-using Atomix, CUDA
+using Atomix
 
 using Oceananigans: Field
-using OffsetArrays: OffsetArray
+using OffsetArrays: AbstractOffsetArray, offsets
 
-import Atomix: pointer
+# Field outside of a kernel
+@inline atomic_add!(fld::Field, i, j, k, value) = atomic_add!(fld.data, i, j, k, value)
 
-@inline function pointer(ref::Atomix.Internal.IndexableRef{<:Field, Tuple{Vararg{Int64, N}}} where {N})
-    i = LinearIndices(ref.data.data)[ref.indices...]
-    return Base.pointer(ref.data.data, i)
-end
-
-# Field on CPU
-function atomic_add!(fld::Field, i, j, k, value)
-    Atomix.@atomic fld[i, j, k] += value
-end 
-
-# Field on GPU which is adapted to field.data
-function atomic_add!(fld::OffsetArray, i, j, k, value)
-    linear_index = LinearIndices(fld)[i, j, k]
-    CUDA.@atomic fld.parent[linear_index] += value
+# Field inside a kernel, which is adapted to field.data on every architecture: a
+# `StaticStridesOffsetArray` since Oceananigans 0.117, an `OffsetArray` before. The atomic is
+# applied to the parent array so that backend `Atomix` extensions (e.g. for `CuDeviceArray`)
+# dispatch on the device array type
+@inline function atomic_add!(fld::AbstractOffsetArray, i, j, k, value)
+    data = parent(fld)
+    oi, oj, ok = offsets(fld)
+    linear_index = LinearIndices(data)[i - oi, j - oj, k - ok]
+    Atomix.@atomic data[linear_index] += value
+    return nothing
 end

@@ -1,6 +1,6 @@
 module PlanktonModels
 
-export Abiotic, ImplicitProductivity, PhytoZoo
+export Abiotic, ImplicitProductivity, IronQuota, GrowthDependentRainRatio, PhytoZoo
 
 # plankton models *must* define `inorganic_waste`, `nutrient_uptake`, `dissolved_waste`, and `solid_waste`
 # and may define `carbon_ratio`, `nitrogen_ratio`, `phosphate_ratio`, `iron_ratio`, `silicon_ratio`, and `calcium_carbonate_rain_ratio`
@@ -26,7 +26,10 @@ using ..NutrientsPlanktonDetritusModels:
 using ..NutrientsPlanktonDetritusModels.NutrientsModels:
     Nutrients,
     SingleTracerNutrient,
-    NitrateAmmonia
+    NitrateAmmonia,
+    SimpleIron
+
+using OceanBioME: ImplicitSinking
 
 using ..NutrientsPlanktonDetritusModels.DetritusModels:
     Detritus,
@@ -37,9 +40,10 @@ using ..NutrientsPlanktonDetritusModels.DetritusModels:
 import Adapt: adapt_structure
 import Base: show, summary
 
-import Oceananigans.Biogeochemistry: 
+import Oceananigans.Biogeochemistry:
     required_biogeochemical_tracers,
-    required_biogeochemical_auxiliary_fields
+    required_biogeochemical_auxiliary_fields,
+    biogeochemical_drift_velocity
 
 import OceanBioME: chlorophyll
 
@@ -54,6 +58,8 @@ import ..NutrientsPlanktonDetritusModels:
 import ..NutrientsPlanktonDetritusModels:
     inorganic_waste,
     nutrient_uptake,
+    particulate_iron_production,
+    gross_iron_uptake,
     solid_waste,
     dissolved_waste,
     inorganic_nitrogen_waste,

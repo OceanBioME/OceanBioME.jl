@@ -25,7 +25,8 @@ examples = [
     "Baroclinic instability" => "eady",
     "Model with particles (kelp) interacting with the biogeochemistry" => "kelp",
     "Data assimilation" => "data_assimilation",
-    "Ocean alkalinity enhancement" => "oae_experiment"
+    "Ocean alkalinity enhancement" => "oae_experiment",
+    "Sinking and dissolving particles" => "dissolving_particles"
 ]
 
 example_pages = [ title => "generated/$(filename).md" for (title, filename) in examples ]
@@ -77,12 +78,14 @@ bgc_pages = [
 sediments_pages = [
     "Overview" => "model_components/sediments/index.md",
     "Simple Multi-G" => "model_components/sediments/simple_multi_g.md",
-    "Instant remineralisation" => "model_components/sediments/instant_remineralisation.md"
+    "Instant remineralisation" => "model_components/sediments/instant_remineralisation.md",
+    "Burial" => "model_components/sediments/burial.md"
 ]
 
 individuals_pages = [
     "Overview" => "model_components/individuals/index.md",
     "Sugar Kelp (Broch and Slagstad 2012 ++)" => "model_components/individuals/slatissima.md",
+    "Dissolving particles" => "model_components/individuals/dissolving_particles.md",
 ]
 
 component_pages = [

@@ -1,5 +1,5 @@
 env:
-  JULIA_VERSION: "1.12.2"
+  JULIA_VERSION: "1.13.0"
   JULIA_PATH: /var/lib/buildkite-agent/julia
   DATADEPS_ALWAYS_ACCEPT: true
   BUILDKITE_HOME: "/var/lib/buildkite-agent"
@@ -100,6 +100,7 @@ steps:
                 - "kelp"
                 - "data_assimilation"
                 - "oae_experiment"
+                - "dissolving_particles"
           depends_on: "init-gpu"
           agents:
             hostname: "$BUILDKITE_AGENT_META_DATA_HOSTNAME"

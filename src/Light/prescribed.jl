@@ -22,7 +22,7 @@ fields which are user specified, e.g. they may be `FunctionField`s or
 fields which will be returned in `biogeochemical_auxiliary_fields`, if only
 one field is present the field will be named `PAR`.
 """
-struct PrescribedPhotosyntheticallyActiveRadiation{F}
+struct PrescribedPhotosyntheticallyActiveRadiation{F} <: AbstractPhotosyntheticallyActiveRadiation{nothing}
     fields :: F
 
     function PrescribedPhotosyntheticallyActiveRadiation(fields)
@@ -50,7 +50,7 @@ show(io::IO, model::PrescribedPhotosyntheticallyActiveRadiation{F}) where {F} = 
 biogeochemical_auxiliary_fields(par::PrescribedPhotosyntheticallyActiveRadiation) = par.fields
 
 @inline prescribed_field_names(field_names, fields) = field_names
-@inline prescribed_field_names(::Nothing, fields::NTuple{N}) where N = tuple(:PAR, ntuple(n -> par_symbol(n), Val(N-1))...)
+@inline prescribed_field_names(::Nothing, ::NTuple{N}) where N = tuple(:PAR, ntuple(n -> par_symbol(n), Val(N-1))...)
 
 adapt_structure(to, par::PrescribedPhotosyntheticallyActiveRadiation) = 
     PrescribedPhotosyntheticallyActiveRadiation(adapt(to, par.fields))
