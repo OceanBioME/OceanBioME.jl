@@ -94,7 +94,7 @@ function tendency_regression(arch, case; tolerance = 1e-11, tolerances = (Fe = 1
     scaled_oxygen_consumption = occursin("lo2_consumption_scalef = .true.", read(joinpath(datadep"marbl_regression", "$case.settings"), String))
 
     plankton = marbl_plankton(Val(Symbol(case)))
-    plankton_names = filter(!=(:T), required_biogeochemical_tracers(plankton))
+    plankton_names = required_biogeochemical_tracers(plankton)
 
     differences = Dict{Tuple{Symbol, Bool}, NTuple{2, Float64}}()
 
@@ -146,7 +146,7 @@ function tendency_regression(arch, case; tolerance = 1e-11, tolerances = (Fe = 1
                                parameters = (dust = biogeochemistry.underlying_biogeochemistry.detritus.sinking.remineralisation,
                                              sediment_flux = on_architecture(arch, bottom_up(sediment_iron_flux, column, size(grid, 3)))))
 
-        model = NonhydrostaticModel(grid; biogeochemistry, tracers = :S, forcing = (; Fe = iron_sources),
+        model = NonhydrostaticModel(grid; biogeochemistry, tracers = (:T, :S), forcing = (; Fe = iron_sources),
                                           buoyancy = nothing, advection = nothing, closure = nothing)
 
         for name in filter(!=(:S), keys(model.tracers))
