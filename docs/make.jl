@@ -75,6 +75,7 @@ bgc_pages = [
     "Multi-element detritus" => "model_components/biogeochemical/multi_element_detritus.md",
     "Detritus class transfers" => "model_components/biogeochemical/detritus_class_transfers.md",
     "Iron and ligand" => "model_components/biogeochemical/iron_and_ligand.md",
+    "PISCES's iron" => "model_components/biogeochemical/pisces_iron.md",
     "ManyPhytoZoo" => "model_components/biogeochemical/many_phyto_zoo.md",
     "PISCESPlankton" => "model_components/biogeochemical/pisces_plankton.md",
     "MARBL" => "model_components/biogeochemical/MARBL.md",
