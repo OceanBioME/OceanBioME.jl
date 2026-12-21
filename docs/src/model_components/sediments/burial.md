@@ -114,7 +114,7 @@ and the alkalinity changes with the nitrate and ammonium, where ``r_O`` is the c
 
 ``c_P`` also scales the burial fraction ``E`` of the phosphorus based configuration.
 
-The parameters are stored as `Ref`s, so they can be changed while a simulation runs, for example to tune the burial to balance a river source (`sediment.particulate_burial_coefficient[] = 0.4`). Whether there is a `sedimentary_denitrification_coefficient` is fixed when the sediment is built.
+The parameters from ``a`` to ``f_{Fe}`` are stored as `Ref`s, so they can be changed while a simulation runs, for example to tune the burial to balance a river source (`sediment.particulate_burial_coefficient[] = 0.4`). Those from ``c_C`` on are stored as the numbers given; to change one while a simulation runs give it as a `Ref` (`organic_carbon_burial_coefficient = Ref(2.54)`). Whether there is a `sedimentary_denitrification_coefficient` is fixed when the sediment is built.
 
 ## Model conservations
 
