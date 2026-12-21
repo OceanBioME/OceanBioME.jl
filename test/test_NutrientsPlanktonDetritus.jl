@@ -1618,12 +1618,12 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels: nutrient_uptake
     # a column with silicon, calcium carbonate and dust whose organic matter and minerals cannot leave, after one update
     # of the state
     function iron_column(FT = Float64; total_ligand = 1e-3, open_bottom = false, store_flux = false, surface_PAR = 100, subcolumns = nothing,
-                                       initial_conditions...)
+                                       particulate_iron = marbl_particulate_iron, initial_conditions...)
 
         grid = RectilinearGrid(architecture, FT; size = (1, 1, Nz), extent = (1, 1, Nz * Δz))
 
         iron = SimpleIron{FT}(; scavenging = ParticleScavenging(), ligand_stability = 1e8, total_ligand,
-                                sinking = ImplicitSinking(grid, (; PFe = marbl_particulate_iron); open_bottom, store_flux))
+                                sinking = ImplicitSinking(grid, (; PFe = particulate_iron); open_bottom, store_flux))
 
         biogeochemistry = NutrientsPlanktonDetritus(grid;
                                                     nutrients = Nutrients(; nitrogen = OceanBioME.N, phosphate = OceanBioME.PO₄,
@@ -1691,19 +1691,32 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels: nutrient_uptake
     end
 
     @testset "Particulate iron remineralises with the particulate organic carbon" begin
-        model, bgc = iron_column(; open_bottom = true, store_flux = true)
+        # the plankton here have a fixed Fe:C, so the particulate iron is the scavenged iron alone and has no reference ratio
+        particulate_iron = ProportionalRemineralisation(:POC; desorption_rate = 1e-4, reference_ratio = 0)
+
+        model, bgc = iron_column(; open_bottom = true, store_flux = true, particulate_iron)
         iron_sinking = bgc.nutrients.iron.sinking
         detritus_sinking = bgc.detritus.sinking
 
         iron_flux = flux_into(iron_sinking.flux.PFe)
         carbon_flux = flux_into(detritus_sinking.flux.POC)
         carbon_remineralisation = cpu_column(detritus_sinking.remineralisation.POC)
+        iron_remineralisation = cpu_column(iron_sinking.remineralisation.PFe)
 
-        # nothing enters the surface cell
-        proportional = [carbon_remineralisation[1:Nz-1] .* iron_flux[1:Nz-1] ./ carbon_flux[1:Nz-1]; 3e-6 * carbon_remineralisation[Nz]]
+        # only the dust (10⁻⁸ kg m⁻² s⁻¹, which is 1 ng cm⁻² s⁻¹) enters the surface cell, and all the iron it scavenges
+        # there sinks out of it
+        Fe′, FeL = free_and_bound_iron(1e-3, 1e-3, 1e8)
+
+        @test iron_remineralisation[Nz] == 0
+        @test cpu_column(iron_sinking.flux.PFe)[Nz] ≈ (22 * Fe′ + 1.2 * FeL) / year * Δz rtol = 1e-10
+
+        # below, 10⁻⁴ m⁻¹ of the flux entering each cell desorbs, and the rest is lost in the proportion that the
+        # particulate organic carbon is
+        proportional = carbon_remineralisation[1:Nz-1] .* iron_flux[1:Nz-1] ./ carbon_flux[1:Nz-1]
 
         @test all(cpu_column(iron_sinking.flux.PFe)[1:Nz] .> 0)
-        @test all(isapprox.(cpu_column(iron_sinking.remineralisation.PFe), proportional .+ 1e-4 .* iron_flux, rtol = 1e-10))
+        @test all(isapprox.(iron_remineralisation[1:Nz-1], proportional .+ 1e-4 .* iron_flux[1:Nz-1], rtol = 1e-10))
+        @test iron_remineralisation[Nz-1] / iron_flux[Nz-1] > 1e-4
 
         # the scavenged iron leaves only through the floor
         floor_flux = first(cpu_column(iron_sinking.floor_flux.PFe))
