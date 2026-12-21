@@ -17,7 +17,7 @@ julia --project run_regression.jl --model=pisces --case=BATS
 ```
 
 `--model` is `marbl` (the default) or `pisces`. Without `--case` every case of the model runs, and without
-`--check` MARBL runs `carbonate_chemistry` and `light`, and PISCES `calcite_dissolution`, `light`, `phytoplankton_growth`, `particle_transfers` and `nitrogen_redox`. The script prints a
+`--check` MARBL runs `carbonate_chemistry` and `light`, and PISCES `calcite_dissolution`, `light`, `phytoplankton_growth`, `phytoplankton_losses`, `particle_transfers` and `nitrogen_redox`. The script prints a
 markdown table of the largest absolute and relative difference for each case and quantity, writes it to `--output`
 (`<model>_regression.md` by default), and exits non-zero if any relative difference exceeds its tolerance.
 
@@ -126,6 +126,16 @@ K₁ and K₂ account for up to 1.7e-3 of the pH, K_B for 6e-4 and K_W for 2e-4.
   `p4zopt.F90:266`, `traqsr.F90:401`), which matters where the mixed layer is deeper (`DYFAMED`); the band means are
   computed so. The relative difference is only measured where NEMO's value exceeds 1e-9 of its largest magnitude in
   the column, and elsewhere the absolute difference is held to that.
+- `phytoplankton_losses`: the same `PISCESPlankton`, in a model with `DOC`, `POC` and `GOC` detritus and an
+  `ExplicitCalciumCarbonate` given NEMO's calcite saturation, with NEMO's shear `xdiss` and its mortality parameters,
+  against `p4zmort.F90`: the aggregation and linear mortality of each phytoplankton (`R_mort_zrespp`, `R_mort_ztortp`,
+  `R_mort_zrespp2`, `R_mort_ztortp2`), the tendency of each phytoplankton tracer (against the sum of its `T_prod` and
+  `T_mort` terms), the carbon of the losses to `POC` and `GOC` and their iron (against `SFe` and `BFe`) by class, their
+  silicon (against `GSi`), and the calcium carbonate formed with them, with the dissolved inorganic carbon and
+  alkalinity it takes (`T_mort__CaCO3`, `T_mort__DIC`, `T_mort__Alkalini`). The phytoplankton growth comes from the
+  same prescribed fields as in `phytoplankton_growth`, whose production terms are compared there one by one. In both
+  checks the detritus carries the particulate iron of `POC` and `GOC` (`sPFe`, `bPFe`) and the biogenic silica of `GOC`
+  (`PSi`), set to NEMO's `SFe`, `BFe` and `GSi`.
 - `particle_transfers`: a `DissolvedParticulate` with `DOC`, `POC` and `GOC` and the `ClassTransfers` of PISCES's
   aggregation (the bilinear terms of `p4zagg.F90:79-105`, with 0.3 of the `DOC` able to aggregate, NEMO's coefficients
   in (mol C/L)⁻¹ day⁻¹ converted to (mmol C/m³)⁻¹ s⁻¹) and the shrinking of `GOC` into `POC` at `solgoc` times its
