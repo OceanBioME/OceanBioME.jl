@@ -65,7 +65,7 @@ With MARBL's iron and ligand ([iron and ligand](@ref iron_and_ligand)) and oxyge
 using Oceananigans.Units
 
 iron = SimpleIron(; scavenging = ParticleScavenging(), ligand_stability = 1e8,
-                    total_ligand = PrognosticLigand(; uptake_ratio = 0.2, photodegradation_rate = 4 / 365days,
+                    total_ligand = PrognosticLigand(; uptake_ratio = 0.2, photodegradation_rate = 0.4373 * 4 / 365days,
                                                       low_ligand_threshold = nothing, interface_light = true),
                     sinking = ImplicitSinking(grid, (; PFe = ProportionalRemineralisation(:POC; desorption_rate = 1e-4, reference_ratio = 3e-6))))
 
