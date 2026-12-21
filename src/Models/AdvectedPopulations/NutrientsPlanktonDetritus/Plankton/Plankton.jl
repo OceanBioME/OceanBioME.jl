@@ -101,7 +101,12 @@ import ..NutrientsPlanktonDetritusModels.InorganicCarbonModels:
 
 import ..NutrientsPlanktonDetritusModels.DetritusModels:
     grazing,
-    calcium_carbonate_precipitation
+    calcium_carbonate_precipitation,
+    particulate_class_production
+
+using ..NutrientsPlanktonDetritusModels.DetritusModels: local_value, convert_parameter
+
+using ..NutrientsPlanktonDetritusModels: hard_organic_production
 
 chlorophyll(bgc::NutrientsPlanktonDetritus, model) =
     chlorophyll(bgc.plankton, model)

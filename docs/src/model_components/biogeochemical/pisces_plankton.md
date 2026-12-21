@@ -4,11 +4,13 @@
 
 The defaults are NEMO's nanophytoplankton `nano` and diatoms `diat`, whose parameters are given by `pisces_nanophytoplankton` and `pisces_diatoms`; their keyword arguments override any of them.
 
-The component resolves the growth of the phytoplankton; their mortality and grazing are not yet included.
+The component resolves the growth and the mortality of the phytoplankton; their grazing is not yet included. With a
+[`DissolvedParticulate`](@ref) detritus, the classes the losses go to must be among its particulate classes (`POC` and
+`GOC` for the defaults).
 
 ## What it needs
 
-It needs nitrate and ammonium ([`NitrateAmmonia`](@ref)), phosphate, iron and, if any phytoplankton silicifies, silicate nutrients, and reads the temperature tracer `T` (°C), which the model must have. It reads these fields, which other components (or the user, as `auxiliary_fields` of the model) provide:
+It needs nitrate and ammonium ([`NitrateAmmonia`](@ref)), phosphate, iron and, if any phytoplankton silicifies, silicate nutrients, and a [`DissolvedParticulate`](@ref) detritus whose classes the losses go to carry particulate iron and which carries biogenic silica if any phytoplankton silicifies (see [Mortality](#Mortality)), and reads the temperature tracer `T` (°C), which the model must have. It reads these fields, which other components (or the user, as `auxiliary_fields` of the model) provide:
 
 | field | units | |
 |---|---|---|
@@ -76,6 +78,41 @@ has ``e`` 2 south of 30°S and 1 elsewhere, has no light and nutrient factor ``(
 The mean cell size grows with the biomass above `size_threshold`, ``1 + (s_{\max} - 1) C' / (C_t + C')`` with ``C' = C - \min(C_t, C)``, and, where it is lit, with the light and nutrient limited growth, ``1 + 1.3 (s_{\max} - 1) \lambda^3 / (0.3 + \lambda^3)`` with ``\lambda = \mu_{Chl} L / \mu_{\max}``, whichever is larger, up to `maximum_size` and no smaller than 1. Each time the model's state is updated, the size the tendencies use is set to the size computed at the previous update, and the size for the next update is computed from the current state, so the size lags the state by one update.
 
 The silicate half saturation of a silicifier's growth is fixed for a year. At each update the surface silicate gives ``K_m (1 + 7 Si^2 / (16.5^2 + Si^2))`` (mmol Si m⁻³, with the defaults), and a running maximum keeps the largest of these. At each update during the last day of a year (of `year_length`, counted from the model's time zero) the half saturation is set to the running maximum and the running maximum to zero. With more than one update in that day, the half saturation for the next year is therefore that of the surface silicate at the last update of the year; only with one update on the last day is it the largest of the year.
+
+### Mortality
+
+A phytoplankton loses its carbon above `mortality_threshold`, ``C' = \max(0, C - C_m)``, to linear mortality and to
+aggregation,
+
+```math
+m_L \frac{C'}{K_m + C} C, \qquad m_A \frac{1}{4} \frac{1 - L^2}{1/4 + L^2} \gamma \, C \, C',
+```
+
+where ``m_L`` and ``m_A`` are its `linear_mortality_rate` and `aggregation_rate`, ``K_m`` the
+`mortality_half_saturation`, ``L`` its nutrient limitation (so that nutrient starved cells aggregate faster) and
+``\gamma`` the `shear` (a number, a field, or a function). Its chlorophyll, iron and silicon are lost at their ratios to
+its carbon. The carbon of the linear mortality goes to the particulate detritus class `linear_mortality_class` and that
+of the aggregation to `aggregation_class` (both `POC` for the nanophytoplankton; `POC` and `GOC` for the diatoms), and
+the iron with them to the particulate iron of the same classes, which the plankton report as
+`particulate_iron_production(i, j, k, grid, plankton, Val(class), bgc, fields, auxiliary_fields)`, and the silicon to
+biogenic silica, reported as `solid_silicon_waste`. A [`DissolvedParticulate`](@ref) detritus carries them, as tracers
+of their own which sink with their classes: its `particulate_iron` names the iron of each class (for PISCES
+`(POC = :sPFe, GOC = :bPFe)`) and its `biogenic_silica` the class which carries the silica (`(GOC = :PSi,)`). A model whose
+detritus does not carry the iron of the loss classes, or the biogenic silica when a phytoplankton silicifies, throws an
+`ArgumentError` when it is built.
+
+A phytoplankton with a [`CalcifyingFraction`](@ref OceanBioME.Models.NutrientsPlanktonDetritusModels.PlanktonModels.CalcifyingFraction)
+forms calcium carbonate with the fraction ``\rho`` of its losses,
+
+```math
+\rho = \min\left(0.8, \max\left(0.02, \rho_0 L_c \frac{T'}{0.1 + T'} \frac{\max(0, E - 1)}{4 + E} \frac{30}{30 + E}
+\left(1 + e^{-(T - 10)^2 / 25}\right) \min\left(1, \frac{50}{z_{ml}}\right)\right)\right),
+```
+
+where ``T' = \max(0, T + 1.8)``, ``E`` is the total light, ``z_{ml}`` the mixed layer depth (m) and ``L_c`` the smallest
+of its nitrogen limitation and the phosphate and iron limitations with the calcifying fraction's own half saturations.
+The calcium carbonate is taken from the dissolved inorganic carbon (and twice as much alkalinity) and goes to the
+sinking calcium carbonate of an [`ExplicitCalciumCarbonate`](@ref); none of it dissolves where it forms.
 
 ## Example
 

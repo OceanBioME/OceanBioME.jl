@@ -81,7 +81,7 @@ function NutrientsPlanktonDetritus(grid::AbstractGrid{FT};
     validate_followed_classes(component_sinking(inorganic_carbon), component_sinking(inorganic_carbon))
     validate_rain_ratio(plankton, inorganic_carbon)
     validate_many_phyto_zoo(plankton, nutrients, detritus)
-    validate_pisces_plankton(plankton, nutrients)
+    validate_pisces_plankton(plankton, nutrients, detritus)
     validate_carbon_dioxide(plankton, inorganic_carbon)
     validate_interface_light(detritus, light_attenuation)
     validate_multi_element_detritus(detritus, nutrients, inorganic_carbon, oxygen, sediment)
@@ -457,17 +457,34 @@ function validate_many_phyto_zoo(plankton::ManyPhytoZoo, nutrients, detritus)
     return nothing
 end
 
-validate_pisces_plankton(plankton, nutrients) = nothing
+validate_pisces_plankton(plankton, nutrients, detritus) = nothing
 
-function validate_pisces_plankton(plankton::PISCESPlankton, nutrients)
+function validate_pisces_plankton(plankton::PISCESPlankton, nutrients, detritus)
     nutrients.nitrogen isa NitrateAmmonia ||
         throw(ArgumentError("`PISCESPlankton` needs `NitrateAmmonia` as the nitrogen nutrient"))
 
     isnothing(nutrients.phosphate) && throw(ArgumentError("`PISCESPlankton` needs a phosphate nutrient"))
+
     isnothing(nutrients.iron) && throw(ArgumentError("`PISCESPlankton` needs an iron nutrient"))
 
     any(a -> !isnothing(a.silicification), plankton.phytoplankton) && isnothing(nutrients.silicate) &&
         throw(ArgumentError("A `PISCESPlankton` with a silicifying phytoplankton needs a silicate nutrient"))
+
+    validate_loss_classes(plankton, detritus)
+
+    return nothing
+end
+
+# the particulate classes the plankton's losses go to must carry their iron, and one their biogenic silica
+function validate_loss_classes(plankton, detritus)
+    iron_classes = detritus isa DissolvedParticulate ? map(content -> tracer_name(first(content)), something(detritus.particulate_iron, ())) : ()
+    silicifies = any(a -> !isnothing(a.silicification), plankton.phytoplankton)
+
+    for a in plankton.phytoplankton, class in (a.linear_mortality_class, a.aggregation_class)
+        tracer_name(class) in iron_classes && (!silicifies || !isnothing(detritus.biogenic_silica)) ||
+            throw(ArgumentError("`PISCESPlankton` needs a `DissolvedParticulate` detritus whose class `$(tracer_name(class))` carries `particulate_iron`" *
+                                (silicifies ? " and which has `biogenic_silica`" : "")))
+    end
 
     return nothing
 end

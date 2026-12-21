@@ -84,7 +84,9 @@ named after the key it is given (`nano` has `nanoC`, `nanoChl`, `nanoFe`), with 
 quota above a minimum quota which rises with its chlorophyll and its nitrogen limitation, and by silicate if it
 silicifies; its half saturations rise with its mean cell size, which grows with its biomass and its light and nutrient
 limited growth and lags the state by one update. It takes up iron independently of its carbon, up to a maximum quota,
-and makes chlorophyll from the light averaged over the mixed layer. The defaults are NEMO 4.2's nanophytoplankton.
+and makes chlorophyll from the light averaged over the mixed layer. It dies linearly, and aggregates faster where it is
+nutrient limited and the water is sheared (`p4zmort.F90`); every element is lost at its quota to the carbon, the carbon
+of each loss to a particulate class of the detritus. The defaults are NEMO 4.2's nanophytoplankton.
 
 Keyword Arguments
 =================
@@ -103,11 +105,19 @@ Keyword Arguments
 - `minimum_chlorophyll_ratio`, `maximum_chlorophyll_ratio`: mg Chl / mg C (`chlcmin`, `chlcnm`)
 - `excreted_fraction`: of the carbon and iron it fixes which it excretes, the carbon as dissolved organic carbon (`excretn`)
 - `silicification`: `nothing` or a [`Silicification`](@ref)
+- `linear_mortality_rate`: of the carbon well above the mortality half saturation (1/s; `mpratn`)
+- `aggregation_rate`: of the aggregation of nutrient starved cells at unit shear (1/s / (mmol C/m³); `wchln`)
+- `linear_mortality_class`, `aggregation_class`: the particulate classes of the detritus the carbon of the linear
+  mortality and of the aggregation go to
+- `calcification`: `nothing`, or a [`CalcifyingFraction`](@ref) of the losses which forms calcium carbonate
 """
-struct MixedQuotaAutotroph{FT, TR, S, SI}
+struct MixedQuotaAutotroph{FT, TR, S, SI, CA, LC, AC}
                           tracers :: TR
                              size :: S
                    silicification :: SI
+                    calcification :: CA
+           linear_mortality_class :: LC
+                aggregation_class :: AC
                  light_absorption :: NTuple{3, FT}
               maximum_growth_rate :: FT # 1/s
               initial_light_slope :: FT # 1/s / (W/m²) per mg Chl / mg C
@@ -122,6 +132,8 @@ struct MixedQuotaAutotroph{FT, TR, S, SI}
         minimum_chlorophyll_ratio :: FT # mg Chl / mg C
         maximum_chlorophyll_ratio :: FT # mg Chl / mg C
                 excreted_fraction :: FT
+            linear_mortality_rate :: FT # 1/s
+                 aggregation_rate :: FT # 1/s / (mmol C/m³)
 end
 
 function MixedQuotaAutotroph(FT = Float64;
@@ -139,15 +151,49 @@ function MixedQuotaAutotroph(FT = Float64;
                              minimum_chlorophyll_ratio = 0.003,         # mg Chl / mg C (chlcmin)
                              maximum_chlorophyll_ratio = 0.033,         # mg Chl / mg C (chlcnm)
                              excreted_fraction = 0.05,                  # (excretn)
-                             silicification = nothing)
+                             silicification = nothing,
+                             linear_mortality_rate = 0.01 / day,        # 1/s (mpratn)
+                             aggregation_rate = 0.01 / day,             # 1/s / (mmol C/m³) (wchln)
+                             linear_mortality_class = :POC,             # (p4zmort.F90:112)
+                             aggregation_class = :POC,                  # (p4zmort.F90:112)
+                             calcification = CalcifyingFraction(FT))
 
     parameters = (maximum_growth_rate, initial_light_slope, reference_photosynthesis_rate, nitrogen_half_saturation,
                   phosphate_half_saturation, iron_half_saturation, size_threshold, maximum_size, optimal_iron_quota,
-                  maximum_iron_quota, minimum_chlorophyll_ratio, maximum_chlorophyll_ratio, excreted_fraction)
+                  maximum_iron_quota, minimum_chlorophyll_ratio, maximum_chlorophyll_ratio, excreted_fraction,
+                  linear_mortality_rate, aggregation_rate)
 
-    return MixedQuotaAutotroph(nothing, nothing, silicification, map(x -> convert(FT, x), light_absorption),
-                               map(x -> convert(FT, x), parameters)...)
+    return MixedQuotaAutotroph(nothing, nothing, silicification, calcification, Val(linear_mortality_class), Val(aggregation_class),
+                               map(x -> convert(FT, x), light_absorption), map(x -> convert(FT, x), parameters)...)
 end
+
+"""
+    CalcifyingFraction([FT = Float64;] kwargs...)
+
+The fraction of the losses of a [`MixedQuotaAutotroph`](@ref) which forms calcium carbonate, after the calcifying
+share of the nanophytoplankton of NEMO 4.2's PISCES (`p4zlim.F90:238-254`): `mean_ratio` times the smallest of the
+nitrogen limitation of the phytoplankton and the phosphate and iron limitations with the half saturations
+`phosphate_half_saturation` and `iron_half_saturation`, times factors which rise with the temperature, peak at
+moderate light, peak around 10 °C, and fall in mixed layers deeper than 50 m, kept between 0.02 and 0.8. The carbon
+of the calcium carbonate is taken from the dissolved inorganic carbon.
+
+Keyword Arguments
+=================
+
+- `mean_ratio`: mol CaCO₃ / mol C (`caco3r`)
+- `phosphate_half_saturation`: mmol P/m³ (`concnnh4` in carbon units)
+- `iron_half_saturation`: mmol Fe/m³ (p4zlim.F90:241)
+"""
+struct CalcifyingFraction{FT}
+                   mean_ratio :: FT # mol CaCO₃ / mol C
+    phosphate_half_saturation :: FT # mmol P/m³
+         iron_half_saturation :: FT # mmol Fe/m³
+end
+
+CalcifyingFraction(FT = Float64; mean_ratio = 0.12,      # mol CaCO₃ / mol C (caco3r)
+                                 phosphate_half_saturation = 1 / 117, # mmol P/m³ (concnnh4)
+                                 iron_half_saturation = 6e-5) =       # mmol Fe/m³ (p4zlim.F90:241)
+    CalcifyingFraction(convert(FT, mean_ratio), convert(FT, phosphate_half_saturation), convert(FT, iron_half_saturation))
 
 """
     pisces_nanophytoplankton([FT = Float64;] kwargs...)
@@ -169,9 +215,14 @@ pisces_diatoms(FT = Float64;
                maximum_size = 4,                        # (xsizerd)
                maximum_chlorophyll_ratio = 0.05,        # mg Chl / mg C (chlcdm)
                silicification = Silicification(FT),
+               aggregation_rate = 0.03 / day,   # 1/s / (mmol C/m³) (wchld)
+               linear_mortality_rate = 0.01 / day,      # 1/s (mpratd)
+               aggregation_class = :GOC,                # (p4zmort.F90:188)
+               calcification = nothing,
                kwargs...) =
     MixedQuotaAutotroph(FT; light_absorption, nitrogen_half_saturation, phosphate_half_saturation, iron_half_saturation,
-                            maximum_size, maximum_chlorophyll_ratio, silicification, kwargs...)
+                            maximum_size, maximum_chlorophyll_ratio, silicification, aggregation_rate,
+                            linear_mortality_rate, aggregation_class, calcification, kwargs...)
 
 Adapt.@adapt_structure MixedQuotaAutotroph
 
@@ -192,6 +243,12 @@ Each time the model's state is updated the mean cell size of each phytoplankton 
 previous state, and the size for the next update is computed from the current state; the silicate half saturation of
 each silicifier is updated (see [`Silicification`](@ref)).
 
+The phytoplankton lose their carbon to mortality and aggregation into the particulate classes of the detritus named by
+their `linear_mortality_class` and `aggregation_class`, their iron into the particulate iron of the same classes
+(through `particulate_iron_production` with the class), and their silicon to biogenic silica (`solid_silicon_waste`),
+which a [`DissolvedParticulate`](@ref) detritus carries (its `particulate_iron` and `biogenic_silica`), and their
+chlorophyll; the calcifying fraction of the losses forms calcium carbonate from the dissolved inorganic carbon.
+
 The defaults are NEMO 4.2's nanophytoplankton `nano` and diatoms `diat`.
 
 Keyword Arguments
@@ -205,13 +262,18 @@ Keyword Arguments
 - `sea_ice_concentration`: `nothing`, or the fraction of the area covered by sea ice, a number or a field (on
   `Center, Center, Nothing`); the carbon fixation and iron uptake are multiplied by one less it
 - `latitude`: `nothing` for the grid's latitude, or a latitude (°N)
+- `shear`: which the aggregation is proportional to, a number, a field, or a function called as
+  `γ(i, j, k, grid, bgc, fields, auxiliary_fields)`
+- `mortality_half_saturation`: of the linear mortality (mmol C/m³; `xkmort`)
+- `mortality_threshold`: the carbon of each phytoplankton which does not die (mmol C/m³)
 - `concentration_regularisation`: added to concentrations which divide (mmol/m³)
 - `regularisation`: added to rates (1/s), depths (m), day fractions and limitations which divide
 """
-struct PISCESPlankton{FT, P, IF, L}
+struct PISCESPlankton{FT, P, IF, L, G}
                    phytoplankton :: P
            sea_ice_concentration :: IF
                         latitude :: L
+                           shear :: G
                   nitrogen_ratio :: FT # mol N / mol C
                 phosphorus_ratio :: FT # mol P / mol C
          temperature_sensitivity :: FT # 1/°C
@@ -219,12 +281,17 @@ struct PISCESPlankton{FT, P, IF, L}
             free_iron_preference :: FT
     concentration_regularisation :: FT # mmol/m³
                   regularisation :: FT
+       mortality_half_saturation :: FT # mmol C/m³
+             mortality_threshold :: FT # mmol C/m³
 end
 
 function PISCESPlankton(grid::AbstractGrid{FT};
                         phytoplankton = (nano = pisces_nanophytoplankton(FT), diat = pisces_diatoms(FT)),
                         sea_ice_concentration = nothing,
                         latitude = nothing,                             # °N
+                        shear = 1,
+                        mortality_half_saturation = 0.1,                # mmol C/m³ (xkmort)
+                        mortality_threshold = 1e-3,                     # mmol C/m³ (p4zmort.F90:78)
                         nitrogen_ratio = 16 / 117,                      # mol N / mol C (rno3)
                         phosphorus_ratio = 1 / 117,                     # mol P / mol C (po4r)
                         temperature_sensitivity = 0.0631,               # 1/°C (p4zint.F90:48)
@@ -236,9 +303,9 @@ function PISCESPlankton(grid::AbstractGrid{FT};
     phytoplankton = NamedTuple{keys(phytoplankton)}(map((a, name) -> named(a, name, grid), values(phytoplankton), keys(phytoplankton)))
 
     parameters = (nitrogen_ratio, phosphorus_ratio, temperature_sensitivity, light_threshold, free_iron_preference,
-                  concentration_regularisation, regularisation)
+                  concentration_regularisation, regularisation, mortality_half_saturation, mortality_threshold)
 
-    return PISCESPlankton(phytoplankton, sea_ice_concentration, convert(Union{Nothing, FT}, latitude),
+    return PISCESPlankton(phytoplankton, sea_ice_concentration, convert(Union{Nothing, FT}, latitude), convert_parameter(FT, shear),
                           map(x -> convert(FT, x), parameters)...)
 end
 
@@ -268,9 +335,13 @@ required_biogeochemical_auxiliary_fields(::PISCESPlankton) =
 @inline component_tendency(i, j, k, grid, p::PISCESPlankton, val_name::Val, bgc::NPD{FT}, clock, fields, auxiliary_fields) where FT =
     community_tendency(i, j, k, grid, members(p), val_name, p, bgc, fields, auxiliary_fields, zero(FT))
 
-# the production less the excretion; the mortality and grazing are not yet resolved
-@inline member_tendency(i, j, k, grid, a::MixedQuotaAutotroph, ::Val{element}, p, bgc, fields, auxiliary_fields) where element =
-    getproperty(growth(i, j, k, grid, a, bgc, fields, auxiliary_fields), element)
+# the production less the excretion and the losses to mortality at the element's quota; grazing is not yet resolved
+@inline member_tendency(i, j, k, grid, a::MixedQuotaAutotroph, val_element::Val{element}, p, bgc, fields, auxiliary_fields) where element =
+    getproperty(growth(i, j, k, grid, a, bgc, fields, auxiliary_fields), element) -
+    quota(biomass(i, j, k, a, fields), val_element, p.concentration_regularisation) * losses(i, j, k, grid, a, bgc, fields, auxiliary_fields).total
+
+@inline quota(B, ::Val{:C}, ε) = 1
+@inline quota(B, ::Val{element}, ε) where element = getproperty(B, element) / (B.C + ε)
 
 #####
 ##### What the other components provide
@@ -420,6 +491,50 @@ end
 end
 
 #####
+##### Losses
+#####
+
+@inline calcification(i, j, k, grid, ::Nothing, L, fields, ε₀) = 0
+
+# p4zlim.F90:238-254
+@inline function calcification(i, j, k, grid, c::CalcifyingFraction, L, fields, ε₀)
+    light = band_light(i, j, k, fields)
+
+    @inbounds begin
+        PO₄ = fields.PO₄[i, j, k]
+        Fe = fields.Fe[i, j, k]
+        T = fields.T[i, j, k]
+    end
+
+    return calcifying_fraction(L.nitrate + L.ammonium, PO₄, c.phosphate_half_saturation, Fe, c.iron_half_saturation, T,
+                               light[1] + light[2] + light[3], mixed_layer_depth(i, j, fields), c.mean_ratio, ε₀)
+end
+
+# p4zmort.F90:76-117,155-194: the carbon lost to aggregation and to linear mortality, and the calcium carbonate formed
+# with the losses
+@inline function losses(i, j, k, grid, a::MixedQuotaAutotroph, bgc, fields, auxiliary_fields)
+    p = bgc.plankton
+    C = biomass(i, j, k, a, fields).C
+    L = limitation(i, j, k, grid, a, bgc, fields, auxiliary_fields)
+    γ = local_value(p.shear, i, j, k, grid, bgc, fields, auxiliary_fields)
+
+    m = phytoplankton_mortality(C, L.total, γ, a.aggregation_rate, a.linear_mortality_rate,
+                                p.mortality_half_saturation, p.mortality_threshold)
+
+    total = m.aggregation + m.linear
+
+    return (; m.aggregation, m.linear, total, calcium_carbonate = calcification(i, j, k, grid, a.calcification, L, fields, p.regularisation) * total)
+end
+
+# the carbon of the losses of `a` which goes to the detritus class `name`
+@inline function class_losses(i, j, k, grid, a::MixedQuotaAutotroph, ::Val{name}, bgc, fields, auxiliary_fields) where name
+    lost = losses(i, j, k, grid, a, bgc, fields, auxiliary_fields)
+
+    return ifelse(a.linear_mortality_class isa Val{name}, lost.linear, zero(lost.linear)) +
+           ifelse(a.aggregation_class isa Val{name}, lost.aggregation, zero(lost.aggregation))
+end
+
+#####
 ##### The cell size and silicate half saturation
 #####
 
@@ -519,8 +634,45 @@ end
 @inline dissolved_waste(i, j, k, grid, p::PISCESPlankton, bgc, fields, auxiliary_fields) =
     total_growth(i, j, k, grid, p, bgc, fields, auxiliary_fields).excreted
 
-@inline solid_waste(i, j, k, grid, ::PISCESPlankton, ::NPD{FT}, fields, auxiliary_fields) where FT = zero(FT)
 @inline inorganic_waste(i, j, k, grid, ::PISCESPlankton, ::NPD{FT}, fields, auxiliary_fields) where FT = zero(FT)
+
+@inline summed_over_members(f, p::PISCESPlankton) = sum(map(f, members(p)))
+
+@inline solid_waste(i, j, k, grid, p::PISCESPlankton, bgc, fields, auxiliary_fields) =
+    summed_over_members(a -> losses(i, j, k, grid, a, bgc, fields, auxiliary_fields).total, p)
+
+@inline particulate_class_production(i, j, k, grid, p::PISCESPlankton, class::Val, fraction, bgc, fields, auxiliary_fields) =
+    summed_over_members(a -> class_losses(i, j, k, grid, a, class, bgc, fields, auxiliary_fields), p) -
+    hard_organic_production(i, j, k, grid, bgc.inorganic_carbon, bgc, fields, auxiliary_fields) * fraction
+
+# the iron lost with the carbon, at the iron quota, to the particles of each detritus class and to them all
+@inline particulate_iron_production(i, j, k, grid, p::PISCESPlankton, class::Val, bgc::NPD, fields, auxiliary_fields) =
+    summed_over_members(p) do a
+        quota(biomass(i, j, k, a, fields), Val(:Fe), p.concentration_regularisation) *
+        class_losses(i, j, k, grid, a, class, bgc, fields, auxiliary_fields)
+    end
+
+@inline particulate_iron_production(i, j, k, grid, p::PISCESPlankton, bgc::NPD, fields, auxiliary_fields) =
+    summed_over_members(p) do a
+        quota(biomass(i, j, k, a, fields), Val(:Fe), p.concentration_regularisation) *
+        losses(i, j, k, grid, a, bgc, fields, auxiliary_fields).total
+    end
+
+# the silicon of the silicifiers' losses, which becomes biogenic silica
+@inline solid_silicon_waste(i, j, k, grid, p::PISCESPlankton, bgc, fields, auxiliary_fields) =
+    summed_over_members(p) do a
+        quota(biomass(i, j, k, a, fields), Val(:Si), p.concentration_regularisation) *
+        losses(i, j, k, grid, a, bgc, fields, auxiliary_fields).total
+    end
+
+# the calcium carbonate formed with the losses sinks with them, and none is dissolved
+@inline biological_calcium_carbonate_precipitation(i, j, k, grid, p::PISCESPlankton, bgc, fields, auxiliary_fields) =
+    summed_over_members(a -> losses(i, j, k, grid, a, bgc, fields, auxiliary_fields).calcium_carbonate, p)
+
+@inline particulate_calcium_carbonate_production(i, j, k, grid, p::PISCESPlankton, bgc, fields, auxiliary_fields) =
+    biological_calcium_carbonate_precipitation(i, j, k, grid, p, bgc, fields, auxiliary_fields)
+
+@inline biological_calcium_carbonate_dissolution(i, j, k, grid, ::PISCESPlankton, ::NPD{FT}, fields, auxiliary_fields) where FT = zero(FT)
 
 @inline total_chlorophyll(i, j, k, grid, p::PISCESPlankton, fields) = sum(map(a -> biomass(i, j, k, a, fields).Chl, members(p)))
 
