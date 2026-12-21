@@ -72,7 +72,9 @@ function NutrientsPlanktonDetritus(grid::AbstractGrid{FT};
     NutrientsModels.validate_iron_scavenging(nutrients.iron, detritus, inorganic_carbon)
     validate_particulate_iron_sinking(nutrients.iron, plankton)
     validate_scavenged_iron_sinking(nutrients.iron, detritus)
-    validate_followed_iron_class(nutrients.iron, detritus)
+    validate_followed_classes(component_sinking(nutrients.iron), component_sinking(detritus))
+    validate_followed_classes(component_sinking(detritus), component_sinking(detritus))
+    validate_followed_classes(component_sinking(inorganic_carbon), component_sinking(inorganic_carbon))
     validate_rain_ratio(plankton, inorganic_carbon)
     validate_interface_light(detritus, light_attenuation)
     validate_multi_element_detritus(detritus, nutrients, inorganic_carbon, oxygen, sediment)
@@ -119,14 +121,18 @@ validate_scavenged_iron_sinking(iron, detritus) = nothing
 validate_scavenged_iron_sinking(::SimpleIron{<:Any, <:ParticleScavenging, Nothing}, ::MultiElementRefractoryDissolvedParticulate) =
     throw(ArgumentError("`ParticleScavenging` with a `MultiElementRefractoryDissolvedParticulate` needs `SimpleIron` to have a `sinking` for the particulate iron (class `PFe`)"))
 
-# a `ProportionalRemineralisation` particulate iron follows a class of the detritus
-validate_followed_iron_class(iron, detritus) = nothing
+# a `ProportionalRemineralisation` class follows a class of the sinking it reads (`followed_sinking`), which stores its flux
+component_sinking(component) = hasproperty(component, :sinking) ? component.sinking : nothing
 
-function validate_followed_iron_class(iron::SimpleIron{<:Any, <:Any, <:ImplicitSinking}, detritus)
-    followed = followed_class(dissolution_length(iron.sinking, :PFe))
+validate_followed_classes(sinking, followed_sinking) = nothing
 
-    isnothing(followed) || (stores_sinking_flux(detritus) && followed in keys(detritus.sinking.flux)) ||
-        throw(ArgumentError("The particulate iron remineralises with the class `$followed`, which the $(summary(detritus)) must sink implicitly and store the flux of"))
+function validate_followed_classes(sinking::ImplicitSinking{<:NamedTuple}, followed_sinking)
+    for (name, rule) in pairs(sinking.dissolution_length)
+        followed = followed_class(rule)
+
+        isnothing(followed) || (followed_sinking isa ImplicitSinking && !isnothing(followed_sinking.flux) && followed in keys(followed_sinking.flux)) ||
+            throw(ArgumentError("The class `$name` remineralises with `$followed`, which must be a class of an `ImplicitSinking` which stores its flux"))
+    end
 
     return nothing
 end

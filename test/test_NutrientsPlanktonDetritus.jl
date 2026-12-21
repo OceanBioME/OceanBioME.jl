@@ -1690,6 +1690,26 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels: nutrient_uptake
         @test_throws ArgumentError NutrientsPlanktonDetritus(grid; nutrients = Nutrients(; iron), detritus = Detritus(grid))
     end
 
+    @testset "A class followed by any component's sinking is one whose flux is stored" begin
+        grid = RectilinearGrid(architecture; size = (1, 1, Nz), extent = (1, 1, Nz * Δz))
+
+        build(; particulate_iron = marbl_particulate_iron, detritus_lengths = NamedTuple(), calcium_carbonate_lengths = (soft_CaCO₃ = 500, hard_CaCO₃ = 40000)) =
+            NutrientsPlanktonDetritus(grid;
+                                      nutrients = Nutrients(; nitrogen = OceanBioME.N, phosphate = OceanBioME.PO₄, silicate = OceanBioME.Si,
+                                                              iron = SimpleIron(; scavenging = ParticleScavenging(), ligand_stability = 1e8,
+                                                                                  sinking = ImplicitSinking(grid, (; PFe = particulate_iron)))),
+                                      plankton = SiliceousPlankton(),
+                                      detritus = MultiElementRefractoryDissolvedParticulate(grid; implicit_sinking = true, dissolution_length = detritus_lengths),
+                                      inorganic_carbon = ImplicitCalciumCarbonate(grid; store_flux = true, dissolution_lengths = calcium_carbonate_lengths),
+                                      light_attenuation = interface_light(grid))
+
+        @test build() isa OceanBioME.DiscreteBiogeochemistry
+
+        @test_throws "`PFe` remineralises with `POCC`" build(particulate_iron = ProportionalRemineralisation(:POCC))
+        @test_throws "`POP` remineralises with `POCC`" build(detritus_lengths = (; POP = ProportionalRemineralisation(:POCC)))
+        @test_throws "`hard_CaCO₃` remineralises with `soft`" build(calcium_carbonate_lengths = (soft_CaCO₃ = 500, hard_CaCO₃ = ProportionalRemineralisation(:soft)))
+    end
+
     @testset "Particulate iron remineralises with the particulate organic carbon" begin
         # the plankton here have a fixed Fe:C, so the particulate iron is the scavenged iron alone and has no reference ratio
         particulate_iron = ProportionalRemineralisation(:POC; desorption_rate = 1e-4, reference_ratio = 0)
