@@ -61,6 +61,9 @@ function denitrification_demand end
 @inline available_nitrate(NO₃, ::Nothing) = NO₃
 @inline available_nitrate(NO₃, residual) = NO₃ - residual
 
+# the carbon of the zooplankton (mmol C m⁻³)
+@inline zooplankton_carbon(i, j, k, grid, plankton, bgc, fields, auxiliary_fields) = zero(grid)
+
 # the fraction of the remineralisation which takes no O₂
 @inline anoxic_fraction(i, j, k, grid, oxygen, bgc, fields, auxiliary_fields) = 0
 
