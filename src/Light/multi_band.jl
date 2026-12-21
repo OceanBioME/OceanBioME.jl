@@ -149,23 +149,26 @@ end
     ntuple(n->Symbol(Char('\xe2\x82\x80'+digits[n])), Val(N))
 
 @kernel function update_MultiBandPhotosyntheticallyActiveRadiation!(grid, clock, field, kʷ, e, χ,
-                                                                    _surface_PAR, surface_PAR_division, Chl) 
+                                                                    _surface_PAR, surface_PAR_division, Chl)
     i, j = @index(Global, NTuple)
 
-    surface_PAR = getbc(_surface_PAR, i, j, grid, clock, field)
+    PAR = getbc(_surface_PAR, i, j, grid, clock, field) * surface_PAR_division
 
-    k = grid.Nz
-    if !immersed_cell(i, j, k, grid)
-        zᶜ = znode(i, j, k, grid, Center(), Center(), Center())
-        @inbounds field[i, j, k] = surface_PAR * surface_PAR_division * exp(zᶜ * (kʷ + χ * Chl[i, j, k] ^ e))
-    end
+    # optical depth of the cell above, zero at the surface
+    τ⁺ = zero(PAR)
 
-    # the rest of the points, stopping at the seafloor
-    for k in grid.Nz-1:-1:1
+    # stopping at the seafloor
+    for k in grid.Nz:-1:1
         immersed_cell(i, j, k, grid) && break
 
-        Δz = znode(i, j, k, grid, Center(), Center(), Center()) - znode(i, j, k + 1, grid, Center(), Center(), Center())
-        @inbounds field[i, j, k] = @inbounds field[i, j, k + 1] * exp(Δz * (kʷ + χ * Chl[i, j, k] ^ e))
+        τ = (kʷ + χ * @inbounds(Chl[i, j, k]) ^ e) * Δzᵃᵃᶜ(i, j, k, grid)
+
+        # from the centre of the cell above (or the surface) through half of each cell
+        PAR *= exp(-(τ⁺ + τ) / 2)
+
+        @inbounds field[i, j, k] = PAR
+
+        τ⁺ = τ
     end
 end
 

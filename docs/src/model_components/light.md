@@ -17,6 +17,14 @@ where ``Chl`` is the concentration of chlorophyll, ``k^w(i)`` is the band specif
 
 The water concentration of chlorophyll is returned by a function `chlorophyll` with arguments `biogeochemistry` and `model`. For the `LOBSTER` model this returns a constant ratio of the phytoplankton concentration, but may be different for other models.
 
+The ``PAR`` of each band is its value at the centre of each cell, found with the attenuation coefficient ``K^i`` constant within each cell, so that the light at the centre of cell ``k`` is that at the centre of the cell above attenuated through the lower half of that cell and the upper half of cell ``k``:
+
+```math
+PAR^i_k = PAR^i_{k+1} \exp\left(-\frac{K^i_{k+1}\Delta z_{k+1} + K^i_k\Delta z_k}{2}\right),
+```
+
+with ``K^i_{N_z + 1} = 0`` and ``PAR^i_{N_z+1}`` the surface value of the band.
+
 ## The two band model
 Light attenuation is calculated by integrating attenuation (from the surface). The ``PAR`` is considered as two components attenuated at different rates. At depth $z$ the total $PAR$ is given by:
 
