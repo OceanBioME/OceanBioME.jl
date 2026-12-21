@@ -9,7 +9,8 @@ export TwoBandPhotosyntheticallyActiveRadiation,
        PrescribedAttenuationPAR,
        PARFromShortwave,
        SingleBandPhotosyntheticallyActiveRadiation,
-       SubcolumnPAR
+       SubcolumnPAR,
+       TabulatedChlorophyllAttenuation
 
 using Adapt
 

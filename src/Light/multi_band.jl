@@ -2,6 +2,7 @@ using Oceananigans.Fields: Field
 using Oceananigans.Utils: SumOfArrays
 
 include("morel_coefficients.jl")
+include("tabulated_chlorophyll_attenuation.jl")
 
 struct ScaledSurfaceFunction{SF, SC} <: Function
     surface_function :: SF
@@ -11,56 +12,92 @@ end
 @inline (ssf::ScaledSurfaceFunction)(X...) = ssf.surface_function(X...) * ssf.scale_factor
 
 """
-    MultiBandPhotosyntheticallyActiveRadiation{F, FN, K, E, C, SPAR, SPARD}
+    MultiBandPhotosyntheticallyActiveRadiation{T, F, FN, A, SPAR, SPARD}
 
 Light attenuation model with multiple wave length bands where each band (i) is attenuated like:
 
-    ∂PARᵢ(z)/∂z = PARᵢ(kʷ(i) + χ(i)Chl(z)ᵉ⁽ⁱ⁾) 
+    ∂PARᵢ(z)/∂z = Kᵢ(Chl) PARᵢ
 
-Where kʷ(i) is the band specific water attenuation coefficient, e(i) the chlorophyll exponent,
-and χ(i) the chlorophyll attenuation coefficient.
+where the attenuation coefficient `Kᵢ` of band `i` depends on the chlorophyll concentration `Chl`.
 
 When the fields are called with `biogeochemical_auxiliary_fields` an additional field named `PAR`
 is also returned which is a sum of the bands.
 """
-struct MultiBandPhotosyntheticallyActiveRadiation{T, F, FN, K, E, C, SPAR, SPARD} <: AbstractPhotosyntheticallyActiveRadiation{SPAR}
-                                total :: T
-                               fields :: F
-                          field_names :: FN
+struct MultiBandPhotosyntheticallyActiveRadiation{T, F, FN, A, SPAR, SPARD} <: AbstractPhotosyntheticallyActiveRadiation{SPAR}
+                   total :: T
+                  fields :: F
+             field_names :: FN
 
-        water_attenuation_coefficient :: K
-                 chlorophyll_exponent :: E
-  chlorophyll_attenuation_coefficient :: C
+             attenuation :: A
 
-                          surface_PAR :: SPAR
-                 surface_PAR_division :: SPARD
+             surface_PAR :: SPAR
+    surface_PAR_division :: SPARD
+end
+
+# Kᵢ = kʷ(i) + χ(i) Chl^e(i), with one coefficient of each per band
+struct PowerLawChlorophyllAttenuation{K, E, C}
+          water_attenuation_coefficient :: K
+                   chlorophyll_exponent :: E
+    chlorophyll_attenuation_coefficient :: C
+end
+
+@inline attenuation_coefficient(attenuation::PowerLawChlorophyllAttenuation, band, Chl) =
+    @inbounds attenuation.water_attenuation_coefficient[band] +
+              attenuation.chlorophyll_attenuation_coefficient[band] * Chl ^ attenuation.chlorophyll_exponent[band]
+
+number_of_bands(attenuation::PowerLawChlorophyllAttenuation) = length(attenuation.water_attenuation_coefficient)
+
+function band_averaged_power_law(FT, bands, base_bands, base_water_attenuation_coefficient,
+                                 base_chlorophyll_exponent, base_chlorophyll_attenuation_coefficient)
+
+    function band_mean(base_coefficient, band)
+        idx1 = findlast(base_bands .<= band[1])
+        idx2 = findlast(base_bands .<= band[2])
+
+        return convert(FT, numerical_mean(base_bands, base_coefficient, idx1, idx2))
+    end
+
+    kʷ = map(band -> band_mean(base_water_attenuation_coefficient, band), Tuple(bands))
+    e  = map(band -> band_mean(base_chlorophyll_exponent, band), Tuple(bands))
+    χ  = map(band -> band_mean(base_chlorophyll_attenuation_coefficient, band), Tuple(bands))
+
+    return PowerLawChlorophyllAttenuation(kʷ, e, χ)
 end
 
 """
-    MultiBandPhotosyntheticallyActiveRadiation(; grid::AbstractGrid{FT}, 
-                                                 bands = ((400, 500), (500, 600), (600, 700)), #nm
-                                                 base_bands = MOREL_λ,
-                                                 base_water_attenuation_coefficient = MOREL_kʷ,
-                                                 base_chlorophyll_exponent = MOREL_e,
-                                                 base_chlorophyll_attenuation_coefficient = MOREL_χ,
-                                                 field_names = [par_symbol(n, length(bands)) for n in 1:length(bands)],
-                                                 surface_PAR = default_surface_PAR)
+    MultiBandPhotosyntheticallyActiveRadiation(grid, surface_PAR;
+                                               bands = ((400, 500), (500, 600), (600, 700)), # nm
+                                               base_bands = MOREL_λ,
+                                               base_water_attenuation_coefficient = MOREL_kʷ,
+                                               base_chlorophyll_exponent = MOREL_e,
+                                               base_chlorophyll_attenuation_coefficient = MOREL_χ,
+                                               attenuation = (power law averaged over each of the `bands`),
+                                               field_names = (:PAR₁, :PAR₂, ...),
+                                               discrete_form = false,
+                                               parameters = nothing,
+                                               surface_PAR_division = (equal fractions))
 
-Returns a `MultiBandPhotosyntheticallyActiveRadiation` attenuation model of `surface_PAR` in divided 
-into `bands` by `surface_PAR_division`. 
+Returns a `MultiBandPhotosyntheticallyActiveRadiation` attenuation model of `surface_PAR` divided
+between bands by `surface_PAR_division`.
 
-The attenuation morel_coefficients are computed from `base_water_attenuation_coefficient`,
-`base_chlorophyll_exponent`, and `base_chlorophyll_attenuation_coefficient` which should be 
-arrays of the coefficients at `base_bands` wavelengths. 
+By default the attenuation coefficient of band `i` is `kʷ(i) + χ(i) Chl^e(i)`, where `kʷ(i)`, `χ(i)`,
+and `e(i)` are the means over the wavelengths of `bands[i]` of `base_water_attenuation_coefficient`,
+`base_chlorophyll_attenuation_coefficient`, and `base_chlorophyll_exponent`, which should be arrays of
+the coefficients at `base_bands` wavelengths. Alternatively the coefficients may be looked up from a
+table by giving a [`TabulatedChlorophyllAttenuation`](@ref) as the `attenuation`.
+
+The `PAR` of each band is its value at the cell centre, found by integrating the attenuation from the
+surface with the attenuation coefficient constant within each cell.
 
 The returned `field_names` default to `PAR₁`, `PAR₂`, etc., but may be specified by the user instead.
 
 Keyword Arguments
 ==================
 
-- `grid`: grid for building the model on
 - `bands`, `base_bands`, `base_water_attenuation_coefficient`, `base_chlorophyll_exponent`,
-  `base_chlorophyll_attenuation_coefficient`: wavelength bands and attenuation coefficients
+  `base_chlorophyll_attenuation_coefficient`: wavelength bands (nm) and attenuation coefficients
+  from which the default `attenuation` is built
+- `attenuation`: the attenuation coefficient of each band as a function of chlorophyll
 - `field_names`: names of the auxiliary PAR band fields
 - `surface_PAR_division`: fraction of surface PAR assigned to each band
 - `surface_PAR`: the photosynthetically available radiation at the surface, by default,
@@ -79,6 +116,19 @@ where `i`, and `j` are indices that vary along the boundary. If `discrete_form =
 condition(i, j, grid, clock, fields, parameters)
 ```
 
+Example
+=======
+
+PISCES's blue, green and red bands, as in NEMO 4.2:
+
+```jldoctest
+julia> using OceanBioME, Oceananigans
+
+julia> grid = RectilinearGrid(size = (1, 1, 10), extent = (1, 1, 100));
+
+julia> MultiBandPhotosyntheticallyActiveRadiation(grid, 100; attenuation = TabulatedChlorophyllAttenuation())
+Multi band light attenuation model with 3 bands (:PAR₁, :PAR₂, :PAR₃)
+```
 """
 function MultiBandPhotosyntheticallyActiveRadiation(grid::AbstractGrid{FT}, surface_PAR;
                                                     bands = ((400, 500), (500, 600), (600, 700)), #nm
@@ -86,24 +136,14 @@ function MultiBandPhotosyntheticallyActiveRadiation(grid::AbstractGrid{FT}, surf
                                                     base_water_attenuation_coefficient = MOREL_kʷ,
                                                     base_chlorophyll_exponent = MOREL_e,
                                                     base_chlorophyll_attenuation_coefficient = MOREL_χ,
-                                                    field_names = ntuple(n->par_symbol(n), Val(length(bands))),
+                                                    attenuation = band_averaged_power_law(FT, bands, base_bands,
+                                                                                          base_water_attenuation_coefficient,
+                                                                                          base_chlorophyll_exponent,
+                                                                                          base_chlorophyll_attenuation_coefficient),
+                                                    field_names = ntuple(n->par_symbol(n), Val(number_of_bands(attenuation))),
                                                     discrete_form = false,
                                                     parameters = nothing,
-                                                    surface_PAR_division = fill(1 / length(bands), length(bands)),) where FT
-    Nbands = length(bands)
-
-    kʷ = zeros(eltype(grid), Nbands)
-    e  = zeros(eltype(grid), Nbands)
-    χ  = zeros(eltype(grid), Nbands)
-
-    for (n, band) in enumerate(bands)
-        idx1 = findlast(base_bands .<= band[1])
-        idx2 = findlast(base_bands .<= band[2])
-
-        kʷ[n] = numerical_mean(base_bands, base_water_attenuation_coefficient, idx1, idx2)
-         e[n] = numerical_mean(base_bands, base_chlorophyll_exponent, idx1, idx2)
-         χ[n] = numerical_mean(base_bands, base_chlorophyll_attenuation_coefficient, idx1, idx2)
-    end
+                                                    surface_PAR_division = fill(1 / number_of_bands(attenuation), number_of_bands(attenuation)),) where FT
 
     sum(surface_PAR_division) == 1 || throw(ArgumentError("surface_PAR_division does not sum to 1"))
     
@@ -129,10 +169,8 @@ function MultiBandPhotosyntheticallyActiveRadiation(grid::AbstractGrid{FT}, surf
 
     return MultiBandPhotosyntheticallyActiveRadiation(total_PAR,
                                                       fields, 
-                                                      tuple(field_names...), 
-                                                      convert.(FT, kʷ), 
-                                                      convert.(FT, e), 
-                                                      convert.(FT, χ), 
+                                                      tuple(field_names...),
+                                                      attenuation,
                                                       surface_PAR, 
                                                       surface_PAR_division)
 end
@@ -148,7 +186,7 @@ end
 @inline number_subscript(digits::NTuple{N}) where N =
     ntuple(n->Symbol(Char('\xe2\x82\x80'+digits[n])), Val(N))
 
-@kernel function update_MultiBandPhotosyntheticallyActiveRadiation!(grid, clock, field, kʷ, e, χ,
+@kernel function update_MultiBandPhotosyntheticallyActiveRadiation!(grid, clock, field, attenuation, band,
                                                                     _surface_PAR, surface_PAR_division, Chl)
     i, j = @index(Global, NTuple)
 
@@ -161,7 +199,7 @@ end
     for k in grid.Nz:-1:1
         immersed_cell(i, j, k, grid) && break
 
-        τ = (kʷ + χ * @inbounds(Chl[i, j, k]) ^ e) * Δzᵃᵃᶜ(i, j, k, grid)
+        τ = attenuation_coefficient(attenuation, band, @inbounds Chl[i, j, k]) * Δzᵃᵃᶜ(i, j, k, grid)
 
         # from the centre of the cell above (or the surface) through half of each cell
         PAR *= exp(-(τ⁺ + τ) / 2)
@@ -177,21 +215,16 @@ function update_biogeochemical_state!(model, PAR::MultiBandPhotosyntheticallyAct
 
     arch = architecture(grid)
 
-    @inbounds for (n, field) in enumerate(PAR.fields)
-        launch!(arch, grid, :xy, 
+    for (band, field) in enumerate(PAR.fields)
+        launch!(arch, grid, :xy,
                 update_MultiBandPhotosyntheticallyActiveRadiation!, grid, model.clock,
                 field,
-                PAR.water_attenuation_coefficient[n], 
-                PAR.chlorophyll_exponent[n], 
-                PAR.chlorophyll_attenuation_coefficient[n], 
-                PAR.surface_PAR, 
-                PAR.surface_PAR_division[n], 
+                PAR.attenuation,
+                band,
+                PAR.surface_PAR,
+                PAR.surface_PAR_division[band],
                 chlorophyll(model.biogeochemistry, model))
     end
-
-    #for field in PAR.fields
-    #    fill_halo_regions!(field, model.clock, fields(model))
-    #end
 end
 
 summary(par::MultiBandPhotosyntheticallyActiveRadiation) = 
@@ -209,8 +242,6 @@ biogeochemical_auxiliary_fields(par::MultiBandPhotosyntheticallyActiveRadiation)
 Adapt.adapt_structure(to, par::MultiBandPhotosyntheticallyActiveRadiation) = 
     MultiBandPhotosyntheticallyActiveRadiation(adapt(to, par.total),
                                                adapt(to, par.fields),
-                                               nothing,
-                                               nothing, 
                                                nothing,
                                                nothing,
                                                nothing,

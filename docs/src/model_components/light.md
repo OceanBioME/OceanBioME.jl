@@ -25,6 +25,30 @@ PAR^i_k = PAR^i_{k+1} \exp\left(-\frac{K^i_{k+1}\Delta z_{k+1} + K^i_k\Delta z_k
 
 with ``K^i_{N_z + 1} = 0`` and ``PAR^i_{N_z+1}`` the surface value of the band.
 
+### Tabulated attenuation
+
+Instead of the power law, the attenuation coefficient of each band can be looked up from a table of chlorophyll classes, by giving a `TabulatedChlorophyllAttenuation` as the `attenuation`. Its defaults are the blue, green and red table of NEMO 4.2 (`trc_oce_rgb` in `src/OCE/trc_oce.F90`) with PISCES's limits on the chlorophyll of 0.05 to 10 mg Chl / m³ (`p4z_opt` in `src/TOP/PISCES/P4Z/p4zopt.F90`), so that, with the surface ``PAR`` divided equally between the bands, the band fields are PISCES's `ze1`, `ze2`, and `ze3` and the total ``PAR`` is its `etot`:
+
+```@example multi_band
+using OceanBioME, Oceananigans
+
+grid = RectilinearGrid(size = (1, 1, 10), extent = (1, 1, 100))
+
+light_attenuation = MultiBandPhotosyntheticallyActiveRadiation(grid, 100; attenuation = TabulatedChlorophyllAttenuation())
+```
+
+The chlorophyll, limited to between `minimum_chlorophyll` and `maximum_chlorophyll`, falls in the class nearest to ``1 + n_d \log_{10}(Chl / Chl_1)``, where ``n_d`` is `classes_per_decade` and ``Chl_1`` is `first_class_chlorophyll`.
+
+| Symbol      | Variable name             | Units           |
+|-------------|---------------------------|-----------------|
+|             | `coefficients`            | 1 / m           |
+| ``Chl_1``   | `first_class_chlorophyll` | mg Chl / m³     |
+| ``n_d``     | `classes_per_decade`      | -               |
+|             | `minimum_chlorophyll`     | mg Chl / m³     |
+|             | `maximum_chlorophyll`     | mg Chl / m³     |
+
+In PISCES the surface ``PAR`` is a fraction of the shortwave radiation over the ice free part of the cell, ``f_{PAR} Q_{sw} / (1 - f_{ice})``, where ``f_{PAR}`` is 0.43 (`parlux`) or read from a file (`ln_varpar`).
+
 ## The two band model
 Light attenuation is calculated by integrating attenuation (from the surface). The ``PAR`` is considered as two components attenuated at different rates. At depth $z$ the total $PAR$ is given by:
 
