@@ -1,11 +1,15 @@
 import OceanBioME
-using OceanBioME: NutrientsPlanktonDetritus, Nutrients, NitrateAmmonia, DissolvedParticulate, PISCESPlankton
+using OceanBioME: NutrientsPlanktonDetritus, Nutrients, NitrateAmmonia, DissolvedParticulate, PISCESPlankton, ExplicitCalciumCarbonate
 using OceanBioME.Models.NutrientsPlanktonDetritusModels: nutrient_uptake, dissolved_waste
 using OceanBioME.Models.NutrientsPlanktonDetritusModels.InorganicCarbonModels: primary_production
-using OceanBioME.Models.NutrientsPlanktonDetritusModels.PlanktonModels: pisces_nanophytoplankton, pisces_diatoms, Silicification
+using OceanBioME.Models.NutrientsPlanktonDetritusModels.PlanktonModels: pisces_nanophytoplankton, pisces_diatoms, Silicification,
+                                                                       CalcifyingFraction, growth
 using Oceananigans.AbstractOperations: KernelFunctionOperation
 using Oceananigans.Units: day
 using NCDatasets: NCDataset
+
+# the iron of the small and large particles and the biogenic silica of the large particles which PISCES's detritus carries
+const pisces_particle_contents = (particulate_iron = (POC = :sPFe, GOC = :bPFe), biogenic_silica = (GOC = :PSi,))
 
 const pisces_phytoplankton_tracers = (nanoC = "PHY", nanoChl = "NCHL", nanoFe = "NFe", diatC = "PHY2", diatChl = "DCHL", diatFe = "DFe", diatSi = "DSi")
 
@@ -17,13 +21,16 @@ const pisces_production_terms = (nanoC = "T_prod_zprorcan", nanoChl = "T_prod_zp
     pisces_plankton(grid, case, column)
 
 NEMO's nanophytoplankton `nano` and diatoms `diat` with the parameters NEMO ran `case` with, in a `PISCESPlankton` at
-the latitude of `column`.
+the latitude of `column` with NEMO's shear `xdiss` there.
 """
 function pisces_plankton(grid, case, column)
     parameter(name) = pisces_namelist_parameter(case, name)
     concentration(name) = 1e6 * parameter(name) # mmol/m³ per mol/L
 
     shared = (reference_photosynthesis_rate = (1 + parameter("bresp")) / day, minimum_chlorophyll_ratio = parameter("chlcmin"))
+
+    # NEMO's aggregation rates are per µmol C/L, that is per mmol C/m³, per day (p4zmort.F90:85,165)
+    calcification = CalcifyingFraction(; mean_ratio = parameter("caco3r"), phosphate_half_saturation = concentration("concnnh4") / 117)
 
     nano = pisces_nanophytoplankton(; shared...,
                                       initial_light_slope = parameter("pislopen") / day,
@@ -35,7 +42,10 @@ function pisces_plankton(grid, case, column)
                                       optimal_iron_quota = parameter("qnfelim"),
                                       maximum_iron_quota = parameter("fecnm"),
                                       maximum_chlorophyll_ratio = parameter("chlcnm"),
-                                      excreted_fraction = parameter("excretn"))
+                                      excreted_fraction = parameter("excretn"),
+                                      linear_mortality_rate = parameter("mpratn") / day,
+                                      aggregation_rate = parameter("wchln") / day,
+                                      calcification)
 
     silicification = Silicification(; uptake_half_saturation = concentration("xksi1"),
                                       ratio_half_saturation = concentration("xksi2"),
@@ -51,9 +61,15 @@ function pisces_plankton(grid, case, column)
                             optimal_iron_quota = parameter("qdfelim"),
                             maximum_iron_quota = parameter("fecdm"),
                             maximum_chlorophyll_ratio = parameter("chlcdm"),
-                            excreted_fraction = parameter("excretd"))
+                            excreted_fraction = parameter("excretd"),
+                            linear_mortality_rate = parameter("mpratd") / day,
+                            aggregation_rate = parameter("wchld") / day)
 
-    return PISCESPlankton(grid; phytoplankton = (; nano, diat), latitude = pisces_variable(case, "gphit")[column])
+    shear = CenterField(grid)
+    set_from_reference!(shear, pisces_variable(case, "xdiss"), column)
+
+    return PISCESPlankton(grid; phytoplankton = (; nano, diat), latitude = pisces_variable(case, "gphit")[column], shear,
+                                mortality_half_saturation = concentration("xkmort"))
 end
 
 """
@@ -83,6 +99,13 @@ function pisces_mixed_layer_light(case, column)
     end
 end
 
+# the member and element of a phytoplankton tracer, e.g. `diat` and `:Si` for `diatSi`
+pisces_member_element(plankton, name) =
+    only((member, Val(element)) for member in values(plankton.phytoplankton) for (element, tracer) in pairs(member.tracers) if tracer == Val(name))
+
+@inline member_growth(i, j, k, grid, member, ::Val{element}, bgc, fields) where element =
+    getproperty(growth(i, j, k, grid, member, bgc, fields, fields), element)
+
 @inline uptake(i, j, k, grid, name, bgc, fields) = nutrient_uptake(i, j, k, grid, name, bgc.plankton, bgc, fields, fields)
 @inline gross_production(i, j, k, grid, bgc, fields) = primary_production(i, j, k, grid, bgc.plankton, bgc, fields, fields)
 @inline excretion(i, j, k, grid, bgc, fields) = dissolved_waste(i, j, k, grid, bgc.plankton, bgc, fields, fields)
@@ -97,6 +120,64 @@ end
     uptake(i, j, k, grid, Val(:NO₃), bgc, fields) - uptake(i, j, k, grid, Val(:NH₄), bgc, fields)
 
 """
+    pisces_phytoplankton_model(arch, case, column)
+
+A model of `column` of `case` with a `PISCESPlankton` with NEMO's nanophytoplankton and diatoms, the detritus classes
+`DOC`, `POC` and `GOC` and an `ExplicitCalciumCarbonate` given NEMO's calcite saturation, NEMO's state, and what other
+components will provide prescribed from the dump: the light bands and their means over the mixed layer, the mixed layer
+and euphotic depths, the day length, the complexed iron fraction, the shear, and the sizes and silicate half
+saturation NEMO carried into the step.
+"""
+function pisces_phytoplankton_model(arch, case, column)
+    grid = pisces_column_grid(arch, case, column)
+
+    centre(values, column = column) = (field = CenterField(grid); set_from_reference!(field, values, column); field)
+    surface(values) = (field = Field{Center, Center, Nothing}(grid); set!(field, values[column]); field)
+
+    mixed_layer_light = pisces_mixed_layer_light(case, column)
+
+    auxiliary_fields = (PAR₁ = centre(pisces_variable(case, "F_opt_ze1")),
+                        PAR₂ = centre(pisces_variable(case, "F_opt_ze2")),
+                        PAR₃ = centre(pisces_variable(case, "F_opt_ze3")),
+                        mixed_layer_mean_PAR₁ = centre(mixed_layer_light[1], 1),
+                        mixed_layer_mean_PAR₂ = centre(mixed_layer_light[2], 1),
+                        mixed_layer_mean_PAR₃ = centre(mixed_layer_light[3], 1),
+                        mixed_layer_depth = surface(pisces_variable(case, "hmld")),
+                        euphotic_depth = surface(pisces_variable(case, "heup_01")),
+                        day_length = surface(3600 .* pisces_variable(case, "M_strn")),
+                        complexed_iron_fraction = centre(pisces_variable(case, "M_plig")))
+
+    inorganic_carbon = ExplicitCalciumCarbonate(grid; prescribed_saturation = centre(pisces_variable(case, "F_lys_zomegaca")))
+
+    biogeochemistry = NutrientsPlanktonDetritus(grid; plankton = pisces_plankton(grid, case, column),
+                                                      nutrients = Nutrients(NitrateAmmonia(), OceanBioME.PO₄, OceanBioME.Fe, OceanBioME.Si),
+                                                      detritus = DissolvedParticulate(grid, :DOC, (:POC, :GOC); pisces_particle_contents...),
+                                                      inorganic_carbon)
+
+    model = NonhydrostaticModel(grid; biogeochemistry, auxiliary_fields, tracers = :T,
+                                      buoyancy = nothing, advection = nothing, closure = nothing)
+
+    nemo_names = merge((NO₃ = "NO3", NH₄ = "NH4", PO₄ = "PO4", Fe = "Fer", Si = "Si", DOC = "DOC", POC = "POC", GOC = "GOC",
+                        DIC = "DIC", Alk = "Alkalini", CaCO₃ = "CaCO3", sPFe = "SFe", bPFe = "BFe", PSi = "GSi"), pisces_phytoplankton_tracers)
+
+    set_from_pisces!(model.tracers, case, column, nemo_names)
+    set_from_reference!(model.tracers.T, pisces_variable(case, "T"), column)
+
+    plankton = model.biogeochemistry.underlying_biogeochemistry.plankton
+
+    for (member, size) in ((plankton.phytoplankton.nano, "sizen_in"), (plankton.phytoplankton.diat, "sized_in"))
+        set_from_reference!(member.size.current, pisces_variable(case, size), column)
+        set_from_reference!(member.size.next, pisces_variable(case, size), column)
+    end
+
+    set!(plankton.phytoplankton.diat.silicification.half_saturation, 1e6 * pisces_variable(case, "xksi_in")[column])
+
+    update_state!(model)
+
+    return model
+end
+
+"""
     phytoplankton_growth_regression(arch, case; tolerance = 1e-11)
 
 Compare the production of each tracer of a `PISCESPlankton` with NEMO's nanophytoplankton and diatoms, and what it
@@ -109,8 +190,6 @@ and relative differences.
 """
 function phytoplankton_growth_regression(arch, case; tolerance = 1e-11)
     gphit = pisces_variable(case, "gphit")
-    nemo_names = merge((NO₃ = "NO3", NH₄ = "NH4", PO₄ = "PO4", Fe = "Fer", Si = "Si"), pisces_phytoplankton_tracers)
-
     interface = (NO₃ = ((i, j, k, grid, bgc, fields) -> -uptake(i, j, k, grid, Val(:NO₃), bgc, fields), "NO3", "T_prod"),
                  NH₄ = ((i, j, k, grid, bgc, fields) -> -uptake(i, j, k, grid, Val(:NH₄), bgc, fields), "NH4", "T_prod"),
                  PO₄ = ((i, j, k, grid, bgc, fields) -> -uptake(i, j, k, grid, Val(:PO₄), bgc, fields), "PO4", "T_prod"),
@@ -131,52 +210,20 @@ function phytoplankton_growth_regression(arch, case; tolerance = 1e-11)
                                      reference_difference(field, values, column; threshold = 1e-9 * maximum(abs, values[:, column])))
 
     for column in eachindex(gphit)
-        grid = pisces_column_grid(arch, case, column)
-
-        centre(values, column = column) = (field = CenterField(grid); set_from_reference!(field, values, column); field)
-        surface(values) = (field = Field{Center, Center, Nothing}(grid); set!(field, values[column]); field)
-
-        mixed_layer_light = pisces_mixed_layer_light(case, column)
-
-        auxiliary_fields = (PAR₁ = centre(pisces_variable(case, "F_opt_ze1")),
-                            PAR₂ = centre(pisces_variable(case, "F_opt_ze2")),
-                            PAR₃ = centre(pisces_variable(case, "F_opt_ze3")),
-                            mixed_layer_mean_PAR₁ = centre(mixed_layer_light[1], 1),
-                            mixed_layer_mean_PAR₂ = centre(mixed_layer_light[2], 1),
-                            mixed_layer_mean_PAR₃ = centre(mixed_layer_light[3], 1),
-                            mixed_layer_depth = surface(pisces_variable(case, "hmld")),
-                            euphotic_depth = surface(pisces_variable(case, "heup_01")),
-                            day_length = surface(3600 .* pisces_variable(case, "M_strn")),
-                            complexed_iron_fraction = centre(pisces_variable(case, "M_plig")))
-
-        biogeochemistry = NutrientsPlanktonDetritus(grid; plankton = pisces_plankton(grid, case, column),
-                                                          nutrients = Nutrients(NitrateAmmonia(), OceanBioME.PO₄, OceanBioME.Fe, OceanBioME.Si),
-                                                          detritus = DissolvedParticulate(grid, :DOC, (:POC, )))
-
-        model = NonhydrostaticModel(grid; biogeochemistry, auxiliary_fields, tracers = :T,
-                                          buoyancy = nothing, advection = nothing, closure = nothing)
-
-        set_from_pisces!(model.tracers, case, column, nemo_names)
-        set_from_reference!(model.tracers.T, pisces_variable(case, "T"), column)
-
+        model = pisces_phytoplankton_model(arch, case, column)
+        grid = model.grid
         plankton = model.biogeochemistry.underlying_biogeochemistry.plankton
-
-        for (member, size) in ((plankton.phytoplankton.nano, "sizen_in"), (plankton.phytoplankton.diat, "sized_in"))
-            set_from_reference!(member.size.current, pisces_variable(case, size), column)
-            set_from_reference!(member.size.next, pisces_variable(case, size), column)
-        end
-
-        set!(plankton.phytoplankton.diat.silicification.half_saturation, 1e6 * pisces_variable(case, "xksi_in")[column])
-
-        update_state!(model)
-
-        for (name, term) in pairs(pisces_production_terms)
-            nemo_name = pisces_phytoplankton_tracers[name]
-            record!("$(term)__$(nemo_name)", model.timestepper.Gⁿ[name], pisces_tendency(case, nemo_name; term), column)
-        end
 
         fields = merge(model.tracers, model.auxiliary_fields)
         bgc = model.biogeochemistry.underlying_biogeochemistry
+
+        for (name, term) in pairs(pisces_production_terms)
+            nemo_name = pisces_phytoplankton_tracers[name]
+            member, element = pisces_member_element(plankton, name)
+            computed = Field(KernelFunctionOperation{Center, Center, Center}(member_growth, grid, member, element, bgc, fields))
+            compute!(computed)
+            record!("$(term)__$(nemo_name)", computed, pisces_tendency(case, nemo_name; term), column)
+        end
 
         for (f, nemo_name, term) in values(interface)
             computed = Field(KernelFunctionOperation{Center, Center, Center}(f, grid, bgc, fields))
