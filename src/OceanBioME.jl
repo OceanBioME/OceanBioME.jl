@@ -16,7 +16,7 @@ export IronDustDeposition, IronDustDepositionForcing
 export CarbonateSystem, ExplicitCalciumCarbonate, ImplicitCalciumCarbonate
 export Abiotic, ImplicitProductivity, IronQuota, GrowthDependentRainRatio, PhytoZoo, ManyPhytoZoo, Autotroph, Heterotroph, Grazing, PISCESPlankton, MixedQuotaAutotroph
 export Detritus, DissolvedParticulate, InstantRemineralisationDetritus, CarbonNitrogenDissolvedParticulate, MultiElementRefractoryDissolvedParticulate
-export ClassTransfers, AggregationTerm, Fragmentation, ReactivityContinuum
+export ClassTransfers, AggregationTerm, Fragmentation, ReactivityContinuum, ImplicitBacterialRemineralisation
 export Oxygen
 
 export SugarKelp, SugarKelpParticles, GiantKelp

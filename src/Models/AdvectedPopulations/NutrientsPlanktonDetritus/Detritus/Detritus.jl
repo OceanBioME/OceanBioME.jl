@@ -1,7 +1,7 @@
 module DetritusModels
 
 export Detritus, DissolvedParticulate, InstantRemineralisationDetritus, CarbonNitrogenDissolvedParticulate, MultiElementRefractoryDissolvedParticulate
-export ClassTransfers, AggregationTerm, Fragmentation, ReactivityContinuum
+export ClassTransfers, AggregationTerm, Fragmentation, ReactivityContinuum, ImplicitBacterialRemineralisation
 
 using Adapt
 using Oceananigans.Grids: AbstractGrid
@@ -25,16 +25,18 @@ using ..NutrientsPlanktonDetritusModels:
     nmol_per_cm²_per_mmol_per_m²,
     tracer_name,
     solid_silicon_waste,
-    particulate_iron_production
+    particulate_iron_production,
+    zooplankton_carbon
 
 import ..NutrientsPlanktonDetritusModels: dissolved_waste, solid_waste, calcium_carbonate_dissolution, inorganic_waste, nutrient_uptake,
                                           sinking_particle_mass_flux, stores_sinking_flux, hard_organic_carbon_ratio,
-                                          particulate_remineralisation
+                                          particulate_remineralisation, fixed_organic_matter
 
 using ..NutrientsPlanktonDetritusModels.NutrientsModels:
     Nutrients,
     SingleTracerNutrient,
-    NitrateAmmonia
+    NitrateAmmonia,
+    nitrogen_fixation
 
 using ..NutrientsPlanktonDetritusModels.InorganicCarbonModels: NPD_ICC
 
@@ -72,17 +74,20 @@ include("single_detritus.jl")
 include("single_element.jl")
 include("particle_contents.jl")
 include("reactivity_continuum.jl")
+include("implicit_bacterial_remineralisation.jl")
 include("carbon_nitrogen.jl")
 include("multi_element.jl")
 
-update_biogeochemical_state!(model, detritus::AbstractSinkingDetritus{<:ImplicitSinking}, npd::NutrientsPlanktonDetritus) =
-    compute_implicit_sinking!(model, detritus.sinking, detritus, npd)
+update_sinking!(model, sinking::ImplicitSinking, detritus, npd) = compute_implicit_sinking!(model, sinking, detritus, npd)
+update_sinking!(model, sinking::ExplicitSinking, detritus, npd) = compute_sinking_speeds!(model, sinking, npd)
 
-update_biogeochemical_state!(model, detritus::AbstractSinkingDetritus{<:ExplicitSinking}, npd::NutrientsPlanktonDetritus) =
-    compute_sinking_speeds!(model, detritus.sinking, npd)
+update_biogeochemical_state!(model, detritus::AbstractSinkingDetritus, npd::NutrientsPlanktonDetritus) =
+    update_sinking!(model, detritus.sinking, detritus, npd)
 
-function update_biogeochemical_state!(model, detritus::DissolvedParticulate{<:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:ExplicitSinking}, npd::NutrientsPlanktonDetritus)
-    compute_sinking_speeds!(model, detritus.sinking, npd)
+# the particulate rates may read the sinking speeds
+function update_biogeochemical_state!(model, detritus::DissolvedParticulate, npd::NutrientsPlanktonDetritus)
+    compute_remineralisation_rates!(model, detritus.dissolved_remineralisation_rate, detritus, npd)
+    update_sinking!(model, detritus.sinking, detritus, npd)
     compute_remineralisation_rates!(model, detritus.particulate_remineralisation_rate, detritus, npd)
 
     return nothing

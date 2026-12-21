@@ -53,6 +53,21 @@ function pisces_dissolved_organic_carbon_remineralisation(case)
     return xremikc .* zremik .* pisces_tracer(case, "DOC") ./ rfact2
 end
 
+"""
+    pisces_nitrogen_fixation(case, column)
+
+`ImplicitNitrogenFixation` with the parameters NEMO ran `case` with (p4zsed.F90:222-237) and the sea ice concentration
+`fr_i` of `column`.
+"""
+pisces_nitrogen_fixation(case, column) =
+    ImplicitNitrogenFixation(; fixation_rate = 1e6 * pisces_namelist_parameter(case, "nitrfix") / day,
+                               ammonium_half_saturation = 1e6 * pisces_rno3 * pisces_namelist_parameter(case, "concnnh4"),
+                               nitrate_half_saturation = 1e6 * pisces_rno3 * pisces_namelist_parameter(case, "concnno3"),
+                               iron_half_saturation = 1e6 * pisces_namelist_parameter(case, "concfediaz"),
+                               phosphate_half_saturation = 1e6 / 117 * 1e-6, # p4zsed.F90:232
+                               light_saturation = pisces_namelist_parameter(case, "diazolight"),
+                               sea_ice_concentration = pisces_variable(case, "fr_i")[column])
+
 field_of(f, grid, args...) = Field(KernelFunctionOperation{Center, Center, Center}(f, grid, args...))
 
 """
@@ -145,13 +160,7 @@ function pisces_nitrogen_redox_regression(arch, case; tolerance = 1e-9, threshol
         daily_PAR = CenterField(grid)
         set_from_reference!(daily_PAR, daily_light, column)
 
-        nitrogen_fixation = ImplicitNitrogenFixation(; fixation_rate = 1e6 * pisces_namelist_parameter(case, "nitrfix") / day,
-                                                       ammonium_half_saturation = 1e6 * pisces_rno3 * pisces_namelist_parameter(case, "concnnh4"),
-                                                       nitrate_half_saturation = 1e6 * pisces_rno3 * pisces_namelist_parameter(case, "concnno3"),
-                                                       iron_half_saturation = 1e6 * pisces_namelist_parameter(case, "concfediaz"),
-                                                       phosphate_half_saturation = 1e6 / 117 * 1e-6, # p4zsed.F90:232
-                                                       light_saturation = pisces_namelist_parameter(case, "diazolight"),
-                                                       sea_ice_concentration = sea_ice_concentration[column])
+        nitrogen_fixation = pisces_nitrogen_fixation(case, column)
 
         biogeochemistry = NutrientsPlanktonDetritus(grid; nutrients = Nutrients(; nitrogen = NitrateAmmonia(; nitrification_rate = 0, nitrogen_fixation),
                                                                                   phosphate = NutrientsModels.PO₄,

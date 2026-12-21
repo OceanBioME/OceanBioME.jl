@@ -36,6 +36,9 @@ Keyword Arguments
 - `open_bottom`: whether particulate detritus can sink out of the bottom of the domain
 - `class_transfers`: `nothing` or the [`ClassTransfers`](@ref) between the classes, which need the classes to be
   tracers, so cannot be used with `implicit_sinking`
+- `fixed_nitrogen_partitioning`: `nothing`, or a `NamedTuple` by class name of the fraction of the nitrogen fixed by
+  the nutrients' `nitrogen_fixation` (see [`NitrateAmmonia`](@ref)) which each class takes into organic matter, with
+  the carbon, phosphate and iron at the plankton's ratios, from the nutrients and the dissolved inorganic carbon
 - `particulate_iron`: `nothing`, or a `NamedTuple` of the tracer of the iron (mmol Fe/m³) each particulate class carries,
   e.g. `(POC = :sPFe, GOC = :bPFe)`; the iron sinks with its class, is remineralised to the nutrients' iron at its
   class's rate and moves between the classes which carry iron as the class transfers move them, and the plankton put
@@ -43,7 +46,7 @@ Keyword Arguments
 - `biogenic_silica`: `nothing`, or a `NamedTuple` of the tracer of the biogenic silica (mmol Si/m³) one particulate
   class carries, e.g. `(GOC = :PSi,)`; it sinks with its class and the plankton make it (their `solid_silicon_waste`)
 """
-struct DissolvedParticulate{N, M, DN, PN, FN, FM, SK, RN, RM, CT, PI, BS} <: AbstractSinkingDetritus{SK}
+struct DissolvedParticulate{N, M, DN, PN, FN, FM, SK, RN, RM, CT, FX, PI, BS} <: AbstractSinkingDetritus{SK}
          dissolved_remineralisation_rate :: RN
        particulate_remineralisation_rate :: RM
 
@@ -55,6 +58,7 @@ struct DissolvedParticulate{N, M, DN, PN, FN, FM, SK, RN, RM, CT, PI, BS} <: Abs
                                  sinking :: SK
 
                          class_transfers :: CT
+             fixed_nitrogen_partitioning :: FX
                         particulate_iron :: PI
                          biogenic_silica :: BS
 end
@@ -69,6 +73,7 @@ function DissolvedParticulate(FT = Float64;
                               dissolved_names,
                               particulate_names,
                               class_transfers = nothing,
+                              fixed_nitrogen_partitioning = nothing,
                               particulate_iron = nothing,
                               biogenic_silica = nothing)
 
@@ -83,6 +88,7 @@ function DissolvedParticulate(FT = Float64;
     dissolved_waste_partitioning = convert.(FT, dissolved_waste_partitioning)
     particulate_waste_partitioning = convert.(FT, particulate_waste_partitioning)
     dissolved_fraction_of_remineralisation = convert.(FT, dissolved_fraction_of_remineralisation)
+    fixed_nitrogen_partitioning = class_fractions(FT, fixed_nitrogen_partitioning, (dissolved_names..., particulate_names...))
     particulate_iron = class_contents(particulate_iron)
     biogenic_silica = class_contents(biogenic_silica)
 
@@ -96,6 +102,7 @@ function DissolvedParticulate(FT = Float64;
                                 typeof(dissolved_remineralisation_rate),
                                 typeof(particulate_remineralisation_rate),
                                 typeof(class_transfers),
+                                typeof(fixed_nitrogen_partitioning),
                                 typeof(particulate_iron),
                                 typeof(biogenic_silica)}(dissolved_remineralisation_rate,
                                                          particulate_remineralisation_rate,
@@ -104,9 +111,13 @@ function DissolvedParticulate(FT = Float64;
                                                          dissolved_fraction_of_remineralisation,
                                                          sinking,
                                                          class_transfers,
+                                                         fixed_nitrogen_partitioning,
                                                          particulate_iron,
                                                          biogenic_silica)
 end
+
+class_fractions(FT, ::Nothing, names) = nothing
+class_fractions(FT, fractions::NamedTuple, names) = map(name -> convert(FT, get(fractions, name, 0)), names)
 
 required_biogeochemical_tracers(dp::DissolvedParticulate{N, M, DN, PN}) where {N, M, DN, PN} =
     (DN..., PN..., content_tracers(dp.particulate_iron)..., content_tracers(dp.biogenic_silica)...)
@@ -130,6 +141,7 @@ function DissolvedParticulate(grid::AbstractGrid{FT}, dissolved_names = :DOM, pa
                               store_flux = false,
                               open_bottom = true,
                               class_transfers = nothing,
+                              fixed_nitrogen_partitioning = nothing,
                               particulate_iron = nothing,
                               biogenic_silica = nothing) where FT
 
@@ -153,6 +165,7 @@ function DissolvedParticulate(grid::AbstractGrid{FT}, dissolved_names = :DOM, pa
                                 dissolved_names,
                                 particulate_names,
                                 class_transfers,
+                                fixed_nitrogen_partitioning,
                                 particulate_iron,
                                 biogenic_silica)
 end
@@ -176,14 +189,16 @@ default_partitioning(::Symbol, FT=Float64) = one(FT)
 # is constructed (they are the `DN` and `PN` type parameters), so rather than one method per name
 # the tendency of `name` is generated from its position in those tuples; a name that is not one
 # of the classes contributes nothing (see `component_tendency` in nutrients_plankton_detritus.jl).
-@inline @generated function component_tendency(i, j, k, grid, detritus::DissolvedParticulate{N, M, DN, PN, <:Any, <:Any, <:Any, <:Any, <:Any, CT},
-                                               val_name::Val{name}, bgc::NPD_DP{FT}, clock, fields, auxiliary_fields) where {N, M, DN, PN, CT, name, FT}
+@inline @generated function component_tendency(i, j, k, grid, detritus::DissolvedParticulate{N, M, DN, PN, <:Any, <:Any, <:Any, <:Any, <:Any, CT, FX},
+                                               val_name::Val{name}, bgc::NPD_DP{FT}, clock, fields, auxiliary_fields) where {N, M, DN, PN, CT, FX, name, FT}
     n = findfirst(==(name), DN)
     m = findfirst(==(name), PN)
     tracer = QuoteNode(name)
+    class = something(n, isnothing(m) ? nothing : N + m, 0)
 
-    # the transfers between classes, which add nothing to the tendency without them
+    # the transfers between classes and the organic matter of the fixed nitrogen, which add nothing to the tendency without them
     transfers = CT === Nothing ? () : (:(net_transfer(i, j, k, grid, detritus.class_transfers, val_name, bgc, fields, auxiliary_fields)),)
+    fixed = FX === Nothing ? () : (:(detritus.fixed_nitrogen_partitioning[$class] * fixed_organic_production(i, j, k, grid, bgc, fields, auxiliary_fields)),)
 
     if !isnothing(n) # a dissolved class
         return quote
@@ -193,7 +208,8 @@ default_partitioning(::Symbol, FT=Float64) = one(FT)
               + dissolved_remineralisation(i, j, k, grid, detritus, bgc, fields, auxiliary_fields) * detritus.dissolved_waste_partitioning[$n]
               - grazing(i, j, k, grid, val_name, bgc.plankton, bgc, fields, auxiliary_fields)
               - class_remineralisation_rate(i, j, k, grid, detritus, val_name, bgc, fields, auxiliary_fields) * fields[$tracer][i, j, k],
-              $(transfers...)
+              $(transfers...),
+              $(fixed...)
             )
         end
     elseif !isnothing(m) # a particulate class
@@ -203,7 +219,8 @@ default_partitioning(::Symbol, FT=Float64) = one(FT)
                 particulate_class_production(i, j, k, grid, bgc.plankton, val_name, detritus.particulate_waste_partitioning[$m], bgc, fields, auxiliary_fields)
               - grazing(i, j, k, grid, val_name, bgc.plankton, bgc, fields, auxiliary_fields)
               - class_remineralisation_rate(i, j, k, grid, detritus, val_name, bgc, fields, auxiliary_fields) * fields[$tracer][i, j, k],
-              $(transfers...)
+              $(transfers...),
+              $(fixed...)
             )
         end
     elseif !isnothing(content_index(fieldtype(detritus, :particulate_iron), name))
@@ -243,14 +260,32 @@ end
     return isnothing(m) ? :fallback : :(detritus.sinking.sinking_speeds[$m])
 end
 
-@inline @generated function implicit_sinking_production(i, j, k, grid, detritus::DissolvedParticulate{N, M, DN, PN}, bgc, fields, aux, ::Val{name}) where {N, M, DN, PN, name}
+@inline @generated function implicit_sinking_production(i, j, k, grid, detritus::DissolvedParticulate{N, M, DN, PN, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, FX},
+                                                        bgc, fields, aux, ::Val{name}) where {N, M, DN, PN, FX, name}
     m = findfirst(==(name), PN)
+    fixed = FX === Nothing ? () : (:(detritus.fixed_nitrogen_partitioning[$(N + m)] * fixed_organic_production(i, j, k, grid, bgc, fields, aux)),)
 
     return quote
         $(Expr(:meta, :inline))
-        particulate_class_production(i, j, k, grid, bgc.plankton, Val($(QuoteNode(name))), detritus.particulate_waste_partitioning[$m], bgc, fields, aux)
+        +(particulate_class_production(i, j, k, grid, bgc.plankton, Val($(QuoteNode(name))), detritus.particulate_waste_partitioning[$m], bgc, fields, aux),
+          $(fixed...))
     end
 end
+
+# the organic matter of the nitrogen fixed by the nutrients, in the plankton's units
+@inline fixed_organic_production(i, j, k, grid, bgc, fields, auxiliary_fields) =
+    nitrogen_fixation(i, j, k, grid, bgc.nutrients.nitrogen.nitrogen_fixation, fields, auxiliary_fields) /
+    nitrogen_ratio(i, j, k, grid, bgc.plankton, bgc, fields)
+
+@inline element_ratio(::Val{:N}, i, j, k, grid, bgc, fields) = nitrogen_ratio(i, j, k, grid, bgc.plankton, bgc, fields)
+@inline element_ratio(::Val{:C}, i, j, k, grid, bgc, fields) = carbon_ratio(i, j, k, grid, bgc.plankton, bgc, fields)
+@inline element_ratio(::Val{:P}, i, j, k, grid, bgc, fields) = phosphate_ratio(i, j, k, grid, bgc.plankton, bgc, fields)
+@inline element_ratio(::Val{:Fe}, i, j, k, grid, bgc, fields) = iron_ratio(i, j, k, grid, bgc.plankton, bgc, fields)
+
+@inline fixed_organic_matter(i, j, k, grid, detritus::DissolvedParticulate{<:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:Tuple},
+                             bgc, fields, auxiliary_fields, element) =
+    element_ratio(element, i, j, k, grid, bgc, fields) * sum(detritus.fixed_nitrogen_partitioning) *
+    fixed_organic_production(i, j, k, grid, bgc, fields, auxiliary_fields)
 
 @inline hard_organic_carbon_ratio(inorganic_carbon, ::DissolvedParticulate) = inorganic_carbon.hard_organic_carbon_ratio
 
@@ -365,6 +400,7 @@ function Adapt.adapt_structure(to, detritus::DissolvedParticulate{N, M, DN, PN, 
                                 typeof(dissolved_remineralisation_rate),
                                 typeof(particulate_remineralisation_rate),
                                 typeof(class_transfers),
+                                typeof(detritus.fixed_nitrogen_partitioning),
                                 typeof(detritus.particulate_iron),
                                 typeof(detritus.biogenic_silica)}(dissolved_remineralisation_rate,
                                                                   particulate_remineralisation_rate,
@@ -373,6 +409,7 @@ function Adapt.adapt_structure(to, detritus::DissolvedParticulate{N, M, DN, PN, 
                                                                   detritus.dissolved_fraction_of_remineralisation,
                                                                   sinking,
                                                                   class_transfers,
+                                                                  detritus.fixed_nitrogen_partitioning,
                                                                   detritus.particulate_iron,
                                                                   detritus.biogenic_silica)
 end

@@ -17,7 +17,7 @@ julia --project run_regression.jl --model=pisces --case=BATS
 ```
 
 `--model` is `marbl` (the default) or `pisces`. Without `--case` every case of the model runs, and without
-`--check` MARBL runs `carbonate_chemistry` and `light`, and PISCES `calcite_dissolution`, `light`, `phytoplankton_growth`, `phytoplankton_losses`, `particle_transfers`, `particle_lability` and `nitrogen_redox`. The script prints a
+`--check` MARBL runs `carbonate_chemistry` and `light`, and PISCES `calcite_dissolution`, `light`, `phytoplankton_growth`, `phytoplankton_losses`, `particle_transfers`, `particle_lability`, `nitrogen_redox`, `bacterial_remineralisation` and `fixed_organic_matter`. The script prints a
 markdown table of the largest absolute and relative difference for each case and quantity, writes it to `--output`
 (`<model>_regression.md` by default), and exits non-zero if any relative difference exceeds its tolerance.
 
@@ -179,3 +179,15 @@ K₁ and K₂ account for up to 1.7e-3 of the pH, K_B for 6e-4 and K_W for 2e-4.
   `1 - nitrfac2` in the nitrate-free denitrifying cell (1.0e-10), whose rounding depends on the units it is computed in.
   NEMO caps the oxic remineralisation by the oxygen there is in a time step (`p4zrem.F90:118`), which is not done here;
   it does not bind in any cell of the cases.
+- `bacterial_remineralisation`: a `DissolvedParticulate` whose `DOC` is remineralised by an `ImplicitBacterialRemineralisation`
+  with the parameters of the case's namelist, `hmld`, `heup_01` and the zooplankton carbon `ZOO + ZOO2` prescribed:
+  its bacterial carbon against `F_rem_zdepbac` above the deepest of the mixed layer and euphotic depths and below it,
+  its limitation against `M_xlimbac`, and, with NEMO's bacterial carbon, its tendency of the `DOC` and remineralised
+  carbon against `T_rem_ztemp__DOC` and `T_rem_ztemp__DIC` (NEMO's oxic and anoxic remineralisation together). Below the
+  depth NEMO scales the bacterial carbon by the depths of its T points, `gdept` (`p4zrem.F90:102`), which are up to 1 m
+  from the cell centres, so there the difference is about 1e-3 and held to 1e-2.
+- `fixed_organic_matter`: a `DissolvedParticulate` with a `fixed_nitrogen_partitioning` of a third to `DOC`, two ninths to
+  `POC` and a ninth to `GOC` (NEMO's `xtemp13` and `xtemp23 = xtemp13²`, `p4zsed.F90:248-257,351-352`) and
+  `NitrateAmmonia` with the `ImplicitNitrogenFixation` of the `nitrogen_redox` check, against `T_sed_zfact__DOC`,
+  `__POC`, `__GOC` (at NEMO's 16/117 mol N / mol C, as `Abiotic`'s currency is nitrogen), `__NH4` and `__PO4`. The
+  tolerance is that of `nitrogen_redox`, whose fixation differs by up to 1.6e-10 where the light is almost zero.
