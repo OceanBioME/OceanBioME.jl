@@ -69,7 +69,7 @@ SubcolumnPAR(; area_fractions, shortwave_ratios) =
 
 @inline function subcolumn_average(rate, light::SubcolumnPAR, other_light::SubcolumnPAR...)
     # a sub-column with no area is skipped, as its rate need not be finite
-    function subcolumn_rate(φ, r)
+    @inline function subcolumn_rate(φ, r)
         weighted_rate = φ * rate(light.PAR * r, map(I -> I.PAR * r, other_light)...)
 
         return ifelse(φ == 0, zero(weighted_rate), weighted_rate)
