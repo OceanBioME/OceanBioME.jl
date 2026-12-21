@@ -76,8 +76,9 @@ the `POC` is buried with `c` the `organic_carbon_burial_coefficient` and the `PO
 `min(maximum_silica_burial_fraction, silica_burial_coefficient × f)`, with `f` 0.2 where its floor flux exceeds
 2 mmol Si m⁻² d⁻¹ and 0.04 elsewhere. What of them is not buried is added to the floor cell's remineralisation of
 its class. With a `sedimentary_denitrification_coefficient` the floor cell also has MARBL's sedimentary
-denitrification, no more than the nitrate over the [`Oxygen`](@ref) component's `nitrate_depletion_timescale`, and
-remineralisation by other oxidants, in place of the water column's denitrification and oxygen consumption there.
+denitrification and remineralisation by other oxidants, in place of the water column's denitrification and oxygen
+consumption there. The water column's and the sediment's denitrification are scaled together so that they take no
+more than the nitrate over the [`Oxygen`](@ref) component's `nitrate_depletion_timescale`.
 
 The first seven parameters below are stored in `Ref`s and can be changed while a simulation runs. The burial
 coefficients, `maximum_silica_burial_fraction` and `sedimentary_denitrification_coefficient` are stored as the numbers
@@ -355,15 +356,43 @@ end
            (convert(FT, 0.06) + convert(FT, 0.19) * convert(FT, 0.99)^(O₂ - NO₃))
 end
 
-# no more than the nitrate over the oxygen component's `nitrate_depletion_timescale`
-@inline function sedimentary_denitrification(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
+# the nitrate (mmol N m⁻² s⁻¹) which the sedimentary denitrification and remineralisation by other oxidants add to the
+# floor cell, in place of the water column's denitrification there (lines 3402-3403), before the nitrate available
+# limits them
+@inline function sedimentary_nitrate_demand(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
     kf = @inbounds sediment.floor_indices[i, j, 1]
-    NO₃ = @inbounds fields.NO₃[i, j, kf]
+    oxygen = bgc.oxygen
 
-    available_nitrate = max(0, NO₃) * Δzᶜᶜᶜ(i, j, kf, grid) / bgc.oxygen.nitrate_depletion_timescale
+    denitrification = sedimentary_denitrification_demand(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
+    remineralisation = other_remineralisation(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
+    consumed = @inbounds oxygen_consumption_fraction(oxygen.low_oxygen_limit, fields.O₂[i, j, kf], oxygen.low_oxygen_width)
 
-    return min(sedimentary_denitrification_demand(i, j, k, grid, sediment, bgc, fields, floor_fluxes), available_nitrate)
+    return (1 - consumed) * (remineralisation / oxygen.denitrification_carbon_nitrogen_ratio + denitrification) - denitrification
 end
+
+# the nitrate (mmol N m⁻² s⁻¹) which the water column's and the sediment's denitrification take from the floor cell
+# together, before the nitrate available limits them
+@inline function floor_denitrification_demand(i, j, k, grid, sediment, bgc, fields, floor_fluxes, model_fields, auxiliary_fields)
+    kf = @inbounds sediment.floor_indices[i, j, 1]
+
+    return denitrification_demand(i, j, kf, grid, bgc.oxygen, bgc, model_fields, auxiliary_fields) * Δzᶜᶜᶜ(i, j, kf, grid) -
+           sedimentary_nitrate_demand(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
+end
+
+# MARBL scales the water column's and the sediment's denitrification by one factor, so that together they take no
+# more than the nitrate over the oxygen component's `nitrate_depletion_timescale` (lines 3405-3409)
+@inline function denitrification_scale(i, j, k, grid, sediment, bgc, fields, floor_fluxes, model_fields, auxiliary_fields)
+    kf = @inbounds sediment.floor_indices[i, j, 1]
+
+    demand = floor_denitrification_demand(i, j, k, grid, sediment, bgc, fields, floor_fluxes, model_fields, auxiliary_fields)
+    available_nitrate = @inbounds max(0, fields.NO₃[i, j, kf]) * Δzᶜᶜᶜ(i, j, kf, grid) / bgc.oxygen.nitrate_depletion_timescale
+
+    return ifelse(available_nitrate < demand, available_nitrate / demand, one(demand))
+end
+
+@inline sedimentary_denitrification(i, j, k, grid, sediment, bgc, fields, floor_fluxes, model_fields, auxiliary_fields) =
+    denitrification_scale(i, j, k, grid, sediment, bgc, fields, floor_fluxes, model_fields, auxiliary_fields) *
+    sedimentary_denitrification_demand(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
 
 # lines 3105-3116 (mmol C m⁻² s⁻¹)
 @inline function other_remineralisation(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
@@ -533,21 +562,25 @@ end
 @inline sedimentary_redox(::Nothing, args...) = (0, 0)
 
 # the nitrate and oxygen (mmol m⁻² s⁻¹) which the sedimentary denitrification and remineralisation by other oxidants
-# add to the floor cell, in place of the water column's denitrification and oxygen consumption (lines 3402-3403, 3530,
-# 3717-3724)
-@inline function sedimentary_redox(coefficient, i, j, k, grid, sediment, bgc, fields, floor_fluxes)
+# add to the floor cell, in place of the water column's denitrification and oxygen consumption (lines 3402-3409, 3530,
+# 3717-3724). The nitrate is the difference between the water column's denitrification, which is in the tendency of
+# the nitrate, and what the two take together.
+@inline function sedimentary_redox(coefficient, i, j, k, grid, sediment, bgc, fields, floor_fluxes, model_fields, auxiliary_fields)
     oxygen = bgc.oxygen
-    carbon_nitrogen_ratio = oxygen.denitrification_carbon_nitrogen_ratio
 
-    denitrification = sedimentary_denitrification(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
+    scale = denitrification_scale(i, j, k, grid, sediment, bgc, fields, floor_fluxes, model_fields, auxiliary_fields)
+    demand = floor_denitrification_demand(i, j, k, grid, sediment, bgc, fields, floor_fluxes, model_fields, auxiliary_fields)
+    water_column_denitrification = denitrification(i, j, k, grid, oxygen, bgc, model_fields, auxiliary_fields) * Δzᶜᶜᶜ(i, j, k, grid)
+
+    sediment_denitrification = scale * sedimentary_denitrification_demand(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
     remineralisation = other_remineralisation(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
 
     consumed = @inbounds oxygen_consumption_fraction(oxygen.low_oxygen_limit, fields.O₂[i, j, k], oxygen.low_oxygen_width)
     scale_factor = @inbounds oxygen.oxygen_consumption_scale_factor[i, j, k]
 
-    nitrate = (1 - consumed) * (remineralisation / carbon_nitrogen_ratio + denitrification) - denitrification
+    nitrate = water_column_denitrification - scale * demand
     released_oxygen = scale_factor * consumed * oxygen.production_oxygen_carbon_ratio *
-                      (carbon_nitrogen_ratio * denitrification + remineralisation)
+                      (oxygen.denitrification_carbon_nitrogen_ratio * sediment_denitrification + remineralisation)
 
     return nitrate, released_oxygen
 end
@@ -556,7 +589,7 @@ end
 @inline add_floor_tendency!(tendency, i, j, k, value) = @inbounds tendency[i, j, k] += value
 
 @kernel function _add_multi_element_floor_tendencies!(tendencies, carbonates, grid, sediment, bgc, fields, floor_fluxes,
-                                                      gravitational_acceleration)
+                                                      model_fields, auxiliary_fields, gravitational_acceleration)
     i, j = @index(Global, NTuple)
 
     k = @inbounds sediment.floor_indices[i, j, 1]
@@ -570,7 +603,7 @@ end
     refractory_fraction = bgc.detritus.refractory_particulate_remineralisation_fractions.PON
 
     nitrate, released_oxygen = sedimentary_redox(sediment.sedimentary_denitrification_coefficient,
-                                                 i, j, k, grid, sediment, bgc, fields, floor_fluxes)
+                                                 i, j, k, grid, sediment, bgc, fields, floor_fluxes, model_fields, auxiliary_fields)
 
     @inbounds begin
         tendencies.NO₃[i, j, k] += nitrate / Δz
@@ -624,7 +657,8 @@ function add_floor_tendencies!(npd::MultiElementNPD, sediment, model)
 
     launch!(architecture(grid), grid, :xy, _add_multi_element_floor_tendencies!,
             tendencies, carbonate_fields(npd, model), grid, sediment, npd, floor_water_fields(model),
-            burial_floor_fluxes(npd, model, sediment), defaults.gravitational_acceleration)
+            burial_floor_fluxes(npd, model, sediment), Oceananigans.fields(model),
+            biogeochemical_auxiliary_fields(model.biogeochemistry), defaults.gravitational_acceleration)
 
     return nothing
 end
@@ -670,11 +704,15 @@ function burial_diagnostics(model)
         NamedTuple{(Symbol(:CaCO₃_burial, suffix), Symbol(:Ω_calcite, suffix))}((burial, Ω_calcite))
     end
 
-    return merge(organic_diagnostics(npd, sediment, burial_operation, floor_fluxes, tracers),
+    # the sedimentary denitrification is scaled with the water column's
+    denitrification_operation = floor_operation(sedimentary_denitrification, npd, fields, floor_fluxes, Oceananigans.fields(model),
+                                                biogeochemical_auxiliary_fields(model.biogeochemistry))
+
+    return merge(organic_diagnostics(npd, sediment, burial_operation, denitrification_operation, floor_fluxes, tracers),
                  (; CaCO₃_floor_flux = floor_fluxes.calcium_carbonate), carbonates...)
 end
 
-function organic_diagnostics(npd, sediment, burial_operation, floor_fluxes, tracers)
+function organic_diagnostics(npd, sediment, burial_operation, denitrification_operation, floor_fluxes, tracers)
     organic = (organic_P_burial = burial_operation(organic_phosphorus_burial),
                organic_P_floor_flux = floor_fluxes.organic_phosphorus)
 
@@ -683,7 +721,7 @@ function organic_diagnostics(npd, sediment, burial_operation, floor_fluxes, trac
     return merge(organic, iron)
 end
 
-function organic_diagnostics(npd::MultiElementNPD, sediment, burial_operation, floor_fluxes, tracers)
+function organic_diagnostics(npd::MultiElementNPD, sediment, burial_operation, denitrification_operation, floor_fluxes, tracers)
     organic = (POC_floor_flux = floor_fluxes.organic_carbon,
                POC_burial = burial_operation(organic_carbon_burial),
                PON_floor_flux = burial_operation(organic_nitrogen_floor_flux),
@@ -697,7 +735,7 @@ function organic_diagnostics(npd::MultiElementNPD, sediment, burial_operation, f
                                   NamedTuple()
 
     redox = isnothing(sediment.sedimentary_denitrification_coefficient) ? NamedTuple() :
-            (sedimentary_denitrification = burial_operation(sedimentary_denitrification),
+            (sedimentary_denitrification = denitrification_operation,
              other_remineralisation = burial_operation(other_remineralisation))
 
     return merge(organic, iron, redox)

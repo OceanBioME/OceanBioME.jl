@@ -92,7 +92,7 @@ They take the place of the water column's denitrification and oxygen consumption
 ```
 
 and the alkalinity changes with the nitrate and ammonium, where ``r_O`` is the component's `production_oxygen_carbon_ratio` and ``s`` its `oxygen_consumption_scale_factor`.
-``D`` is no more than the nitrate over the component's `nitrate_depletion_timescale`, but MARBL's single cap on the water column's and the sediment's denitrification together is not included.
+As in MARBL, where the water column's denitrification and ``D`` would together take more than the nitrate over the component's `nitrate_depletion_timescale`, both are scaled by the factor which makes their sum that, and the nitrate and oxygen above are computed from the scaled values.
 
 ### Parameter variable names
 

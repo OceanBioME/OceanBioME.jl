@@ -230,14 +230,16 @@ end
 end
 
 # MARBL's `compute_denitrif` (marbl_interior_tendency_mod.F90, cesm2.2) without its sediment
-@inline function NutrientsPlanktonDetritusModels.denitrification(i, j, k, grid, oxygen::DenitrifyingOxygen, bgc, fields, auxiliary_fields)
-    O₂  = @inbounds fields.O₂[i, j, k]
-    NO₃ = @inbounds fields.NO₃[i, j, k]
+@inline NutrientsPlanktonDetritusModels.denitrification(i, j, k, grid, oxygen::DenitrifyingOxygen, bgc, fields, auxiliary_fields) =
+    min(NutrientsPlanktonDetritusModels.denitrification_demand(i, j, k, grid, oxygen, bgc, fields, auxiliary_fields),
+        @inbounds max(0, fields.NO₃[i, j, k]) / oxygen.nitrate_depletion_timescale)
+
+@inline function NutrientsPlanktonDetritusModels.denitrification_demand(i, j, k, grid, oxygen::DenitrifyingOxygen, bgc, fields, auxiliary_fields)
+    O₂ = @inbounds fields.O₂[i, j, k]
 
     anoxic_fraction = 1 - oxygen_consumption_fraction(oxygen.low_oxygen_limit, O₂, oxygen.low_oxygen_width)
     remineralised_carbon = inorganic_carbon_waste(i, j, k, grid, bgc.detritus, bgc, fields, auxiliary_fields)
 
-    return min(anoxic_fraction * remineralised_carbon / oxygen.denitrification_carbon_nitrogen_ratio,
-               max(0, NO₃) / oxygen.nitrate_depletion_timescale)
+    return anoxic_fraction * remineralised_carbon / oxygen.denitrification_carbon_nitrogen_ratio
 end
 end
