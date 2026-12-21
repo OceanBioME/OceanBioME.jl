@@ -235,62 +235,6 @@ Heterotroph(FT = Float64;
             loss_threshold = 0.075) =             # mmol C/m³ (loss_thres)
     Heterotroph(nothing, grazing, convert(FT, mortality_rate), convert(FT, quadratic_mortality_rate), convert(FT, loss_threshold))
 
-"""
-    small_phytoplankton([FT = Float64;] kwargs...)
-
-MARBL's small phytoplankton in CESM2.1: an [`Autotroph`](@ref) with a [`GrowthLimitedCalcification`](@ref).
-"""
-small_phytoplankton(FT = Float64; calcification = GrowthLimitedCalcification(FT), kwargs...) = Autotroph(FT; calcification, kwargs...)
-
-"""
-    diatoms([FT = Float64;] kwargs...)
-
-MARBL's diatoms in CESM2.1: an [`Autotroph`](@ref) which takes up silicon.
-"""
-diatoms(FT = Float64;
-        nutrient_half_saturations = (NO₃ = 0.5, NH₄ = 0.05, PO₄ = 0.05, DOP = 0.5, Fe = 7e-5, Si = 0.7), # mmol/m³ (kNO3, kNH4, kPO4, kDOP, kFe, kSiO3)
-        initial_light_slope = 0.28 / day,       # mmol C m² / (mg Chl W s) (alphaPI)
-        maximum_chlorophyll_nitrogen_ratio = 4, # mg Chl / mmol N (thetaN_max)
-        minimum_aggregation_rate = 0.02 / day,  # 1/s (agg_rate_min)
-        loss_threshold = 0.02,                  # mmol C/m³ (loss_thres)
-        kwargs...) =
-    Autotroph(FT; nutrient_half_saturations, initial_light_slope, maximum_chlorophyll_nitrogen_ratio,
-                  minimum_aggregation_rate, loss_threshold, kwargs...)
-
-"""
-    diazotrophs([FT = Float64;] kwargs...)
-
-MARBL's diazotrophs in CESM2.1: an [`Autotroph`](@ref) which fixes nitrogen.
-"""
-diazotrophs(FT = Float64;
-            nutrient_half_saturations = (NO₃ = 2, NH₄ = 0.2, PO₄ = 0.015, DOP = 0.075, Fe = 4.5e-5), # mmol/m³ (kNO3, kNH4, kPO4, kDOP, kFe)
-            nitrogen_fixer = true,             # (Nfixer)
-            maximum_growth_rate = 2.5 / day,   # 1/s (PCref)
-            temperature_threshold = 15,        # °C (temp_thres)
-            loss_threshold = 0.02,             # mmol C/m³ (loss_thres)
-            cold_loss_threshold = 0.001,       # mmol C/m³ (loss_thres2)
-            maximum_iron_quota = 60e-6,        # mol Fe / mol C (gQfe_0)
-            kwargs...) =
-    Autotroph(FT; nutrient_half_saturations, nitrogen_fixer, maximum_growth_rate, temperature_threshold,
-                  loss_threshold, cold_loss_threshold, maximum_iron_quota, kwargs...)
-
-"""
-    zooplankton([FT = Float64;] kwargs...)
-
-MARBL's zooplankton in CESM2.1: a [`Heterotroph`](@ref) grazing the autotrophs `sp`, `diat` and `diaz`.
-"""
-zooplankton(FT = Float64;
-            grazing = (Grazing(FT; prey = :sp),
-                       Grazing(FT; prey = :diat,
-                                   maximum_grazing_rate = 3.15 / day, # 1/s (z_umax_0)
-                                   zooplankton_fraction = 0.25,       # (graze_zoo)
-                                   particulate_fraction = 0.39,       # (graze_poc)
-                                   detritus_fraction = 0.24),         # (f_zoo_detr)
-                       Grazing(FT; prey = :diaz,
-                                   particulate_fraction = 0.1)),      # (graze_poc)
-            kwargs...) =
-    Heterotroph(FT; grazing, kwargs...)
-
 struct ZeroConsistency end
 
 """
@@ -307,14 +251,13 @@ calcifiers need an [`ImplicitCalciumCarbonate`](@ref OceanBioME.Models.Nutrients
 
 It reads the temperature tracer `T` (°C), which the model must have and the biogeochemistry does not require.
 
-The defaults are MARBL's in CESM2.1: small phytoplankton `sp`, diatoms `diat`, diazotrophs `diaz` and one
-zooplankton `zoo`.
+[`MARBL_plankton`](@ref) builds MARBL's set in CESM2.1.
 
 Keyword Arguments
 =================
 
-- `autotrophs`: a `NamedTuple` of [`Autotroph`](@ref)s
-- `zooplankton`: a `NamedTuple` of [`Heterotroph`](@ref)s
+- `autotrophs`: (required) a `NamedTuple` of [`Autotroph`](@ref)s
+- `zooplankton`: (required) a `NamedTuple` of [`Heterotroph`](@ref)s
 - `zero_consistency`: whether negative tracers are read as zero and an autotroph is absent from a cell where any
   of its carbon, chlorophyll, phosphorus, iron or silicon is zero, as in MARBL
 - `nitrogen_ratio`: of all the plankton (mol N / mol C; MARBL's `Q`)
@@ -347,10 +290,10 @@ Example
 ```jldoctest
 julia> using OceanBioME
 
-julia> ManyPhytoZoo()
-ManyPhytoZoo (:spC, :spChl, :spP, :spFe, :spCaCO₃, :diatC, :diatChl, :diatP, :diatFe, :diatSi, :diazC, :diazChl, :diazP, :diazFe, :zooC)
-├── Autotrophs: sp, diat, diaz
-└── Zooplankton: zoo grazing (:sp,), (:diat,), (:diaz,)
+julia> ManyPhytoZoo(autotrophs = (; phyto = Autotroph()), zooplankton = (; zoo = Heterotroph(grazing = (Grazing(prey = :phyto), ))))
+ManyPhytoZoo (:phytoC, :phytoChl, :phytoP, :phytoFe, :zooC)
+├── Autotrophs: phyto
+└── Zooplankton: zoo grazing (:phyto,)
 ```
 """
 struct ManyPhytoZoo{FT, A, Z, ZC}
@@ -386,8 +329,8 @@ struct ManyPhytoZoo{FT, A, Z, ZC}
 end
 
 function ManyPhytoZoo(FT = Float64;
-                      autotrophs = (sp = small_phytoplankton(FT), diat = diatoms(FT), diaz = diazotrophs(FT)),
-                      zooplankton = (; zoo = PlanktonModels.zooplankton(FT)),
+                      autotrophs,
+                      zooplankton,
                       zero_consistency = true,
                       nitrogen_ratio = 16 / 117,                    # mol N / mol C (Q)
                       zooplankton_phosphorus_ratio = 1 / 117,       # mol P / mol C (Qp_zoo)

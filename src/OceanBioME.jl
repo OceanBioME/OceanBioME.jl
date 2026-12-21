@@ -15,6 +15,7 @@ export Nutrients, NitrateAmmonia, SimpleIron, ParticleScavenging, PrognosticLiga
 export IronDustDeposition, IronDustDepositionForcing
 export CarbonateSystem, ExplicitCalciumCarbonate, ImplicitCalciumCarbonate
 export Abiotic, ImplicitProductivity, IronQuota, GrowthDependentRainRatio, PhytoZoo, ManyPhytoZoo, Autotroph, Heterotroph, Grazing
+export MARBL_plankton, MARBL_small_phytoplankton, MARBL_diatoms, MARBL_diazotrophs, MARBL_zooplankton
 export Detritus, DissolvedParticulate, InstantRemineralisationDetritus, CarbonNitrogenDissolvedParticulate, MultiElementRefractoryDissolvedParticulate
 export Oxygen
 

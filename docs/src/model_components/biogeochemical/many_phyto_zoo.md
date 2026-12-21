@@ -2,7 +2,7 @@
 
 [`ManyPhytoZoo`](@ref) is a plankton component for the `plankton` slot of a [`NutrientsPlanktonDetritus`](@ref npd_framework) model with any number of phytoplankton ([`Autotroph`](@ref)s) and zooplankton ([`Heterotroph`](@ref)s), which follows the autotrophs, zooplankton and grazing of MARBL (`marbl_interior_tendency_mod.F90`, tag `cesm2.2-n00`). Its unit is carbon. Each autotroph has carbon, chlorophyll, phosphorus and iron tracers, a silicon tracer if it is a silicifier and a calcium carbonate tracer if it calcifies; each zooplankton has a carbon tracer. The tracers are named after the keys the members are given: an autotroph `sp` has `spC`, `spChl`, `spP`, `spFe` (and `spSi`, `spCaCO₃`), and a zooplankton `zoo` has `zooC`. It reads the temperature tracer `T` (°C), which the model must have and the biogeochemistry does not require.
 
-The defaults are MARBL's CESM2.1 plankton: small phytoplankton `sp` (an implicit calcifier), diatoms `diat`, diazotrophs `diaz` and one zooplankton `zoo` grazing each of them. Their parameters are given by `small_phytoplankton`, `diatoms`, `diazotrophs` and `zooplankton`, whose keyword arguments override any of them.
+The members are given as `autotrophs` and `zooplankton`. [`MARBL_plankton`](@ref) builds MARBL's CESM2.1 plankton: small phytoplankton `sp` (an implicit calcifier), diatoms `diat`, diazotrophs `diaz` and one zooplankton `zoo` grazing each of them. Their parameters are given by [`MARBL_small_phytoplankton`](@ref), [`MARBL_diatoms`](@ref), [`MARBL_diazotrophs`](@ref) and [`MARBL_zooplankton`](@ref), whose keyword arguments override any of them.
 
 ## Model equations
 
@@ -50,11 +50,10 @@ With `zero_consistency = true` (the default) every tracer is read as zero where 
 
 ```@example many_phyto_zoo
 using OceanBioME, Oceananigans
-using OceanBioME.Models.NutrientsPlanktonDetritusModels.PlanktonModels: small_phytoplankton, diatoms
 
 grid = RectilinearGrid(size = (1, 1, 20), extent = (1, 1, 200))
 
-plankton = ManyPhytoZoo(autotrophs = (sp = small_phytoplankton(), diat = diatoms()),
+plankton = ManyPhytoZoo(autotrophs = (sp = MARBL_small_phytoplankton(), diat = MARBL_diatoms()),
                         zooplankton = (zoo = Heterotroph(grazing = (Grazing(prey = :sp), Grazing(prey = :diat, particulate_fraction = 0.39))),
                                        zoo2 = Heterotroph(grazing = (Grazing(prey = :zoo, sigmoidal = true), ))))
 ```
@@ -77,7 +76,7 @@ biogeochemistry =
     NutrientsPlanktonDetritus(grid;
                               nutrients = Nutrients(NitrateAmmonia(nitrification_rate = 0.06 / day, nitrification_light_limit = 1),
                                                     OceanBioME.PO₄, iron, OceanBioME.Si),
-                              plankton = ManyPhytoZoo(),
+                              plankton = MARBL_plankton(),
                               detritus = MultiElementRefractoryDissolvedParticulate(grid; implicit_sinking = true),
                               inorganic_carbon = ImplicitCalciumCarbonate(grid; particulate_fraction = nothing, store_flux = true,
                                                                                 nitrogen_only_alkalinity = true),

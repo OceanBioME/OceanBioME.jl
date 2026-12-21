@@ -2,13 +2,12 @@ include("dependencies_for_runtests.jl")
 
 using OceanBioME: conserved_tracers
 using OceanBioME.Models.NutrientsPlanktonDetritusModels: dinitrogen_fixation_carbon
-using OceanBioME.Models.NutrientsPlanktonDetritusModels.PlanktonModels: small_phytoplankton, diatoms, diazotrophs
 using Oceananigans: fields
 using Oceananigans.Biogeochemistry: required_biogeochemical_tracers, biogeochemical_auxiliary_fields
 
 # two autotrophs (one a silicifier grazed together with a calcifier), and a zooplankton which eats the other
 two_by_two(FT = Float64) =
-    ManyPhytoZoo(FT; autotrophs = (flagellate = small_phytoplankton(FT), diatom = diatoms(FT)),
+    ManyPhytoZoo(FT; autotrophs = (flagellate = MARBL_small_phytoplankton(FT), diatom = MARBL_diatoms(FT)),
                      zooplankton = (micro = Heterotroph(FT; grazing = (Grazing(FT; prey = (:flagellate, :diatom)), )),
                                     meso = Heterotroph(FT; grazing = (Grazing(FT; prey = :diatom),
                                                                       Grazing(FT; prey = :micro, sigmoidal = true)))))
@@ -17,7 +16,7 @@ two_by_two(FT = Float64) =
 marbl_oxygen(FT; nitrogen_fixation_oxygen_carbon_ratio = 150 / 117) =
     Oxygen(FT; production_oxygen_carbon_ratio = 138 / 117, nitrogen_fixation_oxygen_carbon_ratio, nitrification_oxygen_nitrogen_ratio = 2)
 
-function many_phyto_zoo_column(grid; plankton = ManyPhytoZoo(eltype(grid)), inorganic_carbon = nothing, oxygen = marbl_oxygen(eltype(grid)))
+function many_phyto_zoo_column(grid; plankton = MARBL_plankton(eltype(grid)), inorganic_carbon = nothing, oxygen = marbl_oxygen(eltype(grid)))
     FT = eltype(grid)
 
     inorganic_carbon = something(inorganic_carbon, ImplicitCalciumCarbonate(grid; particulate_fraction = nothing, store_flux = true, open_bottom = false))
@@ -55,7 +54,7 @@ tendency(model, name, k = 1) =
 
 @testset "ManyPhytoZoo" begin
     @testset "Tracers" begin
-        @test required_biogeochemical_tracers(ManyPhytoZoo()) ==
+        @test required_biogeochemical_tracers(MARBL_plankton()) ==
             (:spC, :spChl, :spP, :spFe, :spCaCO₃, :diatC, :diatChl, :diatP, :diatFe, :diatSi,
              :diazC, :diazChl, :diazP, :diazFe, :zooC)
 
@@ -82,13 +81,13 @@ tendency(model, name, k = 1) =
         return all(name -> any(!iszero, Array(interior(model.timestepper.Gⁿ[name]))), required_biogeochemical_tracers(plankton))
     end
 
-    @testset "Built and stepped inside a function ($name)" for (name, plankton) in (("CESM2.1", ManyPhytoZoo()), ("two by two", two_by_two()))
+    @testset "Built and stepped inside a function ($name)" for (name, plankton) in (("CESM2.1", MARBL_plankton()), ("two by two", two_by_two()))
         @test steps(plankton)
     end
 
     # nitrogen and oxygen too where no autotroph fixes nitrogen
     @testset "Elements are conserved in a closed column ($name, $FT)" for FT in (Float64, Float32),
-        (name, plankton, elements) in (("CESM2.1", ManyPhytoZoo, (:carbon, :phosphate, :iron, :silicate)),
+        (name, plankton, elements) in (("CESM2.1", MARBL_plankton, (:carbon, :phosphate, :iron, :silicate)),
                                        ("two by two", two_by_two, (:carbon, :nitrogen, :phosphate, :iron, :silicate, :oxygen)))
 
         grid = RectilinearGrid(architecture, FT; size = (1, 1, 8), extent = (1, 1, 400))
@@ -108,7 +107,7 @@ tendency(model, name, k = 1) =
 
     @testset "Zero consistency ($zero_consistency)" for zero_consistency in (true, false)
         grid = RectilinearGrid(architecture; size = (1, 1, 1), extent = (1, 1, 10))
-        model = many_phyto_zoo_column(grid; plankton = ManyPhytoZoo(; zero_consistency))
+        model = many_phyto_zoo_column(grid; plankton = MARBL_plankton(; zero_consistency))
 
         chlorophyll() = first(Array(interior(compute!(Field(OceanBioME.chlorophyll(model.biogeochemistry, model))))))
 
@@ -165,17 +164,17 @@ tendency(model, name, k = 1) =
         # and one which leaves the split of what sinks to the plankton
         @test_throws ArgumentError many_phyto_zoo_column(grid; inorganic_carbon = ImplicitCalciumCarbonate(grid; store_flux = true))
 
-        without_calcifier = ManyPhytoZoo(; autotrophs = (; diat = diatoms()), zooplankton = (; zoo = Heterotroph(grazing = (Grazing(prey = :diat), ))))
+        without_calcifier = ManyPhytoZoo(; autotrophs = (; diat = MARBL_diatoms()), zooplankton = (; zoo = Heterotroph(grazing = (Grazing(prey = :diat), ))))
         @test many_phyto_zoo_column(grid; plankton = without_calcifier, inorganic_carbon = CarbonateSystem()) isa NonhydrostaticModel
     end
 
     @testset "Prey are members, and the particulate iron sinks" begin
         grid = RectilinearGrid(architecture; size = (1, 1, 1), extent = (1, 1, 10))
 
-        @test_throws ArgumentError ManyPhytoZoo(; zooplankton = (; zoo = Heterotroph(grazing = (Grazing(prey = :spp), ))))
+        @test_throws ArgumentError MARBL_plankton(; zooplankton = (; zoo = Heterotroph(grazing = (Grazing(prey = :spp), ))))
 
         @test_throws ArgumentError NutrientsPlanktonDetritus(grid; nutrients = Nutrients(NitrateAmmonia(), OceanBioME.PO₄, OceanBioME.SimpleIron(), OceanBioME.Si),
-                                                             plankton = ManyPhytoZoo())
+                                                             plankton = MARBL_plankton())
     end
 
     @testset "Unsupported nutrients and detritus" begin
@@ -186,7 +185,7 @@ tendency(model, name, k = 1) =
         inorganic_carbon = ImplicitCalciumCarbonate(grid; particulate_fraction = nothing, store_flux = true)
         light_attenuation = SingleBandPhotosyntheticallyActiveRadiation(grid, 100; interface_field = ZFaceField(grid))
 
-        build(nutrients, detritus) = NutrientsPlanktonDetritus(grid; nutrients, plankton = ManyPhytoZoo(), detritus, inorganic_carbon,
+        build(nutrients, detritus) = NutrientsPlanktonDetritus(grid; nutrients, plankton = MARBL_plankton(), detritus, inorganic_carbon,
                                                                oxygen = marbl_oxygen(Float64), light_attenuation)
 
         # a single nitrogen nutrient

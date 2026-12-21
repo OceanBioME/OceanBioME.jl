@@ -1,34 +1,34 @@
-using OceanBioME: OceanBioME, NutrientsPlanktonDetritus, Nutrients, ManyPhytoZoo, Autotroph, Heterotroph, Grazing,
+using OceanBioME: OceanBioME, NutrientsPlanktonDetritus, Nutrients, ManyPhytoZoo, Autotroph, Heterotroph, Grazing, MARBL_plankton,
+                  MARBL_small_phytoplankton, MARBL_diatoms, MARBL_diazotrophs, MARBL_zooplankton,
                   MultiElementRefractoryDissolvedParticulate, ImplicitCalciumCarbonate, Oxygen, ImplicitSinking,
                   DepthOxygenDependentDissolutionLength, UndecayedProduction, ParticleScavenging, PrognosticLigand,
                   ProportionalRemineralisation
-using OceanBioME.Models.NutrientsPlanktonDetritusModels.PlanktonModels: small_phytoplankton, diatoms, diazotrophs, zooplankton
 using Oceananigans.Biogeochemistry: required_biogeochemical_tracers
 using Oceananigans.Units: day
 using Oceananigans.Operators: Δzᶜᶜᶜ
 
 # the plankton the MARBL driver was run with (`<case>.settings`)
-marbl_plankton(::Val{Symbol("cesm2.1")}) = ManyPhytoZoo()
+marbl_plankton(::Val{Symbol("cesm2.1")}) = MARBL_plankton()
 
 marbl_plankton(::Val{:general2}) =
-    ManyPhytoZoo(autotrophs = (sp = small_phytoplankton(), diat = diatoms()),
-                 zooplankton = (; zoo = Heterotroph(grazing = zooplankton().grazing[1:2])))
+    ManyPhytoZoo(autotrophs = (sp = MARBL_small_phytoplankton(), diat = MARBL_diatoms()),
+                 zooplankton = (; zoo = Heterotroph(grazing = MARBL_zooplankton().grazing[1:2])))
 
 # the coccolithophores `cocco` calcify, are limited by CO₂ and respond to temperature as MARBL's explicit calcifiers
 # do, which `Autotroph` does not have, so only their biomass above the loss threshold, which is grazed, is MARBL's
 function marbl_plankton(::Val{:general5})
-    cocco = small_phytoplankton(nutrient_half_saturations = (NO₃ = 0.2, NH₄ = 0.01, PO₄ = 0.006, DOP = 0.25, Fe = 3.15e-5),
+    cocco = MARBL_small_phytoplankton(nutrient_half_saturations = (NO₃ = 0.2, NH₄ = 0.01, PO₄ = 0.006, DOP = 0.25, Fe = 3.15e-5),
                                 maximum_growth_rate = 4.7 / day, initial_light_slope = 0.28 / day,
                                 maximum_chlorophyll_nitrogen_ratio = 3.5, temperature_threshold = 0,
                                 maximum_iron_quota = 35e-6, minimum_iron_quota = 3e-6)
 
-    diat2 = diatoms(nutrient_half_saturations = (NO₃ = 0.8, NH₄ = 0.08, PO₄ = 0.06, DOP = 0.6, Fe = 9e-5, Si = 1.1),
+    diat2 = MARBL_diatoms(nutrient_half_saturations = (NO₃ = 0.8, NH₄ = 0.08, PO₄ = 0.06, DOP = 0.6, Fe = 9e-5, Si = 1.1),
                     maximum_growth_rate = 3.6 / day, initial_light_slope = 0.32 / day,
                     maximum_chlorophyll_nitrogen_ratio = 3.8, quadratic_mortality_rate = 0.012 / day,
                     loss_threshold = 0.025, maximum_iron_quota = 40e-6, minimum_iron_quota = 3e-6)
 
     zoo = Heterotroph(grazing = (Grazing(prey = (:sp, :cocco)),
-                                 zooplankton().grazing[2],
+                                 MARBL_zooplankton().grazing[2],
                                  Grazing(prey = (:diaz, :diat2), grazing_half_saturation = 1.05, particulate_fraction = 0.1)))
 
     zoo2 = Heterotroph(grazing = (Grazing(prey = :diat2, maximum_grazing_rate = 2.4 / day, grazing_half_saturation = 0.9,
@@ -40,7 +40,7 @@ function marbl_plankton(::Val{:general5})
                                           zooplankton_fraction = 0.26, particulate_fraction = 0.05, detritus_fraction = 0.1)),
                        mortality_rate = 0.12 / day, quadratic_mortality_rate = 0.35 / day, loss_threshold = 0.06)
 
-    return ManyPhytoZoo(autotrophs = (sp = small_phytoplankton(), diat = diatoms(), diaz = diazotrophs(), cocco = cocco, diat2 = diat2),
+    return ManyPhytoZoo(autotrophs = (sp = MARBL_small_phytoplankton(), diat = MARBL_diatoms(), diaz = MARBL_diazotrophs(), cocco = cocco, diat2 = diat2),
                         zooplankton = (; zoo, zoo2))
 end
 

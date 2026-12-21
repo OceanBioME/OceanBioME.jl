@@ -7,6 +7,7 @@ export LOBSTER, NPZD, ImplicitBiology, MITgcmDIC
 export Nutrients, N, PO₄, Si, Fe, NitrateAmmonia, SimpleIron, ParticleScavenging, PrognosticLigand
 export CarbonateSystem, ExplicitCalciumCarbonate, ImplicitCalciumCarbonate
 export Abiotic, ImplicitProductivity, IronQuota, GrowthDependentRainRatio, PhytoZoo, ManyPhytoZoo, Autotroph, Heterotroph, Grazing
+export MARBL_plankton, MARBL_small_phytoplankton, MARBL_diatoms, MARBL_diazotrophs, MARBL_zooplankton
 export Detritus, DissolvedParticulate, InstantRemineralisationDetritus, CarbonNitrogenDissolvedParticulate, MultiElementRefractoryDissolvedParticulate
 export Oxygen
 export BurialSediment, TEOS10Conversion, burial_diagnostics
