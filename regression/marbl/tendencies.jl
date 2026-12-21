@@ -98,7 +98,7 @@ function tendency_regression(arch, case; tolerance = 1e-11, tolerances = (Fe = 1
 
         # the oxygen is the preset's but for MARBL's field of factors on its consumption, in the case which has one
         scale_factor = CenterField(grid)
-        scaled_oxygen_consumption && set_from_marbl!(scale_factor, oxygen_consumption_scale_factor, column)
+        scaled_oxygen_consumption && set_from_reference!(scale_factor, oxygen_consumption_scale_factor, column)
 
         oxygen = scaled_oxygen_consumption ?
             (; oxygen = Oxygen(; production_oxygen_carbon_ratio = 138 / 117, nitrogen_fixation_oxygen_carbon_ratio = 150 / 117,
@@ -124,17 +124,17 @@ function tendency_regression(arch, case; tolerance = 1e-11, tolerances = (Fe = 1
                                              sediment_flux = on_architecture(arch, bottom_up(sediment_iron_flux, column, size(grid, 3)))))
 
         water_pressure = CenterField(grid)
-        set_from_marbl!(water_pressure, pressure, column)
+        set_from_reference!(water_pressure, pressure, column)
 
         model = NonhydrostaticModel(grid; biogeochemistry, tracers = (:T, :S), forcing = (; Fe = iron_sources),
                                           auxiliary_fields = (; pressure = water_pressure),
                                           buoyancy = nothing, advection = nothing, closure = nothing)
 
         for name in filter(!=(:S), keys(model.tracers))
-            set_from_marbl!(model.tracers[name], marbl_variable(case, marbl_name(name)), column)
+            set_from_reference!(model.tracers[name], marbl_variable(case, marbl_name(name)), column)
         end
 
-        set_from_marbl!(model.tracers.S, salinity, column)
+        set_from_reference!(model.tracers.S, salinity, column)
         update_state!(model)
 
         Nz = size(grid, 3)
@@ -143,7 +143,7 @@ function tendency_regression(arch, case; tolerance = 1e-11, tolerances = (Fe = 1
             J = marbl_variable(case, "J_" * marbl_name(name))
             threshold = relative_threshold * maximum(abs, J[1:Nz, column])
 
-            absolute, relative = marbl_difference(model.timestepper.Gⁿ[name], J, column; threshold, cells = floor ? (1:1) : (2:Nz))
+            absolute, relative = reference_difference(model.timestepper.Gⁿ[name], J, column; threshold, cells = floor ? (1:1) : (2:Nz))
             differences[(name, floor)] = max.(get(differences, (name, floor), (0.0, 0.0)), (absolute, relative))
         end
     end

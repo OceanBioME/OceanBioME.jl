@@ -1,8 +1,9 @@
 include("dependencies_for_runtests.jl")
-include("../regression/marbl_cases.jl")
-include("../regression/carbonate_chemistry.jl")
-include("../regression/light.jl")
-include("../regression/tendencies.jl")
+include("../regression/common.jl")
+include("../regression/marbl/cases.jl")
+include("../regression/marbl/carbonate_chemistry.jl")
+include("../regression/marbl/light.jl")
+include("../regression/marbl/tendencies.jl")
 
 @testset "MARBL carbonate chemistry" begin
     for row in carbonate_chemistry_regression(architecture, "cesm2.1")

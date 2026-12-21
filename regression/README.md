@@ -39,14 +39,14 @@ quantity, writes it to `--output`, and exits non-zero if any relative difference
   radiation sub-column separately.
 
 - `tendencies`: the `MARBL` preset for each column, with the case's plankton (the general sets are in
-  `tendencies.jl`) and the preset's own nutrients, detritus, calcium carbonate and oxygen, MARBL's carbonate chemistry
+  `marbl/tendencies.jl`) and the preset's own nutrients, detritus, calcium carbonate and oxygen, MARBL's carbonate chemistry
   in place of the default, the preset's `BurialSediment` with MARBL's calcium and without the TEOS-10 conversion
   (with MARBL's `pressure` as the model's `pressure` field), and MARBL's state, light, dust and `o2_consumption_scalef` (which replaces the preset's oxygen
   in the case which has it, `cesm2.1`), with the iron of the dissolving dust and `iron_sed_flux` added as a forcing on `Fe`, against
   MARBL's `J_<tracer>`, separately above the floor cell and in it; the relative difference is only measured where `J`
   exceeds 1e-9 of its largest magnitude in the column, and elsewhere the absolute difference is held to that. Every
   tracer is held to the tolerance in every cell. The carbon dioxide of the coccolithophores is the model's own, from
-  MARBL's carbonate chemistry (`carbonate_chemistry.jl`) at MARBL's pressure.
+  MARBL's carbonate chemistry (`marbl/carbonate_chemistry.jl`) at MARBL's pressure.
 
 No column of the cases reaches the calcification of a bloom (`spC` above 2.5 mmol C/m³), and MARBL's
 `DOP_loss_P_bal` is zero in all of them, so the cases check neither.

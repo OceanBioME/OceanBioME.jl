@@ -10,10 +10,11 @@
 using ArgParse: @add_arg_table!, ArgParseSettings, parse_args
 using Printf: @sprintf
 
-include("marbl_cases.jl")
-include("carbonate_chemistry.jl")
-include("light.jl")
-include("tendencies.jl")
+include("common.jl")
+include("marbl/cases.jl")
+include("marbl/carbonate_chemistry.jl")
+include("marbl/light.jl")
+include("marbl/tendencies.jl")
 
 settings = ArgParseSettings(description = "Compare OceanBioME against MARBL Fortran driver output.")
 
