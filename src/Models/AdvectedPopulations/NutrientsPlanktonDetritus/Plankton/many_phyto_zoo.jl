@@ -610,12 +610,9 @@ named(z::Heterotroph, name) =
                 map(r -> Grazing(map(prey -> Val(Symbol(prey, :C)), r.prey), ntuple(n -> getfield(r, n + 1), fieldcount(Grazing) - 1)...), z.grazing),
                 z.temperature_dependence, z.mortality_rate, z.quadratic_mortality_rate, z.loss_threshold)
 
-tracer_name(::Val{name}) where name = name
-
 members(p::ManyPhytoZoo) = (values(p.autotrophs)..., values(p.zooplankton)...)
 
-required_biogeochemical_tracers(p::ManyPhytoZoo) =
-    map(tracer_name, filter(!isnothing, mapreduce(member -> values(member.tracers), (a, b) -> (a..., b...), members(p))))
+required_biogeochemical_tracers(p::ManyPhytoZoo) = member_tracer_names(members(p))
 
 carbon_dioxide_fields(::Nothing) = NamedTuple()
 carbon_dioxide_fields(carbon_dioxide) = (; carbon_dioxide.CO₂)
@@ -648,28 +645,15 @@ chlorophyll(p::ManyPhytoZoo, model) = KernelFunctionOperation{Center, Center, Ce
 
 @inline nutrient_half_saturations(a::Autotroph, ::Val{name}) where name = getproperty(a.nutrient_half_saturations, name)
 
-# The tracers of the members are named when the component is constructed, so the tendency of `name` is generated
-# from the names held in the types of the members.
-@inline @generated function component_tendency(i, j, k, grid, p::ManyPhytoZoo{FT, A, Z}, ::Val{name}, bgc::NPD, clock, fields, auxiliary_fields) where {FT, A, Z, name}
-    for (n, autotroph) in enumerate(fieldtypes(A)), (element, tracer) in zip(fieldnames(fieldtype(autotroph, :tracers)), fieldtypes(fieldtype(autotroph, :tracers)))
-        tracer === Val{name} && return quote
-            $(Expr(:meta, :inline))
-            a = p.autotrophs[$n]
-            return growth(i, j, k, grid, a, bgc, fields, auxiliary_fields).$element -
-                   quotas(i, j, k, a, p, fields).$element * losses(i, j, k, grid, a, p, fields).total
-        end
-    end
+@inline component_tendency(i, j, k, grid, p::ManyPhytoZoo{FT}, val_name::Val, bgc::NPD, clock, fields, auxiliary_fields) where FT =
+    community_tendency(i, j, k, grid, members(p), val_name, p, bgc, fields, auxiliary_fields, zero(FT))
 
-    for (n, zooplankton) in enumerate(fieldtypes(Z))
-        fieldtype(zooplankton, :tracers) === typeof((; C = Val(name))) && return quote
-            $(Expr(:meta, :inline))
-            z = p.zooplankton[$n]
-            return first(ingestion(i, j, k, grid, z, p, fields)) - losses(i, j, k, grid, z, p, fields).total
-        end
-    end
+@inline member_tendency(i, j, k, grid, a::Autotroph, ::Val{element}, p, bgc, fields, auxiliary_fields) where element =
+    getproperty(growth(i, j, k, grid, a, bgc, fields, auxiliary_fields), element) -
+    getproperty(quotas(i, j, k, a, p, fields), element) * losses(i, j, k, grid, a, p, fields).total
 
-    return :(zero($FT))
-end
+@inline member_tendency(i, j, k, grid, z::Heterotroph, ::Val{:C}, p, bgc, fields, auxiliary_fields) =
+    first(ingestion(i, j, k, grid, z, p, fields)) - losses(i, j, k, grid, z, p, fields).total
 
 #####
 ##### MARBL's `setup_local_tracers` and `autotroph_zero_consistency_enforce`
@@ -903,12 +887,6 @@ end
 
     return P′, relationship.maximum_grazing_rate * Tf * Z * limitation
 end
-
-@inline add(a::NamedTuple, b::NamedTuple) = NamedTuple{keys(a)}(map(+, values(a), values(b)))
-
-# the sum of a tuple of `NamedTuple`s
-@inline summed(terms::Tuple{Any}) = first(terms)
-@inline summed(terms::Tuple) = add(first(terms), summed(Base.tail(terms)))
 
 # the carbon of `prey` grazed by all the zooplankton, and how much of it goes to them, sinking particles and dissolved
 # organic carbon
