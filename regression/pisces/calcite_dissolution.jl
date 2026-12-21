@@ -7,8 +7,8 @@ using Oceananigans.TimeSteppers: update_state!
     calcite_dissolution_regression(arch, case; tolerance = 1e-9)
 
 Compare the `CaCO₃`, `DIC` and `Alk` tendencies of an `ExplicitCalciumCarbonate`, given NEMO's calcite saturation
-`F_lys_zomegaca` and its dissolution rate `kdca` (per month of 365/12 days, p4zlys.F90:113,185) and order `nca`, with
-NEMO's calcite dissolution `Jlys_` in every column of `case`. Returns one row per tracer with the largest absolute
+`F_lys_zomegaca`, its dissolution rate `kdca` (per month of 365/12 days, p4zlys.F90:113,185) and order `nca`, and
+its exponent of 0.11 from a saturation of 0.8, with NEMO's calcite dissolution `Jlys_` in every column of `case`. Returns one row per tracer with the largest absolute
 and relative differences.
 """
 function calcite_dissolution_regression(arch, case; tolerance = 1e-9)
@@ -26,7 +26,9 @@ function calcite_dissolution_regression(arch, case; tolerance = 1e-9)
 
         inorganic_carbon = ExplicitCalciumCarbonate(grid; prescribed_saturation,
                                                           calcium_carbonate_dissolution_rate = pisces_namelist_parameter(case, "kdca") / month,
-                                                          calcium_carbonate_dissolution_exponent = pisces_namelist_parameter(case, "nca"))
+                                                          calcium_carbonate_dissolution_exponent = pisces_namelist_parameter(case, "nca"),
+                                                          calcium_carbonate_dissolution_threshold = 0.8, # p4zlys.F90:104
+                                                          calcium_carbonate_near_saturation_dissolution_exponent = 0.11) # p4zlys.F90:91,109
 
         biogeochemistry = NutrientsPlanktonDetritus(grid; plankton = Abiotic(),
                                                           nutrients = Nutrients(nothing, nothing, nothing, nothing),

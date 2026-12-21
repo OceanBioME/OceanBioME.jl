@@ -101,9 +101,6 @@ K₁ and K₂ account for up to 1.7e-3 of the pH, K_B for 6e-4 and K_W for 2e-4.
 
 ### Checks
 
-- `calcite_dissolution`: `ExplicitCalciumCarbonate`, given NEMO's saturation and its `kdca` and `nca` as the
-  dissolution rate (per month of 365/12 days) and exponent, against NEMO's `Jlys_CaCO3`, `Jlys_DIC` and
-  `Jlys_Alkalini`. NEMO dissolves as `kdca (1 - Ω)^nca` below a saturation of 0.8 and as
-  `kdca 0.2^(nca - 0.11) (1 - Ω)^0.11` from 0.8 to 1 (`p4zlys.F90:96-113`), and `ExplicitCalciumCarbonate` has only
-  the first, so the check passes at `KERFIX` and `DYFAMED`, where no water is undersaturated, and fails at `BATS`,
-  `HOT` and `NABE`, which have cells between 0.8 and 1.
+- `calcite_dissolution`: `ExplicitCalciumCarbonate`, given NEMO's saturation, its `kdca` and `nca` as the
+  dissolution rate (per month of 365/12 days) and exponent, and its exponent of 0.11 between a saturation of 0.8 and
+  saturation (`p4zlys.F90:96-113`), against NEMO's `Jlys_CaCO3`, `Jlys_DIC` and `Jlys_Alkalini`.
