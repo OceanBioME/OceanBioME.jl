@@ -11,6 +11,7 @@ export Nutrients, NitrateAmmonia, SimpleIron, ParticleScavenging, PrognosticLiga
 export CarbonateSystem, ExplicitCalciumCarbonate, ImplicitCalciumCarbonate
 export Abiotic, ImplicitProductivity, IronQuota, GrowthDependentRainRatio, PhytoZoo, ManyPhytoZoo, Autotroph, Heterotroph, Grazing, PISCESPlankton, MixedQuotaAutotroph
 export Detritus, DissolvedParticulate, InstantRemineralisationDetritus, CarbonNitrogenDissolvedParticulate, MultiElementRefractoryDissolvedParticulate
+export ClassTransfers, AggregationTerm, Fragmentation
 export Oxygen
 
 export SugarKelp, SugarKelpParticles, GiantKelp

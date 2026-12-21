@@ -18,13 +18,15 @@ Keyword Arguments
 - `grid`: (required) the geometry, needed to configure the sinking
 - `dissolved_names`, `particulate_names`: the tracer name(s) of each dissolved / particulate class
 - `dissolved_remineralisation_rate`, `particulate_remineralisation_rate`: per-class remineralisation
-  rates (1/s); with `implicit_sinking` the particulate rates only set the default `dissolution_lengths`
+  rates (1/s), each a number, a field, or a function called as `r(i, j, k, grid, bgc, fields, auxiliary_fields)`;
+  with `implicit_sinking` the particulate rates only set the default `dissolution_lengths`
 - `dissolved_waste_partitioning`, `particulate_waste_partitioning`: how dissolved / solid plankton
   waste is split across the classes (each sums to 1)
 - `dissolved_fraction_of_remineralisation`: the fraction of each particulate class's remineralisation
   that passes through the dissolved pool rather than directly to inorganic nutrients
-- `sinking_speeds`: the downward sinking speed of each particulate class (m/s); with
-  `implicit_sinking` they only set the default `dissolution_lengths`
+- `sinking_speeds`: the downward sinking speed of each particulate class (m/s), a number, a field, or a
+  function called as `w(i, j, k, grid, bgc, fields, auxiliary_fields)` at the bottom face of cell `k` every time
+  step; with `implicit_sinking` they only set the default `dissolution_lengths`
 - `dissolution_lengths`: a `NamedTuple` by particulate name of the dissolution length scale of each
   particulate class (m), numbers or functions of `(i, j, k, grid, clock, fields)`; only used with
   `implicit_sinking`
@@ -32,10 +34,12 @@ Keyword Arguments
 - `store_flux`: with `implicit_sinking`, whether the sinking flux through the bottom face of every cell
   is stored
 - `open_bottom`: whether particulate detritus can sink out of the bottom of the domain
+- `class_transfers`: `nothing` or the [`ClassTransfers`](@ref) between the classes, which need the classes to be
+  tracers, so cannot be used with `implicit_sinking`
 """
-struct DissolvedParticulate{N, M, DN, PN, FN, FM, SK} <: AbstractSinkingDetritus{SK}
-         dissolved_remineralisation_rate :: FN
-       particulate_remineralisation_rate :: FM
+struct DissolvedParticulate{N, M, DN, PN, FN, FM, SK, RN, RM, CT} <: AbstractSinkingDetritus{SK}
+         dissolved_remineralisation_rate :: RN
+       particulate_remineralisation_rate :: RM
 
             dissolved_waste_partitioning :: FN
           particulate_waste_partitioning :: FM
@@ -43,6 +47,8 @@ struct DissolvedParticulate{N, M, DN, PN, FN, FM, SK} <: AbstractSinkingDetritus
   dissolved_fraction_of_remineralisation :: FM
 
                                  sinking :: SK
+
+                         class_transfers :: CT
 end
 
 function DissolvedParticulate(FT = Float64;
@@ -53,33 +59,37 @@ function DissolvedParticulate(FT = Float64;
                               dissolved_fraction_of_remineralisation,
                               sinking,
                               dissolved_names,
-                              particulate_names)
+                              particulate_names,
+                              class_transfers = nothing)
+
+    sinking isa ImplicitSinking && !isnothing(class_transfers) &&
+        throw(ArgumentError("Class transfers need the particulate classes to be tracers, so cannot be used with implicit sinking"))
 
     dissolved_names = possibly_tuple(dissolved_names)
     particulate_names = possibly_tuple(particulate_names)
 
-    dissolved_remineralisation_rate = convert.(FT, dissolved_remineralisation_rate)
-    particulate_remineralisation_rate = convert.(FT, particulate_remineralisation_rate)
+    dissolved_remineralisation_rate = convert_parameter(FT, dissolved_remineralisation_rate)
+    particulate_remineralisation_rate = convert_parameter(FT, particulate_remineralisation_rate)
     dissolved_waste_partitioning = convert.(FT, dissolved_waste_partitioning)
     particulate_waste_partitioning = convert.(FT, particulate_waste_partitioning)
     dissolved_fraction_of_remineralisation = convert.(FT, dissolved_fraction_of_remineralisation)
-
-    DN = typeof(dissolved_names)
-    PN = typeof(particulate_names)
-    FN = typeof(dissolved_remineralisation_rate)
-    FM = typeof(particulate_remineralisation_rate)
-    SK = typeof(sinking)
 
     return DissolvedParticulate{length(dissolved_names),
                                 length(particulate_names),
                                 dissolved_names,
                                 particulate_names,
-                                FN, FM, SK}(dissolved_remineralisation_rate,
-                                            particulate_remineralisation_rate,
-                                            dissolved_waste_partitioning,
-                                            particulate_waste_partitioning,
-                                            dissolved_fraction_of_remineralisation,
-                                            sinking)
+                                typeof(dissolved_waste_partitioning),
+                                typeof(particulate_waste_partitioning),
+                                typeof(sinking),
+                                typeof(dissolved_remineralisation_rate),
+                                typeof(particulate_remineralisation_rate),
+                                typeof(class_transfers)}(dissolved_remineralisation_rate,
+                                                       particulate_remineralisation_rate,
+                                                       dissolved_waste_partitioning,
+                                                       particulate_waste_partitioning,
+                                                       dissolved_fraction_of_remineralisation,
+                                                       sinking,
+                                                       class_transfers)
 end
 
 required_biogeochemical_tracers(dp::DissolvedParticulate{N, M, DN, PN}) where {N, M, DN, PN} =
@@ -99,19 +109,20 @@ function DissolvedParticulate(grid::AbstractGrid{FT}, dissolved_names = :DOM, pa
                               particulate_waste_partitioning = default_partitioning(particulate_names),
                               dissolved_fraction_of_remineralisation = repeat_property(particulate_names, one(FT)),
                               sinking_speeds = default_sinking_speeds(particulate_names),
-                              dissolution_lengths = # m
-                                NamedTuple{possibly_tuple(particulate_names)}(possibly_tuple(values(sinking_speeds) ./ values(particulate_remineralisation_rate))),
+                              dissolution_lengths = nothing, # m
                               implicit_sinking = false,
                               store_flux = false,
-                              open_bottom = true) where FT
+                              open_bottom = true,
+                              class_transfers = nothing) where FT
 
     particulate_names = possibly_tuple(particulate_names)
 
     if implicit_sinking
-        sinking = ImplicitSinking(grid, dissolution_lengths; open_bottom, store_flux)
+        lengths = something(dissolution_lengths,
+                            NamedTuple{particulate_names}(possibly_tuple(values(sinking_speeds) ./ values(particulate_remineralisation_rate))))
+        sinking = ImplicitSinking(grid, lengths; open_bottom, store_flux)
     else
-        sinking_velocities = setup_velocity_fields(NamedTuple{particulate_names}(sinking_speeds), grid, open_bottom; three_D = true)
-        sinking = ExplicitSinking(sinking_velocities)
+        sinking = ExplicitSinking(grid, NamedTuple{particulate_names}(possibly_tuple(sinking_speeds)), open_bottom)
     end
 
     return DissolvedParticulate(FT;
@@ -122,7 +133,8 @@ function DissolvedParticulate(grid::AbstractGrid{FT}, dissolved_names = :DOM, pa
                                 dissolved_fraction_of_remineralisation,
                                 sinking,
                                 dissolved_names,
-                                particulate_names)
+                                particulate_names,
+                                class_transfers)
 end
 
 possibly_tuple(names) = names
@@ -144,33 +156,55 @@ default_partitioning(::Symbol, FT=Float64) = one(FT)
 # is constructed (they are the `DN` and `PN` type parameters), so rather than one method per name
 # the tendency of `name` is generated from its position in those tuples; a name that is not one
 # of the classes contributes nothing (see `component_tendency` in nutrients_plankton_detritus.jl).
-@inline @generated function component_tendency(i, j, k, grid, detritus::DissolvedParticulate{N, M, DN, PN}, val_name::Val{name},
-                                               bgc::NPD_DP{FT}, clock, fields, auxiliary_fields) where {N, M, DN, PN, name, FT}
+@inline @generated function component_tendency(i, j, k, grid, detritus::DissolvedParticulate{N, M, DN, PN, <:Any, <:Any, <:Any, <:Any, <:Any, CT},
+                                               val_name::Val{name}, bgc::NPD_DP{FT}, clock, fields, auxiliary_fields) where {N, M, DN, PN, CT, name, FT}
     n = findfirst(==(name), DN)
     m = findfirst(==(name), PN)
     tracer = QuoteNode(name)
 
+    # the transfers between classes, which add nothing to the tendency without them
+    transfers = CT === Nothing ? () : (:(net_transfer(i, j, k, grid, detritus.class_transfers, val_name, bgc, fields, auxiliary_fields)),)
+
     if !isnothing(n) # a dissolved class
         return quote
             $(Expr(:meta, :inline))
-            @inbounds (
+            @inbounds +(
                 dissolved_waste(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields) * detritus.dissolved_waste_partitioning[$n]
               + dissolved_remineralisation(i, j, k, grid, detritus, bgc, fields, auxiliary_fields) * detritus.dissolved_waste_partitioning[$n]
               - grazing(i, j, k, grid, val_name, bgc.plankton, bgc, fields, auxiliary_fields)
-              - detritus.dissolved_remineralisation_rate[$n] * fields[$tracer][i, j, k]
+              - class_remineralisation_rate(i, j, k, grid, detritus, val_name, bgc, fields, auxiliary_fields) * fields[$tracer][i, j, k],
+              $(transfers...)
             )
         end
     elseif !isnothing(m) # a particulate class
         return quote
             $(Expr(:meta, :inline))
-            @inbounds (
+            @inbounds +(
                 particulate_production(i, j, k, grid, bgc, fields, auxiliary_fields) * detritus.particulate_waste_partitioning[$m]
               - grazing(i, j, k, grid, val_name, bgc.plankton, bgc, fields, auxiliary_fields)
-              - detritus.particulate_remineralisation_rate[$m] * fields[$tracer][i, j, k]
+              - class_remineralisation_rate(i, j, k, grid, detritus, val_name, bgc, fields, auxiliary_fields) * fields[$tracer][i, j, k],
+              $(transfers...)
             )
         end
     else
         return :(zero($FT))
+    end
+end
+
+"""
+    class_remineralisation_rate(i, j, k, grid, detritus::DissolvedParticulate, val_name::Val, bgc, fields, auxiliary_fields)
+
+Return the rate (1/s) at which each unit of the class `val_name` of `detritus` is remineralised in cell `(i, j, k)`.
+"""
+@inline @generated function class_remineralisation_rate(i, j, k, grid, detritus::DissolvedParticulate{N, M, DN, PN}, ::Val{name},
+                                                        bgc, fields, auxiliary_fields) where {N, M, DN, PN, name}
+    n = findfirst(==(name), DN)
+    rate = isnothing(n) ? :(class_parameter(detritus.particulate_remineralisation_rate, $(findfirst(==(name), PN)))) :
+                          :(class_parameter(detritus.dissolved_remineralisation_rate, $n))
+
+    return quote
+        $(Expr(:meta, :inline))
+        local_value($rate, i, j, k, grid, bgc, fields, auxiliary_fields)
     end
 end
 
@@ -201,7 +235,7 @@ end
     push!(combined.args, :(total = zero($FT)))
     push!(combined.args, :(hard = hard_organic_remineralisation(i, j, k, grid, bgc.inorganic_carbon, bgc, fields, auxiliary_fields)))
     for (m, name) in enumerate(PN)
-        push!(combined.args, :(total += (fields[$(QuoteNode(name))][i, j, k] * detritus.particulate_remineralisation_rate[$m] +
+        push!(combined.args, :(total += (fields[$(QuoteNode(name))][i, j, k] * class_remineralisation_rate(i, j, k, grid, detritus, Val($(QuoteNode(name))), bgc, fields, auxiliary_fields) +
                                          hard * detritus.particulate_waste_partitioning[$m]) *
                         detritus.dissolved_fraction_of_remineralisation[$m]))
     end
@@ -231,13 +265,13 @@ end
     push!(combined.args, :(total = zero($FT)))
     push!(combined.args, :(hard = hard_organic_remineralisation(i, j, k, grid, bgc.inorganic_carbon, bgc, fields, auxiliary_fields)))
     for (m, name) in enumerate(PN)
-        push!(combined.args, :(total += (fields[$(QuoteNode(name))][i, j, k] * detritus.particulate_remineralisation_rate[$m] +
+        push!(combined.args, :(total += (fields[$(QuoteNode(name))][i, j, k] * class_remineralisation_rate(i, j, k, grid, detritus, Val($(QuoteNode(name))), bgc, fields, auxiliary_fields) +
                                          hard * detritus.particulate_waste_partitioning[$m]) *
                         (one($FT) - detritus.dissolved_fraction_of_remineralisation[$m])))
     end
     for (n, name) in enumerate(DN)
         push!(combined.args, :(total += fields[$(QuoteNode(name))][i, j, k] *
-                        detritus.dissolved_remineralisation_rate[$n]))
+                        class_remineralisation_rate(i, j, k, grid, detritus, Val($(QuoteNode(name))), bgc, fields, auxiliary_fields)))
     end
     push!(combined.args, :(return total))
     return combined
@@ -254,7 +288,7 @@ end
     end
     for (n, name) in enumerate(DN)
         push!(combined.args, :(total += fields[$(QuoteNode(name))][i, j, k] *
-                        detritus.dissolved_remineralisation_rate[$n]))
+                        class_remineralisation_rate(i, j, k, grid, detritus, Val($(QuoteNode(name))), bgc, fields, auxiliary_fields)))
     end
     push!(combined.args, :(return total))
     return combined
@@ -265,7 +299,7 @@ end
     push!(combined.args, :(total = zero($FT)))
     for (m, name) in enumerate(PN)
         push!(combined.args, :(total += fields[$(QuoteNode(name))][i, j, k] *
-                        detritus.particulate_remineralisation_rate[$m]))
+                        class_remineralisation_rate(i, j, k, grid, detritus, Val($(QuoteNode(name))), bgc, fields, auxiliary_fields)))
     end
     push!(combined.args, :(total += dissolved_waste(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields)))
     push!(combined.args, :(return total * carbon_ratio(i, j, k, grid, bgc.plankton, bgc, fields) *
@@ -287,26 +321,23 @@ end
 
 # admin
 
-function Adapt.adapt_structure(to, detritus::DissolvedParticulate{N, M, DN, PN}) where {N, M, DN, PN}
+function Adapt.adapt_structure(to, detritus::DissolvedParticulate{N, M, DN, PN, FN, FM}) where {N, M, DN, PN, FN, FM}
     dissolved_remineralisation_rate = adapt(to, detritus.dissolved_remineralisation_rate)
     particulate_remineralisation_rate = adapt(to, detritus.particulate_remineralisation_rate)
-    dissolved_waste_partitioning = adapt(to, detritus.dissolved_waste_partitioning)
-    particulate_waste_partitioning = adapt(to, detritus.particulate_waste_partitioning)
-    dissolved_fraction_of_remineralisation = adapt(to, detritus.dissolved_fraction_of_remineralisation)
     sinking = adapt(to, detritus.sinking)
+    class_transfers = adapt(to, detritus.class_transfers)
 
-    FN = typeof(dissolved_remineralisation_rate)
-    FM = typeof(particulate_remineralisation_rate)
-    SK = typeof(sinking)
-
-    return DissolvedParticulate{N, M, DN, PN, FN, FM, SK}(
-        dissolved_remineralisation_rate,
-        particulate_remineralisation_rate,
-        dissolved_waste_partitioning,
-        particulate_waste_partitioning,
-        dissolved_fraction_of_remineralisation,
-        sinking
-    )
+    return DissolvedParticulate{N, M, DN, PN, FN, FM,
+                                typeof(sinking),
+                                typeof(dissolved_remineralisation_rate),
+                                typeof(particulate_remineralisation_rate),
+                                typeof(class_transfers)}(dissolved_remineralisation_rate,
+                                                       particulate_remineralisation_rate,
+                                                       detritus.dissolved_waste_partitioning,
+                                                       detritus.particulate_waste_partitioning,
+                                                       detritus.dissolved_fraction_of_remineralisation,
+                                                       sinking,
+                                                       class_transfers)
 end
 
 Base.summary(dp::DissolvedParticulate{N, M}) where {N, M} =
@@ -330,6 +361,10 @@ function Base.show(io::IO, dp::DissolvedParticulate{N, M, ND, NP, <:Any, <:Any, 
 
     if M>1
         msg *= "├── Particulate waste partitioning : $(dp.particulate_waste_partitioning)\n"
+    end
+
+    if !isnothing(dp.class_transfers)
+        msg *= "├── " * replace(sprint(show, dp.class_transfers), "\n" => "\n│   ") * "\n"
     end
 
     msg *= "└── Particle sinking speeds\n"

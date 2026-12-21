@@ -73,6 +73,7 @@ bgc_pages = [
     "NPZD" => "model_components/biogeochemical/NPZ.md",
     "ImplicitBiology" => "model_components/biogeochemical/ImplicitBiology.md",
     "Multi-element detritus" => "model_components/biogeochemical/multi_element_detritus.md",
+    "Detritus class transfers" => "model_components/biogeochemical/detritus_class_transfers.md",
     "Iron and ligand" => "model_components/biogeochemical/iron_and_ligand.md",
     "ManyPhytoZoo" => "model_components/biogeochemical/many_phyto_zoo.md",
     "PISCESPlankton" => "model_components/biogeochemical/pisces_plankton.md",

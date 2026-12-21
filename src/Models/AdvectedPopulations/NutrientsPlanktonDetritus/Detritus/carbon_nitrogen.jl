@@ -35,7 +35,8 @@ Keyword Arguments
   `large_particle_remineralisation_dissolved_fraction`: the fraction of each particulate class's
   remineralisation that passes through the dissolved pool
 - `sinking_speeds`: a `NamedTuple` `(sPO = …, bPO = …)` of the small/large particle sinking speeds
-  (m/s); with `implicit_sinking` they only set the default `dissolution_lengths`
+  (m/s), numbers, fields, or functions called as `w(i, j, k, grid, bgc, fields, auxiliary_fields)` at the bottom
+  face of cell `k` every time step; with `implicit_sinking` they only set the default `dissolution_lengths`
 - `dissolution_lengths`: a `NamedTuple` `(sPO = …, bPO = …)` of the small/large particle dissolution
   length scales (m), numbers or functions of `(i, j, k, grid, clock, fields)`; only used with
   `implicit_sinking`
@@ -88,8 +89,7 @@ function CarbonNitrogenDissolvedParticulate(grid::AbstractGrid{FT};
                                      bPOC = dissolution_lengths.bPO)
         sinking = ImplicitSinking(grid, class_dissolution_lengths; open_bottom, store_flux)
     else
-        sinking_velocities = setup_velocity_fields(sinking_speeds, grid, open_bottom; three_D = true)
-        sinking = ExplicitSinking(sinking_velocities)
+        sinking = ExplicitSinking(grid, sinking_speeds, open_bottom)
     end
 
     SK = typeof(sinking)
