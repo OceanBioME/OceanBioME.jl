@@ -17,7 +17,7 @@ julia --project run_regression.jl --model=pisces --case=BATS
 ```
 
 `--model` is `marbl` (the default) or `pisces`. Without `--case` every case of the model runs, and without
-`--check` MARBL runs `carbonate_chemistry` and `light`, and PISCES `calcite_dissolution`, `light`, `phytoplankton_growth`, `phytoplankton_losses`, `particle_transfers` and `nitrogen_redox`. The script prints a
+`--check` MARBL runs `carbonate_chemistry` and `light`, and PISCES `calcite_dissolution`, `light`, `phytoplankton_growth`, `phytoplankton_losses`, `particle_transfers`, `particle_lability` and `nitrogen_redox`. The script prints a
 markdown table of the largest absolute and relative difference for each case and quantity, writes it to `--output`
 (`<model>_regression.md` by default), and exits non-zero if any relative difference exceeds its tolerance.
 
@@ -146,13 +146,22 @@ K₁ and K₂ account for up to 1.7e-3 of the pH, K_B for 6e-4 and K_W for 2e-4.
   the terms against the sum of the `T_agg` and `T_poc` terms; NEMO's particulate iron (`SFe`, `BFe`) moved at those
   rates against its iron terms of the two routines (`T_agg_zaggfe`, `T_poc_zofer`, `T_poc_zofer2`); and the sinking
   speeds, `wsbio` for `POC` and a function of the depth below the mixed layer and euphotic zone for `GOC`
-  (`p4zsink.F90:89-96`), at the bottom face of each level, against `wsbio3` and `wsbio4`. NEMO's shear `xdiss`, its
-  remineralisation rates `remintpoc_used` and `remintgoc_used` times `M_tgfunc`, `hmld` and `heup_01` are prescribed.
+  (`p4zsink.F90:89-96`), at the bottom face of each level, against `wsbio3` and `wsbio4`. The remineralisation rates are
+  those of the `particle_lability` check, and NEMO's shear `xdiss`, `hmld` and `heup_01` are prescribed.
   NEMO's aggregation iron flux is `zagg × SFe / (POC + rtrn)` (`p4zagg.F90:89`), so the iron moved at the detritus's
   rate is multiplied by `POC / (POC + rtrn)`, with the dump's `rtrn`; without it the difference is
   `rtrn / (POC + rtrn)`, up to 1.4e-8. With the namelists' `wsbio2max = wsbio2` the `GOC` speed is the same at every
   depth. The relative difference is only measured where NEMO's value exceeds 1e-9 of its largest magnitude in the
   column, and elsewhere the absolute difference is held to that.
+- `particle_lability`: the remineralisation rates of the `POC` and `GOC` of a `DissolvedParticulate` from a
+  `ReactivityContinuum` set up as `p4z_poc_lab` and `p4z_goc_lab` (`p4zpoc.F90:247-442`): NEMO's lability classes (the
+  dump's `alphan` and `reminp`), the `POC` steady and the `GOC` fresh in the mixed layer `hmld`, the shrinking of `GOC`
+  into `POC` carrying its lability, the temperature dependence `exp(0.0631 T)`, NEMO's sinking speeds, and NEMO's
+  production and consumption of the two classes by the other processes, `M_prodpoc`, `M_conspoc`, `M_prodgoc` and
+  `M_consgoc`, prescribed; against `remintpoc_used` and `remintgoc_used`, which NEMO recomputes at the dump step, the
+  first of a day. The lability classes of the gamma distribution are also compared with `alphan` and `reminp`, to
+  1e-9: NEMO's incomplete gamma function (`gamain`, `p4zpoc.F90`) differs from `ReactivityContinuum`'s by up to
+  2.7e-10.
 - `nitrogen_redox`: `NitrateAmmonia` with `HyperbolicLightInhibition`, `oxygen_limited_nitrification`, `anammox_nitrate_ratio` and
   `ImplicitNitrogenFixation`, and `Oxygen` with NEMO's anoxic fraction, denitrification and stoichiometry
   (`trcini_pisces.F90:189-194`, `p4zint.F90:87-96`, `p4zrem.F90:112-166`, `p4zsed.F90:222-254`), given NEMO's state after
