@@ -81,6 +81,7 @@ function NutrientsPlanktonDetritus(grid::AbstractGrid{FT};
     validate_followed_classes(component_sinking(inorganic_carbon), component_sinking(inorganic_carbon))
     validate_rain_ratio(plankton, inorganic_carbon)
     validate_many_phyto_zoo(plankton, nutrients, detritus)
+    validate_pisces_plankton(plankton, nutrients)
     validate_carbon_dioxide(plankton, inorganic_carbon)
     validate_interface_light(detritus, light_attenuation)
     validate_multi_element_detritus(detritus, nutrients, inorganic_carbon, oxygen, sediment)
@@ -452,6 +453,21 @@ function validate_many_phyto_zoo(plankton::ManyPhytoZoo, nutrients, detritus)
 
     detritus isa MultiElementRefractoryDissolvedParticulate ||
         throw(ArgumentError("`ManyPhytoZoo` needs `MultiElementRefractoryDissolvedParticulate` as the detritus"))
+
+    return nothing
+end
+
+validate_pisces_plankton(plankton, nutrients) = nothing
+
+function validate_pisces_plankton(plankton::PISCESPlankton, nutrients)
+    nutrients.nitrogen isa NitrateAmmonia ||
+        throw(ArgumentError("`PISCESPlankton` needs `NitrateAmmonia` as the nitrogen nutrient"))
+
+    isnothing(nutrients.phosphate) && throw(ArgumentError("`PISCESPlankton` needs a phosphate nutrient"))
+    isnothing(nutrients.iron) && throw(ArgumentError("`PISCESPlankton` needs an iron nutrient"))
+
+    any(a -> !isnothing(a.silicification), plankton.phytoplankton) && isnothing(nutrients.silicate) &&
+        throw(ArgumentError("A `PISCESPlankton` with a silicifying phytoplankton needs a silicate nutrient"))
 
     return nothing
 end
