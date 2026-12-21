@@ -28,6 +28,8 @@ import Oceananigans.Biogeochemistry:
                     replicates = 1,
                     calcium_carbonate_dissolution_rate = 0.197 / day,
                     calcium_carbonate_dissolution_exponent = 1,
+                    calcium_carbonate_dissolution_threshold = nothing,
+                    calcium_carbonate_near_saturation_dissolution_exponent = calcium_carbonate_dissolution_exponent,
                     calcium_carbonate_precipitation_rate = 0,
                     calcium_carbonate_precipitation_exponent = 1,
                     calcium_carbonate_sinking_speed = 10 / day,
@@ -51,9 +53,20 @@ and dissolves at a saturation-dependent rate
     dissolution = calcium_carbonate_dissolution_rate * max(0, 1 - Ω)^calcium_carbonate_dissolution_exponent * CaCO₃
 
 where `Ω` is the calcium carbonate saturation state, computed each step from `DIC`, `Alk`, `T`, `S` via
-`carbon_chemistry` unless a `prescribed_saturation` is given. This dissolution law, and the default
-`calcium_carbonate_dissolution_rate` of 0.197/day, follow PISCES-v2 [Aumont2015](@citet). An optional abiotic precipitation, **off by default**
-(`calcium_carbonate_precipitation_rate = 0`), follows a mirror law when the water is supersaturated
+`carbon_chemistry` unless a `prescribed_saturation` is given. The default rate (0.197/day) and exponent (1) are those
+of the `Calcite` parameters of OceanBioME's `PISCES` model.
+
+With a `calcium_carbonate_dissolution_threshold` `Ω₀` the law above holds only below `Ω₀`, and between `Ω₀` and
+saturation the dissolution follows a second power of the undersaturation, with the
+`calcium_carbonate_near_saturation_dissolution_exponent` `n`, scaled so that the two meet at `Ω₀`:
+
+    dissolution = calcium_carbonate_dissolution_rate * (1 - Ω₀)^(m - n) * max(0, 1 - Ω)^n * CaCO₃
+
+where `m` is the `calcium_carbonate_dissolution_exponent`. The PISCES of NEMO 4.2.3 (`p4zlys.F90`) dissolves calcite
+in this way with a rate of 100 per month of 365/12 days, `m = 4.7`, `Ω₀ = 0.8` and `n = 0.11`.
+
+An optional abiotic precipitation, **off by default** (`calcium_carbonate_precipitation_rate = 0`), follows a mirror
+law when the water is supersaturated
 
     precipitation = calcium_carbonate_precipitation_rate * max(0, Ω - 1)^calcium_carbonate_precipitation_exponent * CaCO₃
 
@@ -138,6 +151,10 @@ Keyword Arguments
 - `replicates`: number of independent DIC/Alk/CaCO₃ realisations
 - `calcium_carbonate_dissolution_rate`: base dissolution rate `k` (1/s), scalar or one per replicate
 - `calcium_carbonate_dissolution_exponent`: exponent `m` of the undersaturation `max(0, 1 - Ω)`, scalar or one per replicate
+- `calcium_carbonate_dissolution_threshold`: saturation `Ω₀` above which the dissolution follows the near-saturation
+  exponent, `nothing` (the default) for a single law, scalar or one per replicate
+- `calcium_carbonate_near_saturation_dissolution_exponent`: exponent `n` of the undersaturation between `Ω₀` and
+  saturation, scalar or one per replicate
 - `calcium_carbonate_precipitation_rate`: abiotic precipitation rate `k_prec` (1/s), `0` disables it, scalar or one per replicate
 - `calcium_carbonate_precipitation_exponent`: exponent `n` of the supersaturation `max(0, Ω - 1)`, scalar or one per replicate
 - `calcium_carbonate_sinking_speed`: downward sinking speed of `CaCO₃` (m/s), shared by all replicates
@@ -148,26 +165,32 @@ Keyword Arguments
 - `nitrogen_only_alkalinity`: whether the alkalinity changes by exactly one for each nitrate or ammonium transformed,
   as in MARBL, rather than also with the phosphate which the plankton take up and release with nitrogen
 """
-struct ExplicitCalciumCarbonate{N, R, CC, SV, SS} <: AbstractInorganicCarbon{N}
-          calcium_carbonate_dissolution_rate :: R
-      calcium_carbonate_dissolution_exponent :: R
-        calcium_carbonate_precipitation_rate :: R
-    calcium_carbonate_precipitation_exponent :: R
-                            carbon_chemistry :: CC
-                            sinking_velocity :: SV
-                calcium_carbonate_saturation :: SS
-                    nitrogen_only_alkalinity :: Bool
+struct ExplicitCalciumCarbonate{N, R, CC, SV, SS, D} <: AbstractInorganicCarbon{N}
+                        calcium_carbonate_dissolution_rate :: R
+                    calcium_carbonate_dissolution_exponent :: R
+                   calcium_carbonate_dissolution_threshold :: D
+    calcium_carbonate_near_saturation_dissolution_exponent :: R
+                      calcium_carbonate_precipitation_rate :: R
+                  calcium_carbonate_precipitation_exponent :: R
+                                          carbon_chemistry :: CC
+                                          sinking_velocity :: SV
+                              calcium_carbonate_saturation :: SS
+                                  nitrogen_only_alkalinity :: Bool
 
     ExplicitCalciumCarbonate{N}(calcium_carbonate_dissolution_rate::R,
                        calcium_carbonate_dissolution_exponent::R,
+                       calcium_carbonate_dissolution_threshold::D,
+                       calcium_carbonate_near_saturation_dissolution_exponent::R,
                        calcium_carbonate_precipitation_rate::R,
                        calcium_carbonate_precipitation_exponent::R,
                        carbon_chemistry::CC,
                        sinking_velocity::SV,
                        calcium_carbonate_saturation::SS,
-                       nitrogen_only_alkalinity) where {N, R, CC, SV, SS} =
-        new{N, R, CC, SV, SS}(calcium_carbonate_dissolution_rate,
+                       nitrogen_only_alkalinity) where {N, R, CC, SV, SS, D} =
+        new{N, R, CC, SV, SS, D}(calcium_carbonate_dissolution_rate,
                               calcium_carbonate_dissolution_exponent,
+                              calcium_carbonate_dissolution_threshold,
+                              calcium_carbonate_near_saturation_dissolution_exponent,
                               calcium_carbonate_precipitation_rate,
                               calcium_carbonate_precipitation_exponent,
                               carbon_chemistry,
@@ -197,6 +220,8 @@ function ExplicitCalciumCarbonate(grid::AbstractGrid{FT};
                          replicates = 1,
                          calcium_carbonate_dissolution_rate = convert(FT, 0.197 / day),
                          calcium_carbonate_dissolution_exponent = one(FT),
+                         calcium_carbonate_dissolution_threshold = nothing,
+                         calcium_carbonate_near_saturation_dissolution_exponent = calcium_carbonate_dissolution_exponent,
                          calcium_carbonate_precipitation_rate = zero(FT),
                          calcium_carbonate_precipitation_exponent = one(FT),
                          calcium_carbonate_sinking_speed = convert(FT, 10 / day),
@@ -217,6 +242,10 @@ function ExplicitCalciumCarbonate(grid::AbstractGrid{FT};
                                           :calcium_carbonate_dissolution_rate)
     dissolution_exponent = replicate_parameter(calcium_carbonate_dissolution_exponent, replicates, FT,
                                                :calcium_carbonate_dissolution_exponent)
+    dissolution_threshold = isnothing(calcium_carbonate_dissolution_threshold) ? nothing :
+        replicate_parameter(calcium_carbonate_dissolution_threshold, replicates, FT, :calcium_carbonate_dissolution_threshold)
+    near_saturation_dissolution_exponent = replicate_parameter(calcium_carbonate_near_saturation_dissolution_exponent, replicates, FT,
+                                                               :calcium_carbonate_near_saturation_dissolution_exponent)
     precipitation_rate = replicate_parameter(calcium_carbonate_precipitation_rate, replicates, FT,
                                              :calcium_carbonate_precipitation_rate)
     precipitation_exponent = replicate_parameter(calcium_carbonate_precipitation_exponent, replicates, FT,
@@ -224,6 +253,8 @@ function ExplicitCalciumCarbonate(grid::AbstractGrid{FT};
 
     return ExplicitCalciumCarbonate{replicates}(dissolution_rate,
                                        dissolution_exponent,
+                                       dissolution_threshold,
+                                       near_saturation_dissolution_exponent,
                                        precipitation_rate,
                                        precipitation_exponent,
                                        isnothing(prescribed_saturation) ? carbon_chemistry : nothing,
@@ -259,7 +290,20 @@ required_biogeochemical_auxiliary_fields(ic::ExplicitCalciumCarbonate) = saturat
     rate     = @inbounds ic.calcium_carbonate_dissolution_rate[n]
     exponent = @inbounds ic.calcium_carbonate_dissolution_exponent[n]
 
-    return rate * max(zero(Ω), one(Ω) - Ω)^exponent * CaCO₃
+    return rate * undersaturation_factor(Ω, exponent, ic, n) * CaCO₃
+end
+
+@inline undersaturation_factor(Ω, exponent, ::ExplicitCalciumCarbonate{<:Any, <:Any, <:Any, <:Any, <:Any, Nothing}, n) =
+    max(zero(Ω), one(Ω) - Ω)^exponent
+
+@inline function undersaturation_factor(Ω, exponent, ic, n)
+    Ω₀ = @inbounds ic.calcium_carbonate_dissolution_threshold[n]
+    near_saturation_exponent = @inbounds ic.calcium_carbonate_near_saturation_dissolution_exponent[n]
+
+    undersaturation = max(zero(Ω), one(Ω) - Ω)
+    near_saturation = (one(Ω) - Ω₀)^(exponent - near_saturation_exponent) * undersaturation^near_saturation_exponent
+
+    return ifelse(Ω < Ω₀, undersaturation^exponent, near_saturation)
 end
 
 @inline function abiotic_calcium_carbonate_production(i, j, k, grid, bgc::NPD_EC, fields, auxiliary_fields,
@@ -397,6 +441,8 @@ end
 Adapt.adapt_structure(to, ic::ExplicitCalciumCarbonate{N}) where N =
     ExplicitCalciumCarbonate{N}(ic.calcium_carbonate_dissolution_rate,
                        ic.calcium_carbonate_dissolution_exponent,
+                       ic.calcium_carbonate_dissolution_threshold,
+                       ic.calcium_carbonate_near_saturation_dissolution_exponent,
                        ic.calcium_carbonate_precipitation_rate,
                        ic.calcium_carbonate_precipitation_exponent,
                        adapt(to, ic.carbon_chemistry),
