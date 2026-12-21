@@ -114,3 +114,31 @@ end
 
     return ifelse(silicate_limited, ratio * saturation, ratio * Lμ^(7 // 10) * saturation)
 end
+
+# p4zmort.F90:78-93,157-173: the aggregation, faster for nutrient limited cells and with more shear, and the linear
+# mortality, saturating at the half saturation `Kₘ`, of the carbon above `threshold`
+@inline function phytoplankton_mortality(C, L, shear, aggregation_rate, linear_rate, Kₘ, threshold)
+    C′ = max(C - threshold, 0)
+    L² = L * L
+    stress = 1 // 4 * (1 - L²) / (1 // 4 + L²)
+
+    return (aggregation = aggregation_rate * stress * C * shear * C′,
+            linear = linear_rate * C′ / (Kₘ + C) * C)
+end
+
+# p4zlim.F90:238-254: the fraction of the nanophytoplankton which calcifies, `mean_ratio` modulated by the nutrient
+# limitation (with the phosphate and iron half saturations `Kₚ` and `Kᶠᵉ`), the temperature `T` (°C), the light `PAR`
+# (W/m²) and the mixed layer depth (m), between 0.02 and 0.8
+@inline function calcifying_fraction(Lₙ, PO₄, Kₚ, Fe, Kᶠᵉ, T, PAR, mixed_layer_depth, mean_ratio, ε₀)
+    L = min(Lₙ, PO₄ / (PO₄ + Kₚ), Fe / (Fe + Kᶠᵉ))
+    warmth = max(0, T + 9 // 5)
+    temperate = T - 10
+    light = max(0, PAR - 1) / (4 + PAR)
+    unsaturated = 30 / (30 + PAR)
+
+    # NEMO also multiplies by max(1, C × 1 µmol C/L) evaluated in mol²/L², which is 1 for any biomass, so it is left out
+    fraction = mean_ratio * L * warmth / (1 // 10 + warmth) * light * unsaturated * (1 + exp(-temperate * temperate / 25)) *
+               min(1, 50 / (mixed_layer_depth + ε₀))
+
+    return min(convert(typeof(fraction), 0.8), max(convert(typeof(fraction), 0.02), fraction))
+end

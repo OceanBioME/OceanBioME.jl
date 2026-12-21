@@ -1,6 +1,7 @@
 include("dependencies_for_runtests.jl")
 
 using Oceananigans.Biogeochemistry: required_biogeochemical_tracers
+using OceanBioME.Models.NutrientsPlanktonDetritusModels: nutrient_uptake
 
 # the light, mixed layer, euphotic depth, day length and complexed iron, which other components will provide
 function prescribed_environment(grid; PAR = (30, 20, 10), mixed_layer_depth = 30)
@@ -19,12 +20,17 @@ function pisces_column(grid; kwargs...)
     biogeochemistry = NutrientsPlanktonDetritus(grid;
                                                 nutrients = Nutrients(NitrateAmmonia{FT}(), OceanBioME.PO₄, OceanBioME.Fe, OceanBioME.Si),
                                                 plankton = PISCESPlankton(grid; latitude = 31.5, kwargs...),
-                                                detritus = DissolvedParticulate(grid, :DOC, (:POC, ); open_bottom = false))
+                                                detritus = DissolvedParticulate(grid, :DOC, (:POC, :GOC); open_bottom = false,
+                                                                                particulate_iron = (POC = :sPFe, GOC = :bPFe),
+                                                                                biogenic_silica = (GOC = :PSi,)),
+                                                inorganic_carbon = ExplicitCalciumCarbonate(grid; prescribed_saturation = CenterField(grid),
+                                                                                                  open_bottom = false))
 
     model = NonhydrostaticModel(grid; biogeochemistry, tracers = (:T, :S), auxiliary_fields = prescribed_environment(grid))
 
     set!(model; nanoC = 1, nanoChl = 0.2, nanoFe = 2e-5, diatC = 0.5, diatChl = 0.1, diatFe = 1e-5, diatSi = 0.08,
-         NO₃ = 1, NH₄ = 0.1, PO₄ = 0.05, Fe = 5e-4, Si = 2, T = 18, S = 35)
+         NO₃ = 1, NH₄ = 0.1, PO₄ = 0.05, Fe = 5e-4, Si = 2, T = 18, S = 35, DIC = 2100, Alk = 2350, DOC = 5, POC = 1, GOC = 0.5,
+         sPFe = 5e-6, bPFe = 3e-6, PSi = 0.05)
 
     return model
 end
@@ -39,24 +45,48 @@ total(model, group) = sum(coefficient * sum(Array(interior(model.tracers[name]))
     model = pisces_column(grid)
     rN, rP = 16 / 117, 1 / 117
 
+    # a detritus which does not carry the iron and silica of the losses
+    @test_throws ArgumentError NutrientsPlanktonDetritus(grid; nutrients = Nutrients(NitrateAmmonia(), OceanBioME.PO₄, OceanBioME.Fe, OceanBioME.Si),
+                                                               plankton = PISCESPlankton(grid; latitude = 31.5),
+                                                               detritus = DissolvedParticulate(grid, :DOC, (:POC, :GOC)))
+
     groups = OceanBioME.conserved_tracers(model.biogeochemistry)
-    nitrogen, phosphorus, iron, silicon = groups.nitrogen, groups.phosphate, groups.iron, groups.silicate
 
     # the tracers of each group with their coefficients, where those are not zero
     nonzero(group) = Dict(name => coefficient for (name, coefficient) in pairs(group) if !iszero(coefficient))
+    organic(r) = (nanoC = r, diatC = r, DOC = r, POC = r, GOC = r)
 
-    @test nonzero(nitrogen) == Dict(pairs((NO₃ = 1, NH₄ = 1, nanoC = rN, diatC = rN, DOC = rN, POC = rN)))
-    @test nonzero(phosphorus) == Dict(pairs((PO₄ = 1, nanoC = rP, diatC = rP, DOC = rP, POC = rP)))
-    @test nonzero(iron) == Dict(pairs((Fe = 1, nanoFe = 1, diatFe = 1)))
-    @test nonzero(silicon) == Dict(pairs((Si = 1, diatSi = 1)))
+    @test nonzero(groups.carbon) == Dict(pairs(merge(organic(1), (DIC = 1, CaCO₃ = 1))))
+    @test nonzero(groups.nitrogen) == Dict(pairs(merge(organic(rN), (NO₃ = 1, NH₄ = 1))))
+    @test nonzero(groups.phosphate) == Dict(pairs(merge(organic(rP), (; PO₄ = 1))))
+    @test nonzero(groups.iron) == Dict(pairs((Fe = 1, nanoFe = 1, diatFe = 1, sPFe = 1, bPFe = 1)))
+    @test nonzero(groups.silicate) == Dict(pairs((Si = 1, diatSi = 1, PSi = 1)))
 
-    initial = map(group -> total(model, group), (; nitrogen, phosphorus, iron, silicon))
+    # the plankton conserve every element in every cell, with the particulate iron and biogenic silica the detritus carries
+    fields = merge(model.tracers, model.auxiliary_fields)
+    npd = model.biogeochemistry.underlying_biogeochemistry
+    tendency(name, k) = model.biogeochemistry(1, 1, k, grid, Val(name), model.clock, fields)
+    budget(group, k) = sum(coefficient * tendency(name, k) for (name, coefficient) in pairs(group))
+
+    for k in 1:size(grid, 3)
+        carbon = budget(groups.carbon, k)
+        nitrogen = budget(groups.nitrogen, k)
+        phosphorus = budget(groups.phosphate, k)
+        iron = budget(groups.iron, k)
+        silicon = budget(groups.silicate, k)
+        scale = abs(tendency(:nanoC, k)) + abs(tendency(:diatC, k))
+
+        @test all(abs.((carbon, nitrogen, phosphorus)) .< 1e-12 * scale)
+        @test abs(iron) < 1e-12 * scale * 1e-4
+        @test abs(silicon) < 1e-12 * scale
+    end
+
+    # the nanophytoplankton calcify with their losses
+    @test tendency(:CaCO₃, 4) > 0
 
     for _ in 1:5
         time_step!(model, 1hour)
     end
-
-    @test all(map((group, before) -> isapprox(total(model, group), before; rtol = 1e-12), (; nitrogen, phosphorus, iron, silicon), initial))
 
     # both groups grow, and their cells have been sized from the state of the step before
     @test total(model, (; nanoC = 1)) > 8
@@ -65,8 +95,10 @@ total(model, group) = sum(coefficient * sum(Array(interior(model.tracers[name]))
     # the carbon fixation is scaled by the open water fraction
     open_water = pisces_column(grid)
     half_ice = pisces_column(grid; sea_ice_concentration = 0.5)
-    tendency(model, name) = model.biogeochemistry(1, 1, 4, grid, Val(name), model.clock, merge(model.tracers, model.auxiliary_fields))
-    @test tendency(half_ice, :nanoC) ≈ tendency(open_water, :nanoC) / 2
+    fixation(model) = nutrient_uptake(1, 1, 4, grid, model.biogeochemistry.underlying_biogeochemistry.plankton,
+                                      model.biogeochemistry.underlying_biogeochemistry, merge(model.tracers, model.auxiliary_fields),
+                                      merge(model.tracers, model.auxiliary_fields))
+    @test fixation(half_ice) ≈ fixation(open_water) / 2
 
     # the state updates read the biogeochemistry's auxiliary fields in a `HydrostaticFreeSurfaceModel`, which only has
     # those (here the light model's)
@@ -74,12 +106,16 @@ total(model, group) = sum(coefficient * sum(Array(interior(model.tracers[name]))
     biogeochemistry = NutrientsPlanktonDetritus(grid; light_attenuation,
                                                 nutrients = Nutrients(NitrateAmmonia(), OceanBioME.PO₄, OceanBioME.Fe, OceanBioME.Si),
                                                 plankton = PISCESPlankton(grid; latitude = 31.5),
-                                                detritus = DissolvedParticulate(grid, :DOC, (:POC, ); open_bottom = false))
+                                                detritus = DissolvedParticulate(grid, :DOC, (:POC, :GOC); open_bottom = false,
+                                                                                particulate_iron = (POC = :sPFe, GOC = :bPFe),
+                                                                                biogenic_silica = (GOC = :PSi,)),
+                                                inorganic_carbon = ExplicitCalciumCarbonate(grid; prescribed_saturation = CenterField(grid),
+                                                                                                  open_bottom = false))
 
     hydrostatic = HydrostaticFreeSurfaceModel(grid; biogeochemistry, tracers = (:T, :S), buoyancy = nothing,
                                                     velocities = PrescribedVelocityFields())
     set!(hydrostatic; nanoC = 1, nanoChl = 0.2, nanoFe = 2e-5, diatC = 0.5, diatChl = 0.1, diatFe = 1e-5, diatSi = 0.08,
-                      NO₃ = 1, NH₄ = 0.1, PO₄ = 0.05, Fe = 5e-4, Si = 2, T = 18, S = 35)
+                      NO₃ = 1, NH₄ = 0.1, PO₄ = 0.05, Fe = 5e-4, Si = 2, T = 18, S = 35, DIC = 2100, Alk = 2350)
     time_step!(hydrostatic, 1hour)
 
     @test all(Array(interior(hydrostatic.biogeochemistry.underlying_biogeochemistry.plankton.phytoplankton.nano.size.next)) .> 1)
