@@ -250,25 +250,31 @@ end
         test_two_band(grid, model, surface_PAR, false)
     end
 
-    half_PAR = PARFromShortwave(shortwave; photosynthetic_fraction_of_shortwave = fₚₐᵣ / 2)
+    # a quarter of the shortwave through half open water gives the same light as half of it with no ice
+    quarter_fraction = Field{Center, Center, Nothing}(grid)
+    set!(quarter_fraction, fₚₐᵣ / 4)
 
-    light_attenuation = PrescribedAttenuationPAR(grid, half_PAR; attenuation = 0.1)
+    for half_PAR in (PARFromShortwave(shortwave; photosynthetic_fraction_of_shortwave = fₚₐᵣ / 2),
+                     PARFromShortwave(shortwave; photosynthetic_fraction_of_shortwave = quarter_fraction, sea_ice_concentration = 0.5))
 
-    biogeochemistry = ImplicitBiology(grid; light_attenuation)
+        light_attenuation = PrescribedAttenuationPAR(grid, half_PAR; attenuation = 0.1)
 
-    model = HydrostaticFreeSurfaceModel(grid;
-                                        biogeochemistry,
-                                        tracers = unique((required_biogeochemical_tracers(biogeochemistry)..., :T, :S)))
+        biogeochemistry = ImplicitBiology(grid; light_attenuation)
 
-    K, Δz, PAR⁰ = 0.1, 1.0, 50.0
+        model = HydrostaticFreeSurfaceModel(grid;
+                                            biogeochemistry,
+                                            tracers = unique((required_biogeochemical_tracers(biogeochemistry)..., :T, :S)))
 
-    e = exp(-K * Δz)
+        K, Δz, PAR⁰ = 0.1, 1.0, 50.0
 
-    expected_PAR = [PAR⁰ * e * (1 - e) / (K * Δz), PAR⁰ * (1 - e) / (K * Δz)]
+        e = exp(-K * Δz)
 
-    results_PAR = Array(interior(biogeochemical_auxiliary_fields(biogeochemistry).PAR))[1, 1, 1:2]
+        expected_PAR = [PAR⁰ * e * (1 - e) / (K * Δz), PAR⁰ * (1 - e) / (K * Δz)]
 
-    @test all(results_PAR .≈ expected_PAR)
+        results_PAR = Array(interior(biogeochemical_auxiliary_fields(biogeochemistry).PAR))[1, 1, 1:2]
+
+        @test all(results_PAR .≈ expected_PAR)
+    end
 end
 
 @testset "SingleBandPhotosyntheticallyActiveRadiation" begin

@@ -47,7 +47,7 @@ The chlorophyll, limited to between `minimum_chlorophyll` and `maximum_chlorophy
 |             | `minimum_chlorophyll`     | mg Chl / m³     |
 |             | `maximum_chlorophyll`     | mg Chl / m³     |
 
-In PISCES the surface ``PAR`` is a fraction of the shortwave radiation over the ice free part of the cell, ``f_{PAR} Q_{sw} / (1 - f_{ice})``, where ``f_{PAR}`` is 0.43 (`parlux`) or read from a file (`ln_varpar`).
+In PISCES the surface ``PAR`` is a fraction of the shortwave radiation, 0.43 or read from a file, entering through the open water only; this is `PARFromShortwave(shortwave; photosynthetic_fraction_of_shortwave, sea_ice_concentration)` (see [Diagnosing the surface PAR from shortwave radiation](@ref)).
 
 ## The two band model
 Light attenuation is calculated by integrating attenuation (from the surface). The ``PAR`` is considered as two components attenuated at different rates. At depth $z$ the total $PAR$ is given by:
@@ -165,13 +165,13 @@ where `surface_PAR` may be a constant or a function `f(x, y, t)`, and `attenuati
 
 ## Diagnosing the surface PAR from shortwave radiation
 
-All of the models above take a `surface_PAR`, which is usually a constant or a function of horizontal position and time. When you have a shortwave radiation flux instead — for example from an atmospheric forcing dataset, or from a coupled model — `PARFromShortwave` wraps it and takes a fixed fraction of it:
+All of the models above take a `surface_PAR`, which is usually a constant or a function of horizontal position and time. When you have a shortwave radiation flux instead — for example from an atmospheric forcing dataset, or from a coupled model — `PARFromShortwave` wraps it and takes a fraction of it:
 
 ```math
 PAR_0 = f_{PAR}Q_{sw},
 ```
 
-where ``f_{PAR}`` is `photosynthetic_fraction_of_shortwave`, ``0.43`` by default. It is used in place of any other `surface_PAR`:
+where ``f_{PAR}`` is `photosynthetic_fraction_of_shortwave`, ``0.43`` by default, which may also vary in space and time. It is used in place of any other `surface_PAR`:
 
 ```julia
 using OceanBioME
@@ -179,6 +179,14 @@ using OceanBioME
 light_attenuation = TwoBandPhotosyntheticallyActiveRadiation(grid, PARFromShortwave(shortwave))
 ```
 
-where `shortwave` may be a constant, a function, a `Field`, or a `FieldTimeSeries`.
+where `shortwave` may be a constant, a function, a `Field`, or a `FieldTimeSeries`, as may `photosynthetic_fraction_of_shortwave`.
+
+When the shortwave is a mean over a cell partly covered by sea ice, and none of it passes through the ice, the light entering the open water is larger than the cell mean. Given the `sea_ice_concentration` ``c``, the fraction of the cell covered by ice, `PARFromShortwave` returns the light in the open water,
+
+```math
+PAR_0 = f_{PAR}\frac{Q_{sw}}{1 - c + \epsilon},
+```
+
+where ``\epsilon`` is half the machine epsilon. The light attenuation models then attenuate this open water light, so a rate which applies only to the open water part of the cell should be scaled by ``1 - c`` where it is used.
 
 When OceanBioME is coupled to [NumericalEarth](https://github.com/NumericalEarth/NumericalEarth.jl), `PARFromShortwave(grid)` builds the surface field for you, and the coupled model writes the ocean's penetrating shortwave radiation (i.e. after reflection and any sea ice blocking) into it every time step.
