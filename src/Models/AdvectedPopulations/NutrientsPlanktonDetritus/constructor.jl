@@ -1,6 +1,6 @@
 using Oceananigans.Units
 
-using OceanBioME: ImplicitSinking
+using OceanBioME: ImplicitSinking, followed_class, dissolution_length
 using OceanBioME.Light:
     TwoBandPhotosyntheticallyActiveRadiation,
     PrescribedAttenuationPAR
@@ -71,9 +71,14 @@ function NutrientsPlanktonDetritus(grid::AbstractGrid{FT};
 
     NutrientsModels.validate_iron_scavenging(nutrients.iron, detritus, inorganic_carbon)
     validate_particulate_iron_sinking(nutrients.iron, plankton)
+    validate_scavenged_iron_sinking(nutrients.iron, detritus)
+    validate_followed_classes(component_sinking(nutrients.iron), component_sinking(detritus))
+    validate_followed_classes(component_sinking(detritus), component_sinking(detritus))
+    validate_followed_classes(component_sinking(inorganic_carbon), component_sinking(inorganic_carbon))
     validate_rain_ratio(plankton, inorganic_carbon)
     validate_interface_light(detritus, light_attenuation)
     validate_multi_element_detritus(detritus, nutrients, inorganic_carbon, oxygen, sediment)
+    validate_interface_light(nutrients.iron, light_attenuation)
     validate_hard_organic_carbon(detritus, inorganic_carbon)
 
     underlying_biogeochemistry =
@@ -111,6 +116,27 @@ function validate_particulate_iron_sinking(iron::SimpleIron, ::ImplicitProductiv
     return nothing
 end
 
+validate_scavenged_iron_sinking(iron, detritus) = nothing
+
+validate_scavenged_iron_sinking(::SimpleIron{<:Any, <:ParticleScavenging, Nothing}, ::MultiElementRefractoryDissolvedParticulate) =
+    throw(ArgumentError("`ParticleScavenging` with a `MultiElementRefractoryDissolvedParticulate` needs `SimpleIron` to have a `sinking` for the particulate iron (class `PFe`)"))
+
+# a `ProportionalRemineralisation` class follows a class of the sinking it reads (`followed_sinking`), which stores its flux
+component_sinking(component) = hasproperty(component, :sinking) ? component.sinking : nothing
+
+validate_followed_classes(sinking, followed_sinking) = nothing
+
+function validate_followed_classes(sinking::ImplicitSinking{<:NamedTuple}, followed_sinking)
+    for (name, rule) in pairs(sinking.dissolution_length)
+        followed = followed_class(rule)
+
+        isnothing(followed) || (followed_sinking isa ImplicitSinking && !isnothing(followed_sinking.flux) && followed in keys(followed_sinking.flux)) ||
+            throw(ArgumentError("The class `$name` remineralises with `$followed`, which must be a class of an `ImplicitSinking` which stores its flux"))
+    end
+
+    return nothing
+end
+
 # a `CarbonateSystem`'s calcium carbonate is carried by the detritus at a fixed ratio
 validate_rain_ratio(plankton, inorganic_carbon) = nothing
 
@@ -122,12 +148,15 @@ function validate_rain_ratio(plankton::ImplicitProductivity, ::CarbonateSystem)
     return nothing
 end
 
-# the photodegradation of `MultiElementRefractoryDissolvedParticulate` reads the `PAR` at the top face of the surface cell
-validate_interface_light(detritus, light_attenuation) = nothing
+# the photodegradation of these reads the `PAR` at the top face of the surface cell
+validate_interface_light(component, light_attenuation) = nothing
 
-function validate_interface_light(::MultiElementRefractoryDissolvedParticulate, light_attenuation)
+function validate_interface_light(component::Union{MultiElementRefractoryDissolvedParticulate,
+                                                   SimpleIron{<:Any, <:Any, <:Any, <:PrognosticLigand{<:Any, <:Any, true}}},
+                                  light_attenuation)
+
     :PAR_interface in keys(biogeochemical_auxiliary_fields(light_attenuation)) ||
-        throw(ArgumentError("`MultiElementRefractoryDissolvedParticulate` needs a light attenuation model which records `PAR` at the cell faces (an `interface_field`)"))
+        throw(ArgumentError("`$(nameof(typeof(component)))` needs a light attenuation model which records `PAR` at the cell faces (an `interface_field`)"))
 
     return nothing
 end

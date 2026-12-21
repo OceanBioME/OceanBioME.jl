@@ -66,12 +66,12 @@ convert_dissolution_length(FT, ℓ::Number) = convert(FT, ℓ)
 convert_dissolution_length(FT, ℓ::NamedTuple) = map(ℓ -> convert_dissolution_length(FT, ℓ), ℓ)
 convert_dissolution_length(FT, ℓ) = ℓ
 
-requires_stored_flux(ℓ) = false
-requires_stored_flux(ℓ::NamedTuple) = any(map(requires_stored_flux, values(ℓ)))
+requires_stored_flux(ℓ, tracer_names) = false
+requires_stored_flux(ℓ::NamedTuple, tracer_names) = any(map(rule -> requires_stored_flux(rule, tracer_names), values(ℓ)))
 
 function ImplicitSinking(grid::AbstractGrid{FT}, dissolution_length; tracer_names = keys(dissolution_length), open_bottom = true, store_flux = false) where FT
-    store_flux || !requires_stored_flux(dissolution_length) ||
-        throw(ArgumentError("An `ImplicitSinking` with a `ProportionalRemineralisation` needs to store its flux (`store_flux = true`)"))
+    store_flux || !requires_stored_flux(dissolution_length, tracer_names) ||
+        throw(ArgumentError("An `ImplicitSinking` with a class following one of its own classes needs to store its flux (`store_flux = true`)"))
 
     validate_followed_classes(dissolution_length)
 
@@ -237,17 +237,28 @@ convert_dissolution_length(FT, rule::UndecayedProduction) =
     UndecayedProduction(convert_dissolution_length(FT, rule.dissolution_length))
 
 """
-    ProportionalRemineralisation(name)
+    ProportionalRemineralisation(name; desorption_rate = nothing, reference_ratio = nothing)
 
-A rule for a class of an [`ImplicitSinking`](@ref) which remineralises with another of its classes, `name`: in
-each cell its remineralisation is that of `name` times the ratio of their fluxes entering the cell or, where no
-flux of `name` enters, of their productions, and the flux leaving follows from what is left. Where that would be
-negative nothing leaves the cell. MARBL (`compute_particulate_terms` in `marbl_interior_tendency_mod.F90`,
-cesm2.2) sinks its particulate organic phosphorus like this with its particulate organic carbon.
+A rule for a class of an [`ImplicitSinking`](@ref) which remineralises with another class, `name`: in each cell its
+remineralisation is that of `name` times the ratio of their fluxes entering the cell or, where no flux of `name`
+enters, of their productions, and the flux leaving follows from what is left. Where that would be negative nothing
+leaves the cell. MARBL (`compute_particulate_terms` in `marbl_interior_tendency_mod.F90`, cesm2.2) sinks its
+particulate organic phosphorus like this with its particulate organic carbon, and its particulate iron with a
+`desorption_rate` of 10⁻⁴ m⁻¹ (`parm_Fe_desorption_rate0`) and a `reference_ratio` of 3 × 10⁻⁶ mol Fe / mol C
+(`parm_Red_Fe_C`).
 
-The `ImplicitSinking` must be the `sinking` of its component and `name` must come before the class in its
-`tracer_names`. Constructing an `ImplicitSinking` with this rule and `store_flux = false`, or without `name` before
-the class, throws an `ArgumentError`.
+`name` is a class of the same `ImplicitSinking` and must come before the class in its `tracer_names`, except for the
+particulate iron of a [`SimpleIron`](@ref), which follows a class of the detritus. Constructing an `ImplicitSinking`
+with this rule for a `name` among its own classes and `store_flux = false`, or with `name` after the class, throws an
+`ArgumentError`.
+
+Keyword Arguments
+=================
+
+- `desorption_rate`: the fraction of the flux of the class entering a cell which is also remineralised per metre
+  (1/m), or `nothing` for none
+- `reference_ratio`: the ratio of the class to `name` (mol/mol) used where no flux of `name` enters, in place of the
+  ratio of their productions, or `nothing`
 
 Example
 =======
@@ -260,19 +271,34 @@ julia> grid = RectilinearGrid(size = (1, 1, 10), extent = (1, 1, 1000));
 julia> sinking = ImplicitSinking(grid, (POC = 100, POP = ProportionalRemineralisation(:POC)); store_flux = true);
 
 julia> summary(sinking)
-"ImplicitSinking(ℓ=(POC = 100.0, POP = ProportionalRemineralisation{:POC}()) m)"
+"ImplicitSinking(ℓ=(POC = 100.0, POP = ProportionalRemineralisation(:POC)) m)"
 ```
 """
-struct ProportionalRemineralisation{name} end
+struct ProportionalRemineralisation{name, D, R}
+    desorption_rate :: D # 1/m
+    reference_ratio :: R # mol/mol
+end
 
-ProportionalRemineralisation(name::Symbol) = ProportionalRemineralisation{name}()
+ProportionalRemineralisation(name::Symbol; desorption_rate = nothing, reference_ratio = nothing) =
+    ProportionalRemineralisation{name, typeof(desorption_rate), typeof(reference_ratio)}(desorption_rate, reference_ratio)
 
-requires_stored_flux(::ProportionalRemineralisation) = true
+convert_dissolution_length(FT, rule::ProportionalRemineralisation{name}) where name =
+    ProportionalRemineralisation(name; desorption_rate = convert_dissolution_length(FT, rule.desorption_rate),
+                                       reference_ratio = convert_dissolution_length(FT, rule.reference_ratio))
+
+requires_stored_flux(::ProportionalRemineralisation{name}, tracer_names) where name = name in tracer_names
+
+function Base.show(io::IO, rule::ProportionalRemineralisation{name}) where name
+    keywords = filter(!isnothing, (; rule.desorption_rate, rule.reference_ratio))
+    settings = join(("$key = $value" for (key, value) in pairs(keywords)), ", ")
+
+    return print(io, "ProportionalRemineralisation(", repr(name), isempty(settings) ? "" : "; " * settings, ")")
+end
 
 followed_class(rule) = nothing
 followed_class(::ProportionalRemineralisation{name}) where name = name
 
-# the classes are sunk in order, so a class is sunk after the one it follows
+# the classes are sunk in order, so a class is sunk after the one of them it follows
 validate_followed_classes(dissolution_length) = nothing
 
 function validate_followed_classes(dissolution_length::NamedTuple)
@@ -281,7 +307,7 @@ function validate_followed_classes(dissolution_length::NamedTuple)
     for (n, rule) in enumerate(values(dissolution_length))
         followed = followed_class(rule)
 
-        isnothing(followed) || followed in names[1:n-1] ||
+        followed in names[n:end] &&
             throw(ArgumentError("The class `$followed` which `$(names[n])` remineralises with must come before it in the `ImplicitSinking`"))
     end
 
@@ -337,18 +363,28 @@ end
     return Fᵢₙ * exp(-Δz / ℓₖ) + Π * Δz
 end
 
-# MARBL's particulate organic phosphorus in `compute_particulate_terms`
-@inline function outgoing_sinking_flux(::ProportionalRemineralisation{name}, i, j, k, grid, component, bgc, Fᵢₙ, Π, Δz, clock, fields, auxiliary_fields) where name
-    followed_flux = component.sinking.flux[name]
+# the `ImplicitSinking` with the class which a `ProportionalRemineralisation` class of `component` follows
+@inline followed_sinking(component, bgc) = component.sinking
 
-    followed_remineralisation = @inbounds component.sinking.remineralisation[name][i, j, k]
+@inline desorption(::Nothing, Fᵢₙ) = 0
+@inline desorption(rate, Fᵢₙ) = rate * Fᵢₙ
+
+@inline production_ratio(::Nothing, Π, followed_production) = ifelse(followed_production > 0, Π / followed_production, zero(Π))
+@inline production_ratio(reference_ratio, Π, followed_production) = reference_ratio
+
+# MARBL's particulate organic phosphorus and iron in `compute_particulate_terms`
+@inline function outgoing_sinking_flux(rule::ProportionalRemineralisation{name}, i, j, k, grid, component, bgc, Fᵢₙ, Π, Δz, clock, fields, auxiliary_fields) where name
+    sinking = followed_sinking(component, bgc)
+    followed_flux = sinking.flux[name]
+
+    followed_remineralisation = @inbounds sinking.remineralisation[name][i, j, k]
     followed_incoming_flux = @inbounds followed_flux[i, j, k + 1]
     followed_production = followed_remineralisation + @inbounds(followed_flux[i, j, k] - followed_incoming_flux) / Δz
 
     ratio = ifelse(followed_incoming_flux > 0, Fᵢₙ / followed_incoming_flux,
-                   ifelse(followed_production > 0, Π / followed_production, zero(Π)))
+                   production_ratio(rule.reference_ratio, Π, followed_production))
 
-    return max(0, Fᵢₙ + (Π - ratio * followed_remineralisation) * Δz)
+    return max(0, Fᵢₙ + (Π - ratio * followed_remineralisation - desorption(rule.desorption_rate, Fᵢₙ)) * Δz)
 end
 
 @kernel function implicit_sinking_column!(grid, detritus, bgc, model_fields, aux,
