@@ -2139,6 +2139,20 @@ end
         @test tAlk   ≈ -2 * expected_precipitation
     end
 
+    @testset "prescribed Ω" begin
+        k, m = 2e-5, 4.7
+        Ω = CenterField(grid)
+        set!(Ω, 0.7)
+
+        model = explicit_calcium_carbonate_model(grid; prescribed_saturation = Ω,
+            calcium_carbonate_dissolution_rate = k, calcium_carbonate_dissolution_exponent = m)
+
+        # `set!` updates the state, which leaves a prescribed Ω as it is, and computes the tendencies
+        set!(model, DIC = 2000, Alk = 2300, CaCO₃ = 3.0)
+
+        @test first(on_architecture(CPU(), interior(model.timestepper.Gⁿ.CaCO₃))) ≈ -k * 0.3^m * 3.0
+    end
+
     @testset "Ω matches a direct carbon-chemistry call" begin
         model = explicit_calcium_carbonate_model(grid; T = 12.0, S = 34.0)
         set!(model, DIC = 2100, Alk = 2350, CaCO₃ = 4.0)
