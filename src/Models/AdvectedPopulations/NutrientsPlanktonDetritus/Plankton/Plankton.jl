@@ -108,5 +108,6 @@ include("abiotic.jl")
 include("implicit.jl")
 include("phyto_zoo.jl")
 include("many_phyto_zoo.jl")
+include("pisces_phytoplankton.jl")
 
 end # module
