@@ -1,11 +1,15 @@
 using Oceananigans.Units
 
-using OceanBioME: ImplicitSinking, followed_class, dissolution_length
+using OceanBioME: ImplicitSinking, followed_class, dissolution_length, ProportionalRemineralisation, UndecayedProduction,
+                  DepthOxygenDependentDissolutionLength
 using OceanBioME.Light:
     TwoBandPhotosyntheticallyActiveRadiation,
+    SingleBandPhotosyntheticallyActiveRadiation,
     PrescribedAttenuationPAR
 
-using Oceananigans.Fields: ConstantField
+using OceanBioME.Models.CarbonChemistryModel: CarbonChemistry
+
+using Oceananigans.Fields: ConstantField, ZFaceField
 
 using .PlanktonModels: limiting_nutrients, GrowthLimitedCalcification, CarbonDioxideDependentCalcification, PowerLawTemperatureDependence
 
@@ -619,4 +623,104 @@ function marbl_plankton_keywords(FT, coccolithophores)
     return (autotrophs = merge(autotrophs, (; cocco = MARBL_coccolithophores(FT))), zooplankton,
             maximum_calcium_carbonate_quota = 2,          # mol CaCO₃ / mol C (QCaCO3_max)
             grazed_calcium_carbonate_dissolution = 0.7)   # (f_graze_CaCO3_remin)
+end
+
+#####
+##### MARBL
+#####
+
+"""
+    MARBL(grid; coccolithophores = false, dust_deposition = nothing, carbon_chemistry = CarbonChemistry(eltype(grid)),
+                sediment = BurialSediment(grid; ...), open_bottom = !isnothing(sediment), surface_PAR = 100, kwargs...)
+
+Construct a [`NutrientsPlanktonDetritus`](@ref) preset after the Marine Biogeochemistry Library, MARBL
+([Long2021](@citet); tag `cesm2.2-n00`), in its CESM2.1 configuration: small phytoplankton, diatoms, diazotrophs and
+one zooplankton ([`ManyPhytoZoo`](@ref)); nitrate, ammonia, phosphate, silicate, and iron with scavenging and a
+prognostic ligand; semi-labile and refractory dissolved organic matter and particulates which sink implicitly with
+mineral ballast ([`MultiElementRefractoryDissolvedParticulate`](@ref)); `DIC`, `Alk` and implicitly sinking calcium
+carbonate ([`ImplicitCalciumCarbonate`](@ref)); oxygen with denitrification ([`Oxygen`](@ref)); one band of light
+([`SingleBandPhotosyntheticallyActiveRadiation`](@ref)); and burial and sedimentary denitrification at the sea floor
+([`BurialSediment`](@ref)). The parameters are MARBL's.
+
+The carbon chemistry is OceanBioME's default [`CarbonChemistry`](@ref), not MARBL's, which has a seawater density
+of 1026 kg/m³, the fluoride constant of Dickson and Riley (`KF_dickson_riley`) and a bracketed pH solver
+(`DRTSafeSolver`), and a calcium concentration of 0.01028 S / 35 mol/kg where OceanBioME's is 0.0103 S / 35 mol/kg.
+The two differ by about one part in a million. It only acts on the coccolithophores and on the burial of calcium
+carbonate.
+
+The iron MARBL releases from dissolving dust and adds from the sediments is not included, and should be applied as
+Oceananigans `Forcing` on the `Fe` tracer.
+
+Keyword Arguments
+=================
+
+- `grid`: (required) the geometry to build the model on
+- `coccolithophores`: whether to add MARBL's coccolithophores (its `+cocco` configuration, in which the small
+  phytoplankton do not calcify); the model then also needs the tracer `S`
+- `dust_deposition`: the dust deposited at the surface (kg/m²/s), passed to the default `detritus`, or `nothing`
+- `carbon_chemistry`: the carbon chemistry of the default `plankton` and `sediment`
+- `sediment`: the sediment; with `nothing` the bottom is closed, and what reaches the sea floor remineralises there.
+  The default [`BurialSediment`](@ref) takes the salinity from the model, which must then have the tracer `S`
+- `open_bottom`: whether the particulates sink out of the bottom of the domain, by default only with a `sediment`
+- `surface_PAR`: the surface photosynthetically active radiation passed to the default light model
+- any other keyword argument is forwarded to [`NutrientsPlanktonDetritus`](@ref) (e.g. `nutrients`, `plankton`,
+  `detritus`, `inorganic_carbon`, `oxygen`, `light_attenuation`)
+
+Example
+=======
+
+```jldoctest
+julia> using OceanBioME, Oceananigans
+
+julia> grid = RectilinearGrid(size = (1, 1, 10), extent = (1, 1, 1000));
+
+julia> biogeochemistry = MARBL(grid);
+
+julia> Oceananigans.Biogeochemistry.required_biogeochemical_tracers(biogeochemistry)
+(:NO₃, :NH₄, :PO₄, :Fe, :Lig, :Si, :spC, :spChl, :spP, :spFe, :spCaCO₃, :diatC, :diatChl, :diatP, :diatFe, :diatSi, :diazC, :diazChl, :diazP, :diazFe, :zooC, :T, :DOC, :DON, :DOP, :rDOC, :rDON, :rDOP, :DIC, :Alk, :O₂)
+```
+"""
+function MARBL(grid::AbstractGrid{FT};
+               coccolithophores = false,
+               dust_deposition = nothing, # kg/m²/s
+               carbon_chemistry = CarbonChemistry(FT),
+               sediment = BurialSediment(grid; organic_carbon_burial_coefficient = 2.54,      # (POC_bury_coeff)
+                                               organic_nitrogen_burial_coefficient = 0.5,     # (PON_bury_coeff)
+                                               organic_phosphorus_burial_coefficient = 0.36,  # (POP_bury_coeff)
+                                               silica_burial_coefficient = 1.53,              # (bSi_bury_coeff)
+                                               sedimentary_denitrification_coefficient = 1,   # mol N / mol C (parm_sed_denitrif_coeff)
+                                               carbon_chemistry),
+               open_bottom = !isnothing(sediment),
+               nutrients = Nutrients(NitrateAmmonia{FT}(nitrification_rate = 0.06 / day,      # 1/s (parm_kappa_nitrif)
+                                                        nitrification_light_limit = 1),       # W/m² (parm_nitrif_par_lim)
+                                     PO₄,
+                                     SimpleIron{FT}(; scavenging = ParticleScavenging(),
+                                                      ligand_stability = 1e8,                 # m³/mmol (parm_Lig_stability)
+                                                      total_ligand = PrognosticLigand(FT; uptake_ratio = 0.2,                         # (remin_to_Lig)
+                                                                                          photodegradation_rate = 0.4373 * 4 / (365day), # 1/s
+                                                                                          low_ligand_threshold = nothing,
+                                                                                          interface_light = true),
+                                                      sinking = ImplicitSinking(grid, (; PFe = ProportionalRemineralisation(:POC;
+                                                                                           desorption_rate = 1e-4,       # 1/m (parm_Fe_desorption_rate0)
+                                                                                           reference_ratio = 3e-6));     # mol Fe / mol C (parm_Red_Fe_C)
+                                                                                open_bottom)),
+                                     Si),
+               plankton = MARBL_plankton(grid; coccolithophores, carbon_chemistry),
+               detritus = MultiElementRefractoryDissolvedParticulate(grid; implicit_sinking = true, dust_deposition, open_bottom),
+               inorganic_carbon = ImplicitCalciumCarbonate(grid; particulate_fraction = nothing, store_flux = true, open_bottom,
+                                                                 dissolution_lengths = (soft_CaCO₃ = DepthOxygenDependentDissolutionLength(base_length = 500), # m
+                                                                                        hard_CaCO₃ = UndecayedProduction(40000)),                              # m
+                                                                 nitrogen_only_alkalinity = true),
+               oxygen = Oxygen(FT; production_oxygen_carbon_ratio = 138 / 117,        # mol O₂ / mol C
+                                   nitrogen_fixation_oxygen_carbon_ratio = 150 / 117, # mol O₂ / mol C
+                                   nitrification_oxygen_nitrogen_ratio = 2,           # mol O₂ / mol N
+                                   low_oxygen_limit = 5,                              # mmol O₂/m³ (parm_o2_min)
+                                   low_oxygen_width = 5,                              # mmol O₂/m³ (parm_o2_min_delta)
+                                   limit_nitrification_oxygen = true,
+                                   denitrification_carbon_nitrogen_ratio = 117 / 136), # mol C / mol N (denitrif_C_N)
+               surface_PAR = default_surface_PAR,
+               light_attenuation = SingleBandPhotosyntheticallyActiveRadiation(grid, surface_PAR; interface_field = ZFaceField(grid)),
+               kwargs...) where FT
+
+    return NutrientsPlanktonDetritus(grid; nutrients, plankton, detritus, inorganic_carbon, oxygen, light_attenuation, sediment, kwargs...)
 end

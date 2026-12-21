@@ -43,6 +43,12 @@ function many_phyto_zoo_column(grid; plankton = MARBL_plankton(grid), inorganic_
 
     model = NonhydrostaticModel(grid; biogeochemistry, tracers = (:T, :S))
 
+    set_state!(model, plankton)
+
+    return model
+end
+
+function set_state!(model, plankton)
     plankton_state = map(required_biogeochemical_tracers(plankton)) do name
         endswith(string(name), "Chl") ? 0.2 :
         endswith(string(name), "Fe") ? 2e-5 :
@@ -53,7 +59,7 @@ function many_phyto_zoo_column(grid; plankton = MARBL_plankton(grid), inorganic_
     set!(model; NamedTuple{required_biogeochemical_tracers(plankton)}(plankton_state)...,
          T = 20, S = 35, NO₃ = 5, NH₄ = 0.5, PO₄ = 0.5, Fe = 5e-4, Si = 5, DOC = 10, DON = 1, DOP = 0.1, DIC = 2000, Alk = 2300, O₂ = 200)
 
-    return model
+    return nothing
 end
 
 total(model, group) = sum(coefficient * sum(Array(interior(model.tracers[name]))) for (name, coefficient) in pairs(group))
@@ -254,5 +260,66 @@ tendency(model, name, k = 1) =
 
         # the carbon dioxide is solved for from the state
         @test 0 < CUDA.@allowscalar(model.biogeochemistry.underlying_biogeochemistry.plankton.carbon_dioxide.CO₂[1, 1, 1]) < 100
+    end
+end
+
+@testset "MARBL preset" begin
+    grid = RectilinearGrid(architecture; size = (1, 1, 8), extent = (1, 1, 400))
+
+    @testset "Tracers" begin
+        @test required_biogeochemical_tracers(MARBL(grid)) ==
+            (:NO₃, :NH₄, :PO₄, :Fe, :Lig, :Si, :spC, :spChl, :spP, :spFe, :spCaCO₃, :diatC, :diatChl, :diatP, :diatFe, :diatSi,
+             :diazC, :diazChl, :diazP, :diazFe, :zooC, :T, :DOC, :DON, :DOP, :rDOC, :rDON, :rDOP, :DIC, :Alk, :O₂)
+
+        with_coccolithophores = required_biogeochemical_tracers(MARBL(grid; coccolithophores = true))
+
+        @test all(name -> name in with_coccolithophores, (:coccoC, :coccoChl, :coccoP, :coccoFe, :coccoCaCO₃, :S))
+        @test !(:spCaCO₃ in with_coccolithophores)
+    end
+
+    @testset "With burial ($FT)" for FT in (Float64, Float32)
+        grid = RectilinearGrid(architecture, FT; size = (1, 1, 8), extent = (1, 1, 400))
+        biogeochemistry = MARBL(grid)
+        bgc = biogeochemistry.underlying_biogeochemistry
+
+        @test biogeochemistry.sediment isa BurialSediment
+        @test bgc.detritus.sinking.open_bottom
+
+        # the sediment takes the salinity from the model
+        model = NonhydrostaticModel(grid; biogeochemistry, tracers = :S)
+        set_state!(model, bgc.plankton)
+        set!(model, Lig = 1e-3, S = 35)
+
+        initial_carbon = total(model, conserved_tracers(bgc).carbon)
+
+        for _ in 1:10
+            time_step!(model, 3600)
+        end
+
+        @test all(tracer -> all(isfinite, Array(interior(tracer))), model.tracers)
+        @test total(model, conserved_tracers(bgc).carbon) < initial_carbon
+    end
+
+    @testset "Elements are conserved without a sediment ($name, $FT)" for FT in (Float64, Float32),
+        (name, coccolithophores) in (("CESM2.1", false), ("CESM2.1 with coccolithophores", true))
+
+        grid = RectilinearGrid(architecture, FT; size = (1, 1, 8), extent = (1, 1, 400))
+        biogeochemistry = MARBL(grid; coccolithophores, sediment = nothing, dust_deposition = 1e-9)
+        bgc = biogeochemistry.underlying_biogeochemistry
+
+        model = NonhydrostaticModel(grid; biogeochemistry)
+        set_state!(model, bgc.plankton)
+        set!(model, Lig = 1e-3)
+
+        groups = conserved_tracers(bgc)
+        initial = map(group -> total(model, group), groups)
+
+        for _ in 1:10
+            time_step!(model, 3600)
+        end
+
+        for element in (:carbon, :phosphate, :iron, :silicate)
+            @test total(model, groups[element]) ≈ initial[element] rtol = (FT == Float64 ? 1e-12 : 1e-5)
+        end
     end
 end

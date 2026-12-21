@@ -1,7 +1,5 @@
-using OceanBioME: OceanBioME, NutrientsPlanktonDetritus, Nutrients, ManyPhytoZoo, Autotroph, Heterotroph, Grazing,
-                  MultiElementRefractoryDissolvedParticulate, ImplicitCalciumCarbonate, Oxygen, ImplicitSinking, BurialSediment,
-                  DepthOxygenDependentDissolutionLength, UndecayedProduction, ParticleScavenging, PrognosticLigand,
-                  ProportionalRemineralisation
+using OceanBioME: OceanBioME, MARBL, ManyPhytoZoo, Heterotroph, Grazing, Oxygen, BurialSediment, MARBL_plankton,
+                  MARBL_small_phytoplankton, MARBL_diatoms, MARBL_diazotrophs, MARBL_coccolithophores, MARBL_zooplankton
 using OceanBioME.Models.CarbonChemistryModel: KSP_calcite
 using Oceananigans.Biogeochemistry: required_biogeochemical_tracers
 using Oceananigans.Units: day
@@ -64,8 +62,8 @@ end
 """
     tendency_regression(arch, case; tolerance = 1e-11, tolerances = (Fe = 1e-9, Lig = 1e-9), relative_threshold = 1e-9)
 
-Compare the tendency of every tracer of a `NutrientsPlanktonDetritus` model with `ManyPhytoZoo` plankton, set up
-as MARBL and given MARBL's state and forcing, with MARBL's `J_<tracer>` in every column of `case`, separately in the
+Compare the tendency of every tracer of the `MARBL` preset, with the plankton of the case and MARBL's carbon
+chemistry and given MARBL's state and forcing, with MARBL's `J_<tracer>` in every column of `case`, separately in the
 cells above the floor cell (`J_<tracer>`) and in the floor cell (`J_<tracer> floor`). The relative difference is only
 measured where `J` exceeds `relative_threshold` times its largest magnitude in the column, and elsewhere the absolute
 difference is held to that.
@@ -97,25 +95,15 @@ function tendency_regression(arch, case; tolerance = 1e-11, tolerances = (Fe = 1
                                                                         subcolumns = SubcolumnPAR(; area_fractions, shortwave_ratios),
                                                                         interface_field = ZFaceField(grid))
 
-        calcium_carbonate_lengths = (soft_CaCO₃ = DepthOxygenDependentDissolutionLength(base_length = 500),
-                                     hard_CaCO₃ = UndecayedProduction(40000))
-
-        total_ligand = PrognosticLigand(; uptake_ratio = 0.2, photodegradation_rate = 0.4373 * 4 / (365day), low_ligand_threshold = nothing,
-                                          interface_light = true)
-
-        particulate_iron = ProportionalRemineralisation(:POC; desorption_rate = 1e-4, reference_ratio = 3e-6)
-
-        # `SimpleIron` and `NitrateAmmonia` are qualified since PISCES has its own, which the test suite imports before this
-        iron = OceanBioME.SimpleIron(; scavenging = ParticleScavenging(), ligand_stability = 1e8, total_ligand,
-                                      sinking = ImplicitSinking(grid, (; PFe = particulate_iron)))
-
+        # the oxygen is the preset's but for MARBL's field of factors on its consumption, in the case which has one
         scale_factor = CenterField(grid)
-        scaled_oxygen_consumption ? set_from_marbl!(scale_factor, oxygen_consumption_scale_factor, column) : set!(scale_factor, 1)
+        scaled_oxygen_consumption && set_from_marbl!(scale_factor, oxygen_consumption_scale_factor, column)
 
-        oxygen = Oxygen(; production_oxygen_carbon_ratio = 138 / 117, nitrogen_fixation_oxygen_carbon_ratio = 150 / 117,
-                          nitrification_oxygen_nitrogen_ratio = 2, low_oxygen_limit = 5, low_oxygen_width = 5,
-                          limit_nitrification_oxygen = true, denitrification_carbon_nitrogen_ratio = 117 / 136,
-                          oxygen_consumption_scale_factor = scale_factor)
+        oxygen = scaled_oxygen_consumption ?
+            (; oxygen = Oxygen(; production_oxygen_carbon_ratio = 138 / 117, nitrogen_fixation_oxygen_carbon_ratio = 150 / 117,
+                                 nitrification_oxygen_nitrogen_ratio = 2, low_oxygen_limit = 5, low_oxygen_width = 5,
+                                 limit_nitrification_oxygen = true, denitrification_carbon_nitrogen_ratio = 117 / 136,
+                                 oxygen_consumption_scale_factor = scale_factor)) : NamedTuple()
 
         # MARBL's burial coefficients (`marbl_settings_mod.F90`), and its calcium of 0.01028 S / 35 mol/kg through the
         # threshold, which the saturation is proportional to
@@ -125,17 +113,8 @@ function tendency_regression(arch, case; tolerance = 1e-11, tolerances = (Fe = 1
                                         calcite_saturation_threshold = 0.89 * 0.0103 / 0.01028,
                                         carbon_chemistry = marbl_carbon_chemistry(KSP_calcite()), seawater_conversion = nothing)
 
-        biogeochemistry = NutrientsPlanktonDetritus(grid;
-            nutrients = Nutrients(OceanBioME.NitrateAmmonia(nitrification_rate = 0.06 / day, nitrification_light_limit = 1), OceanBioME.PO₄,
-                                  iron, OceanBioME.Si),
-            plankton,
-            detritus = MultiElementRefractoryDissolvedParticulate(grid; implicit_sinking = true, dust_deposition = dust_flux[column]),
-            inorganic_carbon = ImplicitCalciumCarbonate(grid; particulate_fraction = nothing, store_flux = true,
-                                                              dissolution_lengths = calcium_carbonate_lengths,
-                                                              nitrogen_only_alkalinity = true),
-            oxygen,
-            light_attenuation,
-            sediment)
+        # the nutrients, detritus and calcium carbonate are the preset's
+        biogeochemistry = MARBL(grid; plankton, dust_deposition = dust_flux[column], light_attenuation, sediment, oxygen...)
 
         iron_sources = Forcing(marbl_iron_sources; discrete_form = true,
                                parameters = (dust = biogeochemistry.underlying_biogeochemistry.detritus.sinking.remineralisation,

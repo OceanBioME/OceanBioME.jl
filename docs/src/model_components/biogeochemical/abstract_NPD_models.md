@@ -118,6 +118,7 @@ For common configurations, convenience constructors assemble the components usin
 - `LOBSTER(grid)` — medium-complexity model with phytoplankton, zooplankton, nitrate, ammonia, and dissolved/particulate detritus. See the [LOBSTER](@ref LOBSTER) page.
 - `NPZD(grid)` — simple four-compartment nutrient–phytoplankton–zooplankton–detritus model from [Kuhn2015](@citet). See the [NPZD](@ref NPZD) page.
 - `ImplicitBiology(grid)` — nutrient-limited community productivity with no explicit plankton biomass. See the [ImplicitBiology](@ref ImplicitBiology) page.
+- `MARBL(grid)` — the Marine Biogeochemistry Library of CESM2 ([Long2021](@citet)), with several phytoplankton with variable quotas, multi-element dissolved organic matter, mineral ballasted sinking, iron with a ligand, oxygen and burial. See the [MARBL](@ref MARBL) page.
 
 Any of the default parameter values can be over-ridden by passing in parameter values to the NPD components. The following example builds a NPZD model with user-specified phytoplankton and zooplankton growth rates:
 
