@@ -44,6 +44,9 @@ function nutrient_uptake end
 # the nitrate lost to denitrification (mmol N m⁻³ s⁻¹)
 @inline denitrification(i, j, k, grid, oxygen, bgc, fields, auxiliary_fields) = 0
 
+# the nitrate which denitrification would take were there enough of it (mmol N m⁻³ s⁻¹)
+function denitrification_demand end
+
 # the carbon the plankton fix with nitrogen they take from N₂ (mmol C m⁻³ s⁻¹)
 @inline dinitrogen_fixation_carbon(i, j, k, grid, plankton, bgc, fields, auxiliary_fields) = 0
 
