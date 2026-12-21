@@ -1,8 +1,10 @@
 module NutrientsModels 
 
-export Nutrients, SingleTracerNutrient, NitrateAmmonia, SimpleIron, ParticleScavenging, PrognosticLigand, N, PO₄, Fe, Si
+export Nutrients, SingleTracerNutrient, NitrateAmmonia, HyperbolicLightInhibition, ImplicitNitrogenFixation,
+       SimpleIron, ParticleScavenging, PrognosticLigand, N, PO₄, Fe, Si
 
 using Adapt
+using Oceananigans.Units: day
 
 using ..NutrientsPlanktonDetritusModels:
     NutrientsPlanktonDetritus,
@@ -26,9 +28,13 @@ using ..NutrientsPlanktonDetritusModels:
     particulate_iron_production,
     gross_iron_uptake,
     particulate_remineralisation,
-    denitrification
+    denitrification,
+    anoxic_fraction,
+    available_nitrate,
+    fixed_organic_matter
 
 using Oceananigans.Operators: Δzᶜᶜᶜ
+using Oceananigans.BoundaryConditions: getbc
 
 using OceanBioME: ImplicitSinking, compute_implicit_sinking!
 using OceanBioME.Light: subcolumn_light, subcolumn_average

@@ -47,6 +47,18 @@ function nutrient_uptake end
 # the nitrate which denitrification would take were there enough of it (mmol N m⁻³ s⁻¹)
 function denitrification_demand end
 
+# the nitrogen (`element = Val(:N)`), carbon (`Val(:C)`), phosphate (`Val(:P)`) or iron (`Val(:Fe)`) which the detritus
+# takes from the nutrients and the dissolved inorganic carbon into organic matter with the nitrogen fixed by the
+# nutrients (mmol m⁻³ s⁻¹), without it a negative zero, whose sum with any number is exact
+@inline fixed_organic_matter(i, j, k, grid, detritus, bgc, fields, auxiliary_fields, element) = -zero(grid)
+
+# the nitrate above a `residual` which denitrification and anammox may take (mmol N m⁻³)
+@inline available_nitrate(NO₃, ::Nothing) = NO₃
+@inline available_nitrate(NO₃, residual) = NO₃ - residual
+
+# the fraction of the remineralisation which takes no O₂
+@inline anoxic_fraction(i, j, k, grid, oxygen, bgc, fields, auxiliary_fields) = 0
+
 # the carbon the plankton fix with nitrogen they take from N₂ (mmol C m⁻³ s⁻¹)
 @inline dinitrogen_fixation_carbon(i, j, k, grid, plankton, bgc, fields, auxiliary_fields) = 0
 

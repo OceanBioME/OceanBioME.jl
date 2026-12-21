@@ -365,7 +365,7 @@ end
 
     denitrification = sedimentary_denitrification_demand(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
     remineralisation = other_remineralisation(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
-    consumed = @inbounds oxygen_consumption_fraction(oxygen.low_oxygen_limit, fields.O₂[i, j, kf], oxygen.low_oxygen_width)
+    consumed = @inbounds oxygen_consumption_fraction(oxygen, fields.O₂[i, j, kf])
 
     return (1 - consumed) * (remineralisation / oxygen.denitrification_carbon_nitrogen_ratio + denitrification) - denitrification
 end
@@ -475,7 +475,7 @@ end
     oxygen_ratio = oxygen.production_oxygen_carbon_ratio * carbon_ratio +
                    nitrification_oxygen_nitrogen_ratio(oxygen, carbon_ratio / nitrogen_ratio) * nitrogen_ratio
 
-    @inbounds O₂_tendency[i, j, k] -= oxygen_consumption_fraction(oxygen.low_oxygen_limit, O₂[i, j, k], oxygen.low_oxygen_width) *
+    @inbounds O₂_tendency[i, j, k] -= oxygen_consumption_fraction(oxygen, O₂[i, j, k]) *
                                       oxygen.oxygen_consumption_scale_factor[i, j, k] * oxygen_ratio * remineralised
 
     return nothing
@@ -575,7 +575,7 @@ end
     sediment_denitrification = scale * sedimentary_denitrification_demand(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
     remineralisation = other_remineralisation(i, j, k, grid, sediment, bgc, fields, floor_fluxes)
 
-    consumed = @inbounds oxygen_consumption_fraction(oxygen.low_oxygen_limit, fields.O₂[i, j, k], oxygen.low_oxygen_width)
+    consumed = @inbounds oxygen_consumption_fraction(oxygen, fields.O₂[i, j, k])
     scale_factor = @inbounds oxygen.oxygen_consumption_scale_factor[i, j, k]
 
     nitrate = water_column_denitrification - scale * demand

@@ -3,7 +3,8 @@ abstract type AbstractInorganicCarbon{N} end
 const NPD_AIC{FT} = NutrientsPlanktonDetritus{FT, <:Any, <:Any, <:Any, <:AbstractInorganicCarbon}
 
 @inline net_biological_dic_uptake(i, j, k, grid, bgc, fields, auxiliary_fields) = (
-  - primary_production(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields)
+  - (primary_production(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields) +
+     fixed_organic_matter(i, j, k, grid, bgc.detritus, bgc, fields, auxiliary_fields, Val(:C)))
   + inorganic_carbon_waste(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields)
   + inorganic_carbon_waste(i, j, k, grid, bgc.detritus, bgc, fields, auxiliary_fields)
 )
