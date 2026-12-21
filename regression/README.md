@@ -17,7 +17,7 @@ julia --project run_regression.jl --model=pisces --case=BATS
 ```
 
 `--model` is `marbl` (the default) or `pisces`. Without `--case` every case of the model runs, and without
-`--check` MARBL runs `carbonate_chemistry` and `light`, and PISCES `calcite_dissolution`. The script prints a
+`--check` MARBL runs `carbonate_chemistry` and `light`, and PISCES `calcite_dissolution` and `light`. The script prints a
 markdown table of the largest absolute and relative difference for each case and quantity, writes it to `--output`
 (`<model>_regression.md` by default), and exits non-zero if any relative difference exceeds its tolerance.
 
@@ -104,3 +104,11 @@ K₁ and K₂ account for up to 1.7e-3 of the pH, K_B for 6e-4 and K_W for 2e-4.
 - `calcite_dissolution`: `ExplicitCalciumCarbonate`, given NEMO's saturation, its `kdca` and `nca` as the
   dissolution rate (per month of 365/12 days) and exponent, and its exponent of 0.11 between a saturation of 0.8 and
   saturation (`p4zlys.F90:96-113`), against NEMO's `Jlys_CaCO3`, `Jlys_DIC` and `Jlys_Alkalini`.
+- `light`: `MultiBandPhotosyntheticallyActiveRadiation` with `TabulatedChlorophyllAttenuation` (NEMO's red-green-blue
+  table, `trc_oce.F90:92-153`, and PISCES's chlorophyll limits, `p4zopt.F90:91-99`), forced by
+  `PARFromShortwave(qsr; photosynthetic_fraction_of_shortwave = 3 * F_opt_par_varsw, sea_ice_concentration = fr_i)`
+  divided equally between the three bands (NEMO's `par_varsw` is the share of each band, `p4zopt.F90:350`), and the sum
+  of `NCHL` and `DCHL`, against NEMO's bands `F_opt_ze1`, `F_opt_ze2`, `F_opt_ze3` and their total `etot`; the
+  relative difference is only measured where NEMO's light exceeds 1e-12 W/m², and elsewhere the absolute difference
+  is held to 1e-12 W/m², since NEMO stops attenuating at the level `nksr` where its light would fall below 1e-15 W/m²
+  for 33 W/m² of the bluest band (`trc_oce.F90:216-257`) and leaves the light zero below it.
