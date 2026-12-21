@@ -105,15 +105,17 @@ function tendency_regression(arch, case; tolerance = 1e-11, tolerances = (Fe = 1
                                  limit_nitrification_oxygen = true, denitrification_carbon_nitrogen_ratio = 117 / 136,
                                  oxygen_consumption_scale_factor = scale_factor)) : NamedTuple()
 
-        # MARBL's burial coefficients (`marbl_settings_mod.F90`), and its calcium of 0.01028 S / 35 mol/kg through the
-        # threshold, which the saturation is proportional to
-        sediment = BurialSediment(grid; organic_carbon_burial_coefficient = 2.54, organic_nitrogen_burial_coefficient = 0.5,
-                                        organic_phosphorus_burial_coefficient = 0.36, silica_burial_coefficient = 1.53,
-                                        sedimentary_denitrification_coefficient = 1,
-                                        calcite_saturation_threshold = 0.89 * 0.0103 / 0.01028,
-                                        carbon_chemistry = marbl_carbon_chemistry(KSP_calcite()), seawater_conversion = nothing)
+        # the preset's sediment with MARBL's carbon chemistry, its calcium of 0.01028 S / 35 mol/kg through the threshold,
+        # which the saturation is proportional to, and its in-situ temperature and practical salinity
+        default_sediment = MARBL(grid; carbon_chemistry = marbl_carbon_chemistry(KSP_calcite())).sediment
+        default_parameters = NamedTuple{fieldnames(BurialSediment)}(map(name -> getfield(default_sediment, name), fieldnames(BurialSediment)))
 
-        # the nutrients, detritus and calcium carbonate are the preset's
+        marbl_calcium_threshold = Ref(default_sediment.calcite_saturation_threshold[] * convert(eltype(grid), 0.0103 / 0.01028))
+
+        sediment = BurialSediment(merge(default_parameters, (calcite_saturation_threshold = marbl_calcium_threshold,
+                                                             seawater_conversion = nothing))...)
+
+        # the nutrients, detritus, calcium carbonate and sediment parameters are the preset's
         biogeochemistry = MARBL(grid; plankton, dust_deposition = dust_flux[column], light_attenuation, sediment, oxygen...)
 
         iron_sources = Forcing(marbl_iron_sources; discrete_form = true,
