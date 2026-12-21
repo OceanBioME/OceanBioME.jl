@@ -31,8 +31,9 @@ quantity, writes it to `--output`, and exits non-zero if any relative difference
 - `carbonate_chemistry`: `CarbonChemistry`, set up as MARBL's carbonate solver, against MARBL's
   `pH_3D`, `H2CO3`, `CO3`, and the calcite and aragonite saturation `CO3 / co3_sat_calc` and
   `CO3 / co3_sat_arag`.
-- `light`: `SingleBandPhotosyntheticallyActiveRadiation`, forced by `0.45 * Σ FRACR_BIN * QSW_BIN` and
-  the sum of the case's `*Chl` tracers, against MARBL's `PAR_avg`; the relative difference is only
+- `light`: `SingleBandPhotosyntheticallyActiveRadiation`, forced by `0.45 * Σ FRACR_BIN * QSW_BIN`,
+  split into MARBL's ice radiation sub-columns, and the sum of the case's `*Chl` tracers, against
+  MARBL's `PAR_avg`; the relative difference is only
   measured where `PAR_avg` exceeds 1e-12 W/m², and elsewhere the absolute difference is held to 1e-12 W/m², since MARBL zeroes light below 1e-19 W/m² in each ice
   radiation sub-column separately.
 

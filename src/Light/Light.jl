@@ -8,7 +8,8 @@ export TwoBandPhotosyntheticallyActiveRadiation,
        MultiBandPhotosyntheticallyActiveRadiation,
        PrescribedAttenuationPAR,
        PARFromShortwave,
-       SingleBandPhotosyntheticallyActiveRadiation
+       SingleBandPhotosyntheticallyActiveRadiation,
+       SubcolumnPAR
 
 using Adapt
 
@@ -17,7 +18,7 @@ using Oceananigans.Architectures: device, architecture, on_architecture
 using Oceananigans.Utils: launch!
 using Oceananigans: Oceananigans, Center, Face, fields
 using Oceananigans.Grids: node, znodes, znode, AbstractGrid
-using Oceananigans.Fields: CenterField, TracerFields, location
+using Oceananigans.Fields: AbstractField, CenterField, ConstantField, Field, TracerFields, interior, location
 using Oceananigans.BoundaryConditions: fill_halo_regions!, 
                                        ValueBoundaryCondition, 
                                        FieldBoundaryConditions, 
@@ -57,6 +58,7 @@ end
 
 include("abstract_light.jl")
 include("2band.jl")
+include("subcolumns.jl")
 include("single_band.jl")
 include("multi_band.jl")
 include("prescribed.jl")
