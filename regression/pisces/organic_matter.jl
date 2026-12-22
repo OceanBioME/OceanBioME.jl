@@ -4,15 +4,13 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels.DetritusModels: bacteria
 using Oceananigans.TimeSteppers: compute_tendencies!
 
 """
-    pisces_bacterial_remineralisation(grid, case, column)
+    pisces_bacterial_remineralisation(grid, case, column; environment = pisces_environment(grid, case, column), kwargs...)
 
-`ImplicitBacterialRemineralisation` with the parameters NEMO ran `case` with, its `hmld` and `heup_01` of `column`, and its
-micro- and mesozooplankton carbon `ZOO + ZOO2` prescribed as the zooplankton.
+`ImplicitBacterialRemineralisation` with the parameters NEMO ran `case` with, the mixed layer and euphotic depth of the
+`environment` of `column`, and its micro- and mesozooplankton carbon `ZOO + ZOO2` prescribed as the zooplankton.
 """
-function pisces_bacterial_remineralisation(grid, case, column; kwargs...)
+function pisces_bacterial_remineralisation(grid, case, column; environment = pisces_environment(grid, case, column), kwargs...)
     parameter(name) = pisces_namelist_parameter(case, name)
-
-    surface(name) = (field = Field{Center, Center, Nothing}(grid); set!(field, pisces_variable(case, name)[column]); field)
 
     zooplankton = CenterField(grid)
     set_from_reference!(zooplankton, pisces_tracer(case, "ZOO") .+ pisces_tracer(case, "ZOO2"), column)
@@ -22,8 +20,8 @@ function pisces_bacterial_remineralisation(grid, case, column; kwargs...)
                                            phosphate_half_saturation = 1e6 / 117 * parameter("concbnh4"),
                                            iron_half_saturation = 1e6 * parameter("concbfe"),
                                            dissolved_organic_carbon_half_saturation = 1e6 * parameter("xkdoc"),
-                                           mixed_layer_depth = surface("hmld"),
-                                           euphotic_depth = surface("heup_01"),
+                                           environment.mixed_layer,
+                                           environment.euphotic_depth,
                                            zooplankton,
                                            regularisation = pisces_attribute(case, "rtrn"),
                                            kwargs...)
@@ -63,7 +61,7 @@ function bacterial_remineralisation_regression(arch, case; tolerance = 1e-12, de
                                                           nutrients = Nutrients(; nitrogen = NitrateAmmonia(; nitrification_rate = 0),
                                                                                   phosphate = NutrientsModels.PO₄, iron = NutrientsModels.Fe),
                                                           detritus,
-                                                          light_attenuation = PrescribedPhotosyntheticallyActiveRadiation(ConstantField(0)))
+                                                          light_attenuation = pisces_light(grid, case, column))
 
         model = NonhydrostaticModel(grid; biogeochemistry, buoyancy = nothing, advection = nothing, closure = nothing)
 

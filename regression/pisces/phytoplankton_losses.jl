@@ -19,8 +19,8 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels.PlanktonModels: losses
 """
     phytoplankton_losses_regression(arch, case; tolerance = 1e-11)
 
-Compare the losses of a `PISCESPlankton` with NEMO's nanophytoplankton and diatoms, built and given NEMO's state and
-shear `xdiss` as for `phytoplankton_growth_regression`, with NEMO's `p4zmort.F90` in every column of `case`: the
+Compare the losses of a `PISCESPlankton` with NEMO's nanophytoplankton and diatoms, in the model of
+`pisces_phytoplankton_model`, with NEMO's `p4zmort.F90` in every column of `case`: the
 aggregation and linear mortality of each (`R_mort_zrespp`, `R_mort_ztortp`, `R_mort_zrespp2`, `R_mort_ztortp2`), the
 tendency of each phytoplankton tracer (against the sum of NEMO's `T_prod` and `T_mort` terms), the carbon of the losses
 to the particulate classes `POC` and `GOC`, their iron (against `SFe` and `BFe`), their silicon (against `GSi`) and the

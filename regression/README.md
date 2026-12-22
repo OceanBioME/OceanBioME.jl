@@ -17,7 +17,7 @@ julia --project run_regression.jl --model=pisces --case=BATS
 ```
 
 `--model` is `marbl` (the default) or `pisces`. Without `--case` every case of the model runs, and without
-`--check` MARBL runs `carbonate_chemistry` and `light`, and PISCES `calcite_dissolution`, `light`, `phytoplankton_growth`, `phytoplankton_losses`, `particle_transfers`, `particle_lability`, `nitrogen_redox`, `bacterial_remineralisation`, `fixed_organic_matter` and `iron_chemistry`. The script prints a
+`--check` MARBL runs `carbonate_chemistry` and `light`, and PISCES `calcite_dissolution`, `light`, `environment`, `phytoplankton_growth`, `phytoplankton_losses`, `particle_transfers`, `particle_lability`, `nitrogen_redox`, `bacterial_remineralisation`, `fixed_organic_matter` and `iron_chemistry`. The script prints a
 markdown table of the largest absolute and relative difference for each case and quantity, writes it to `--output`
 (`<model>_regression.md` by default), and exits non-zero if any relative difference exceeds its tolerance.
 
@@ -113,27 +113,34 @@ K₁ and K₂ account for up to 1.7e-3 of the pH, K_B for 6e-4 and K_W for 2e-4.
   relative difference is only measured where NEMO's light exceeds 1e-12 W/m², and elsewhere the absolute difference
   is held to 1e-12 W/m², since NEMO stops attenuating at the level `nksr` where its light would fall below 1e-15 W/m²
   for 33 W/m² of the bluest band (`trc_oce.F90:216-257`) and leaves the light zero below it.
+- `environment`: the column properties PISCES reads (`pisces_environment` in `pisces/environment.jl`), which the other
+  checks give their components: a `MixedLayerProperties` at NEMO's turbocline depth `hmld` averaging `PAR` and its bands
+  down to NEMO's light extinction depth (about 2350 m, the bottom of the level `nksr` holding the depth where 33 W/m² of
+  its faintest band would fall to 1e-15 W/m², `traqsr.F90:401`, `trc_oce.F90:244-255`, which matters where the mixed
+  layer is deeper, `DYFAMED`), `EuphoticDepth`s at 0.1 W/m² and at 1 % of the light entering the water, and a
+  `DayLength` with `PISCESDayLength` at the column's `gphit`, given NEMO's light (`pisces_light`: `etot_ndcy`,
+  `F_opt_ze1..3`, and `3 × F_opt_par_varsw × qsr / (1 - fr_i)` at the surface) and the time of the step, against NEMO's
+  `heup`, `heup_01`, the shear rate `xdiss`, `M_strn`, and the mixed layer means `M_emoy`, `M_enanom` and `M_ediatm`
+  (the band means weighted by each phytoplankton's absorption, `p4zopt.F90:133-134`).
 - `phytoplankton_growth`: a `PISCESPlankton` with NEMO's nanophytoplankton `nano` and diatoms `diat` and the
   parameters of the case's namelist, against the process terms of `p4zprod.F90`: the production of each
   phytoplankton tracer (`T_prod_zprorcan__PHY`, `T_prod_zprochln__NCHL`, `T_prod_zprofen__NFe` and the diatoms'
   `zprorcad`, `zprochld`, `zprofed` and `zprodsil`), what the phytoplankton take up and release (`NO3`, `NH4`, `PO4`,
   `Fer`, `Si`, `DIC`, `DOC`; the oxygen, as 138/117 of the gross production and 2 per nitrogen of the nitrate uptake;
   and the alkalinity, as the nitrate less the ammonium uptake), and the cell sizes it computes for the next update
-  against `sizen_out` and `sized_out`. What other components will provide is prescribed from the dump: the light bands
-  `F_opt_ze1..3`, their means over the mixed layer, `hmld`, `heup_01`, the day length `M_strn`, the complexed iron
-  fraction `M_plig`, and the sizes `sizen_in`, `sized_in` and silicate half saturation `xksi_in` carried into the step.
-  NEMO averages the light over the mixed layer only down to the deepest level the light reaches (about 2350 m,
-  `p4zopt.F90:266`, `traqsr.F90:401`), which matters where the mixed layer is deeper (`DYFAMED`); the band means are
-  computed so. The relative difference is only measured where NEMO's value exceeds 1e-9 of its largest magnitude in
+  against `sizen_out` and `sized_out`. NEMO's light (`pisces_light`), `hmld`, the complexed iron fraction `M_plig`, and
+  the sizes `sizen_in`, `sized_in` and silicate half saturation `xksi_in` carried into the step are prescribed; the
+  plankton hold the `environment` check's mixed layer (from which the band means and the shear come), euphotic depth
+  and day length. The relative difference is only measured where NEMO's value exceeds 1e-9 of its largest magnitude in
   the column, and elsewhere the absolute difference is held to that.
 - `phytoplankton_losses`: the same `PISCESPlankton`, in a model with `DOC`, `POC` and `GOC` detritus and an
-  `ExplicitCalciumCarbonate` given NEMO's calcite saturation, with NEMO's shear `xdiss` and its mortality parameters,
+  `ExplicitCalciumCarbonate` given NEMO's calcite saturation, with its mortality parameters,
   against `p4zmort.F90`: the aggregation and linear mortality of each phytoplankton (`R_mort_zrespp`, `R_mort_ztortp`,
   `R_mort_zrespp2`, `R_mort_ztortp2`), the tendency of each phytoplankton tracer (against the sum of its `T_prod` and
   `T_mort` terms), the carbon of the losses to `POC` and `GOC` and their iron (against `SFe` and `BFe`) by class, their
   silicon (against `GSi`), and the calcium carbonate formed with them, with the dissolved inorganic carbon and
-  alkalinity it takes (`T_mort__CaCO3`, `T_mort__DIC`, `T_mort__Alkalini`). The phytoplankton growth comes from the
-  same prescribed fields as in `phytoplankton_growth`, whose production terms are compared there one by one. In both
+  alkalinity it takes (`T_mort__CaCO3`, `T_mort__DIC`, `T_mort__Alkalini`). The phytoplankton growth and shear come
+  from the same fields as in `phytoplankton_growth`, whose production terms are compared there one by one. In both
   checks the detritus carries the particulate iron of `POC` and `GOC` (`sPFe`, `bPFe`) and the biogenic silica of `GOC`
   (`PSi`), set to NEMO's `SFe`, `BFe` and `GSi`.
 - `particle_transfers`: a `DissolvedParticulate` with `DOC`, `POC` and `GOC` and the `ClassTransfers` of PISCES's
@@ -147,7 +154,8 @@ K₁ and K₂ account for up to 1.7e-3 of the pH, K_B for 6e-4 and K_W for 2e-4.
   rates against its iron terms of the two routines (`T_agg_zaggfe`, `T_poc_zofer`, `T_poc_zofer2`); and the sinking
   speeds, `wsbio` for `POC` and a function of the depth below the mixed layer and euphotic zone for `GOC`
   (`p4zsink.F90:89-96`), at the bottom face of each level, against `wsbio3` and `wsbio4`. The remineralisation rates are
-  those of the `particle_lability` check, and NEMO's shear `xdiss`, `hmld` and `heup_01` are prescribed.
+  those of the `particle_lability` check, and the shear and the mixed layer and euphotic depths are the `environment`
+  check's.
   NEMO's aggregation iron flux is `zagg × SFe / (POC + rtrn)` (`p4zagg.F90:89`), so the iron moved at the detritus's
   rate is multiplied by `POC / (POC + rtrn)`, with the dump's `rtrn`; without it the difference is
   `rtrn / (POC + rtrn)`, up to 1.4e-8. With the namelists' `wsbio2max = wsbio2` the `GOC` speed is the same at every
@@ -155,7 +163,7 @@ K₁ and K₂ account for up to 1.7e-3 of the pH, K_B for 6e-4 and K_W for 2e-4.
   column, and elsewhere the absolute difference is held to that.
 - `particle_lability`: the remineralisation rates of the `POC` and `GOC` of a `DissolvedParticulate` from a
   `ReactivityContinuum` set up as `p4z_poc_lab` and `p4z_goc_lab` (`p4zpoc.F90:247-442`): NEMO's lability classes (the
-  dump's `alphan` and `reminp`), the `POC` steady and the `GOC` fresh in the mixed layer `hmld`, the shrinking of `GOC`
+  dump's `alphan` and `reminp`), the `POC` steady and the `GOC` fresh in the `environment` check's mixed layer, the shrinking of `GOC`
   into `POC` carrying its lability, the temperature dependence `exp(0.0631 T)`, NEMO's sinking speeds, and NEMO's
   production and consumption of the two classes by the other processes, `M_prodpoc`, `M_conspoc`, `M_prodgoc` and
   `M_consgoc`, prescribed; against `remintpoc_used` and `remintgoc_used`, which NEMO recomputes at the dump step, the
@@ -166,8 +174,8 @@ K₁ and K₂ account for up to 1.7e-3 of the pH, K_B for 6e-4 and K_W for 2e-4.
   `ImplicitNitrogenFixation`, and `Oxygen` with NEMO's anoxic fraction, denitrification and stoichiometry
   (`trcini_pisces.F90:189-194`, `p4zint.F90:87-96`, `p4zrem.F90:112-166`, `p4zsed.F90:222-254`), given NEMO's state after
   sinking, its remineralisation of dissolved organic carbon `zremikc × DOC` (from `M_xlimbac`, `F_rem_zdepbac` and
-  `xremikc`) as that of a `Detritus`, its PAR averaged over the mixed layer `M_emoy` for the nitrification, its daily
-  mean PAR `etot_ndcy` for the fixation, its temperature, its sea ice concentration `fr_i`, its time step `rfact2` as
+  `xremikc`) as that of a `Detritus`, its PAR `etot` averaged over its mixed layer by a `MixedLayerProperties` (the
+  `HyperbolicLightInhibition`'s `light`) for the nitrification, its daily mean PAR `etot_ndcy` for the fixation, its temperature, its sea ice concentration `fr_i`, its time step `rfact2` as
   the time over which denitrification and anammox may take the nitrate and its `rtrn` as the nitrate they leave,
   against NEMO's `M_nitrfac`, `M_nitrfac2`, `T_rem_zonitr__NO3`, `T_rem_zdenitnh4__NH4`, `T_rem_zdenitnh4__NO3`,
   `T_rem_denitr__NO3`, the sum of the `T_rem_` terms of `NO3` and of `O2` (which holds the oxic remineralisation
@@ -180,7 +188,8 @@ K₁ and K₂ account for up to 1.7e-3 of the pH, K_B for 6e-4 and K_W for 2e-4.
   NEMO caps the oxic remineralisation by the oxygen there is in a time step (`p4zrem.F90:118`), which is not done here;
   it does not bind in any cell of the cases.
 - `bacterial_remineralisation`: a `DissolvedParticulate` whose `DOC` is remineralised by an `ImplicitBacterialRemineralisation`
-  with the parameters of the case's namelist, `hmld`, `heup_01` and the zooplankton carbon `ZOO + ZOO2` prescribed:
+  with the parameters of the case's namelist, the `environment` check's mixed layer and euphotic depth, and the
+  zooplankton carbon `ZOO + ZOO2` prescribed:
   its bacterial carbon against `F_rem_zdepbac` above the deepest of the mixed layer and euphotic depths and below it,
   its limitation against `M_xlimbac`, and, with NEMO's bacterial carbon, its tendency of the `DOC` and remineralised
   carbon against `T_rem_ztemp__DOC` and `T_rem_ztemp__DIC` (NEMO's oxic and anoxic remineralisation together). Below the
@@ -207,8 +216,8 @@ K₁ and K₂ account for up to 1.7e-3 of the pH, K_B for 6e-4 and K_W for 2e-4.
   `bacterial_remineralisation`); and, with NEMO's bacterial carbon and efficiency, the bacterial iron and the iron of
   fixed nitrogen of each particulate class and of the dissolved iron against `T_rem_zbactfer` and `T_sed_zfact` (the
   latter held to `nitrogen_redox`'s 1e-9). The release of the particulate iron at the rates of `particle_lability`'s
-  `ReactivityContinuum` is compared with `T_poc_zofer__Fer` and `T_poc_zofer2__Fer`. Prescribed: `etot`, the pH
-  `-log10(hi_in)`, `consfe3_in`, `xdiss`, the remineralisation rates, `CaCO3` and `GSi`, the dust concentration
+  `ReactivityContinuum` is compared with `T_poc_zofer__Fer` and `T_poc_zofer2__Fer`. Prescribed: NEMO's light, the pH
+  `-log10(hi_in)`, `consfe3_in`, the remineralisation rates, `CaCO3` and `GSi`, the dust concentration
   (recovered from `T_bc_zdustdep__Fer` of the second level, `p4zbc.F90:98-105`) and NEMO's grazing iron (`T_micro`,
   `T_meso`), whose component is not written yet. The iron chemistry is given NEMO's own temperature and salinity,
   `M_tempis` and `M_salinprac`, as the model's `T` and `S`: `SpeciatedIron` uses the model's `T` and `S`
