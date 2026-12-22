@@ -3,11 +3,11 @@ include("dependencies_for_runtests.jl")
 using Oceananigans.Architectures: on_architecture
 using Oceananigans.Biogeochemistry: biogeochemical_auxiliary_fields, biogeochemical_drift_velocity
 using Oceananigans.TimeSteppers: update_state!
-using OceanBioME.Models.NutrientsPlanktonDetritusModels: NPD
-using OceanBioME.Models.NutrientsPlanktonDetritusModels.PlanktonModels: pisces_nanophytoplankton
+using OceanBioME.Models.NutrientsPlanktonDetritusModels: NPD, tracer_name
+using OceanBioME.Models.NutrientsPlanktonDetritusModels.PlanktonModels: pisces_nanophytoplankton, pisces_microzooplankton, pisces_mesozooplankton
 using OceanBioME.Models.NutrientsPlanktonDetritusModels.NutrientsModels: dissolved_iron_losses, nitrogen_fixation
 using OceanBioME.Models.NutrientsPlanktonDetritusModels.DetritusModels: bacterial_limitations
-using OceanBioME.Models.NutrientsPlanktonDetritusModels: particulate_iron_production, fixed_organic_matter, inorganic_iron_waste
+using OceanBioME.Models.NutrientsPlanktonDetritusModels: particulate_iron_production, particulate_iron_grazing, fixed_organic_matter, inorganic_iron_waste
 
 const iron_test_unit = 1e-6 / day # (mol C/L)⁻¹ day⁻¹ in (mmol C/m³)⁻¹ s⁻¹
 
@@ -21,6 +21,13 @@ iron_test_transfers(FT) =
                    AggregationTerm(FT; source = :POC, partner = :POC, destination = :GOC,
                                    shear_coefficient = 12.5 * iron_test_unit, constant_coefficient = 8.63 * iron_test_unit),
                    Fragmentation(FT; source = :GOC, destination = :POC, rate = 1e-7))
+
+# NEMO's micro- and mesozooplankton without the diatoms, so grazing and flux feeding move particulate iron
+iron_test_zooplankton(FT) =
+    (microzoo = pisces_microzooplankton(FT; preferences = (nano = 1, POC = 0.15), thresholds = (nano = 0.01, POC = 0.01),
+                                         interference = nothing, refuge = nothing),
+     mesozoo = pisces_mesozooplankton(FT; preferences = (microzoo = 1, nano = 0.3, POC = 0.3), thresholds = (microzoo = 0.01, nano = 0.01, POC = 0.01),
+                                       interference = nothing))
 
 function iron_test_model(grid; precipitation = IronPrecipitation(eltype(grid); pH = 7.9), oxygen = Oxygen(eltype(grid); low_oxygen_limit = 1, low_oxygen_width = 5),
                          hydrostatic = false)
@@ -50,7 +57,8 @@ function iron_test_model(grid; precipitation = IronPrecipitation(eltype(grid); p
 
     biogeochemistry = NutrientsPlanktonDetritus(grid; nutrients = Nutrients(; nitrogen, phosphate = OceanBioME.PO₄, iron,
                                                                               silicate = OceanBioME.Si),
-                                                      plankton = PISCESPlankton(grid; phytoplankton = (; nano = pisces_nanophytoplankton(FT)), latitude = 30,
+                                                      plankton = PISCESPlankton(grid; phytoplankton = (; nano = pisces_nanophytoplankton(FT)),
+                                                                                zooplankton = iron_test_zooplankton(FT), latitude = 30,
                                                                                 euphotic_depth = 100, day_length = 12 * 3600,
                                                                                 mixed_layer = MixedLayerProperties(grid; depth = 50,
                                                                                                                          averaged_fields = (:PAR₁, :PAR₂, :PAR₃))),
@@ -61,7 +69,7 @@ function iron_test_model(grid; precipitation = IronPrecipitation(eltype(grid); p
                           NonhydrostaticModel(grid; biogeochemistry, auxiliary_fields, tracers = (:T, :S), advection = nothing)
 
     set!(model, T = 20, S = 35, Fe = 0.6e-3, sPFe = 2e-5, bPFe = 4e-6, DOC = 50, POC = 2, GOC = 0.4, NO₃ = 4, NH₄ = 0.1, PO₄ = 0.4,
-                Si = 5, nanoC = 1, nanoChl = 0.02, nanoFe = 2e-5)
+                Si = 5, nanoC = 1, nanoChl = 0.02, nanoFe = 2e-5, microzooC = 0.5, mesozooC = 0.3)
 
     isnothing(oxygen) || set!(model, O₂ = 3)
 
@@ -83,12 +91,16 @@ iron_tendency(model, name, k) =
         fields = Oceananigans.fields(model)
 
         CUDA.@allowscalar for k in 1:size(grid, 3)
-            total = sum(name -> iron_tendency(model, name, k), (:Fe, :sPFe, :bPFe, :nanoFe))
+            # the zooplankton hold iron at their fixed ratios
+            total = sum(name -> iron_tendency(model, name, k), (:Fe, :sPFe, :bPFe, :nanoFe)) +
+                    sum(z -> z.iron_ratio * iron_tendency(model, tracer_name(z.tracers.C), k), bgc.plankton.zooplankton)
             losses = dissolved_iron_losses(1, 1, k, grid, bgc.nutrients.iron, bgc, fields, fields)
 
             # only the scavenged iron the particles do not keep and the precipitated iron leave
             @test losses.precipitated > 0
-            @test total ≈ -(losses.scavenged - 2 * losses.retained) - losses.precipitated rtol = 1e-10
+            # and the regularisation of the ratio of the iron to the carbon the zooplankton eat releases up to itself of iron
+            regularisation = sum(z -> z.ingestion_regularisation, bgc.plankton.zooplankton)
+            @test abs(total - (-(losses.scavenged - 2 * losses.retained) - losses.precipitated)) < regularisation + 1e-10 * abs(total)
         end
     end
 
@@ -156,6 +168,7 @@ iron_tendency(model, name, k) =
             sPFe, bPFe = 2e-5, 4e-6
             aggregation = (12.5 * xdiss + 8.63) * 2 * iron_test_unit # POC + POC → GOC, per unit POC (1/s)
             mortality(class) = particulate_iron_production(1, 1, k, grid, bgc.plankton, Val(class), bgc, fields, fields)
+            grazing(class) = particulate_iron_grazing(1, 1, k, grid, bgc.plankton, Val(class), bgc, fields, fields)
             detritus_iron(class) = particulate_iron_production(1, 1, k, grid, bgc.detritus, Val(class), bgc, fields, fields)
 
             # p4zrem.F90:181-189: the bacterial iron demand, of which the particles take 0.08 and 0.02, and p4zsed.F90:255-257:
@@ -168,6 +181,7 @@ iron_tendency(model, name, k) =
             fixed_carbon = nitrogen_fixation(1, 1, k, grid, bgc.nutrients.nitrogen.nitrogen_fixation, fields, fields) * 117 / 16
 
             @test mortality(:POC) > 0
+            @test grazing(:POC) > 0 && grazing(:GOC) > 0
             # the top cell's centre, at 50 m, is above the mixed layer and euphotic depths (100 m), the bottom cell's at 250 m below
             @test efficiency == 0.3
             @test on_architecture(CPU(), interior(bacteria.iron_uptake.uptake_efficiency))[1, 1, 1] ≈ 0.3 * (100 / 250)^0.6
@@ -183,8 +197,8 @@ iron_tendency(model, name, k) =
             @test inorganic_iron_waste(1, 1, k, grid, bgc.detritus, bgc, fields, fields) ≈
                   r_POC * sPFe + r_GOC * bPFe - 0.1 * demand rtol = 1e-10
 
-            expected_sPFe = nemo * zlam1a * zfecoll + losses.retained + mortality(:POC) + detritus_iron(:POC) - r_POC * sPFe + fragmentation * bPFe - aggregation * sPFe
-            expected_bPFe = nemo * zlam1b * zfecoll + losses.retained + mortality(:GOC) + detritus_iron(:GOC) - r_GOC * bPFe - fragmentation * bPFe + aggregation * sPFe
+            expected_sPFe = nemo * zlam1a * zfecoll + losses.retained + mortality(:POC) - grazing(:POC) + detritus_iron(:POC) - r_POC * sPFe + fragmentation * bPFe - aggregation * sPFe
+            expected_bPFe = nemo * zlam1b * zfecoll + losses.retained + mortality(:GOC) - grazing(:GOC) + detritus_iron(:GOC) - r_GOC * bPFe - fragmentation * bPFe + aggregation * sPFe
 
             @test iron_tendency(model, :sPFe, k) ≈ expected_sPFe rtol = 1e-10
             @test iron_tendency(model, :bPFe, k) ≈ expected_bPFe rtol = 1e-10

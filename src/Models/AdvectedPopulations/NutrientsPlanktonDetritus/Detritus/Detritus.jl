@@ -27,6 +27,7 @@ using ..NutrientsPlanktonDetritusModels:
     nmol_per_cm²_per_mmol_per_m²,
     tracer_name,
     solid_silicon_waste,
+    particulate_iron_grazing,
     zooplankton_carbon,
     local_value,
     convert_parameter
@@ -34,7 +35,7 @@ using ..NutrientsPlanktonDetritusModels:
 import ..NutrientsPlanktonDetritusModels: dissolved_waste, solid_waste, calcium_carbonate_dissolution, inorganic_waste, nutrient_uptake,
                                           sinking_particle_mass_flux, stores_sinking_flux, hard_organic_carbon_ratio,
                                           particulate_remineralisation, fixed_organic_matter, class_transfer_rate,
-                                          particulate_iron_production
+                                          particulate_iron_production, particulate_iron_concentration, biogenic_silica_concentration
 
 using ..NutrientsPlanktonDetritusModels.NutrientsModels:
     Nutrients,

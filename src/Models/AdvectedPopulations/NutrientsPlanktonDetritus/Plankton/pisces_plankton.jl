@@ -236,8 +236,9 @@ Adapt.@adapt_structure MixedQuotaAutotroph
     PISCESPlankton(grid; phytoplankton, kwargs...)
 
 A plankton component for the `plankton` slot of a [`NutrientsPlanktonDetritus`](@ref) model after NEMO 4.2's
-standard PISCES, with any number of [`MixedQuotaAutotroph`](@ref)s given as the `NamedTuple` `phytoplankton`, whose
-tracers are named after their keys. Its unit is carbon. It needs nitrate and ammonium ([`NitrateAmmonia`](@ref)),
+standard PISCES, with any number of [`MixedQuotaAutotroph`](@ref)s and [`FoodQualityHeterotroph`](@ref)s given as the
+`NamedTuple`s `phytoplankton` and `zooplankton`, whose tracers are named after their keys. Its unit is carbon. It
+needs nitrate and ammonium ([`NitrateAmmonia`](@ref)),
 `PO₄`, `Fe` and, for silicifiers, `Si`, and reads the temperature tracer `T` (°C), which the model must have.
 
 It reads the light in three bands, the auxiliary fields `PAR₁`, `PAR₂`, `PAR₃` (W/m²), and their means over its
@@ -254,12 +255,13 @@ their `linear_mortality_class` and `aggregation_class`, their iron into the part
 which a [`DissolvedParticulate`](@ref) detritus carries (its `particulate_iron` and `biogenic_silica`), and their
 chlorophyll; the calcifying fraction of the losses forms calcium carbonate from the dissolved inorganic carbon.
 
-The defaults are NEMO 4.2's nanophytoplankton `nano` and diatoms `diat`.
+The defaults are NEMO 4.2's nanophytoplankton `nano`, diatoms `diat`, microzooplankton `microzoo` and mesozooplankton `mesozoo`.
 
 Keyword Arguments
 =================
 
 - `phytoplankton`: a `NamedTuple` of [`MixedQuotaAutotroph`](@ref)s
+- `zooplankton`: a `NamedTuple` of [`FoodQualityHeterotroph`](@ref)s
 - `nitrogen_ratio`, `phosphorus_ratio`: of all the plankton (mol N / mol C, mol P / mol C)
 - `temperature_sensitivity`: the growth rates rise as `exp(temperature_sensitivity × T)` (1/°C)
 - `light_threshold`: the total light below which there is no photosynthesis (W/m²)
@@ -280,8 +282,9 @@ Keyword Arguments
 - `concentration_regularisation`: added to concentrations which divide (mmol/m³)
 - `regularisation`: added to rates (1/s), depths (m), day fractions and limitations which divide
 """
-struct PISCESPlankton{FT, P, IF, L, ML, E, D, G}
+struct PISCESPlankton{FT, P, Z, IF, L, ML, E, D, G}
                    phytoplankton :: P
+                     zooplankton :: Z
            sea_ice_concentration :: IF
                         latitude :: L
                      mixed_layer :: ML
@@ -301,6 +304,7 @@ end
 
 function PISCESPlankton(grid::AbstractGrid{FT};
                         phytoplankton = (nano = pisces_nanophytoplankton(FT), diat = pisces_diatoms(FT)),
+                        zooplankton = (microzoo = pisces_microzooplankton(FT), mesozoo = pisces_mesozooplankton(FT)),
                         sea_ice_concentration = nothing,
                         latitude = nothing,                             # °N
                         mixed_layer = MixedLayerProperties(grid; averaged_fields = (:PAR₁, :PAR₂, :PAR₃),
@@ -319,12 +323,13 @@ function PISCESPlankton(grid::AbstractGrid{FT};
                         regularisation = eps() / 2) where FT            # (rtrn)
 
     phytoplankton = NamedTuple{keys(phytoplankton)}(map((a, name) -> named(a, name, grid), values(phytoplankton), keys(phytoplankton)))
+    zooplankton = NamedTuple{keys(zooplankton)}(map((z, name) -> named(z, name, grid), values(zooplankton), keys(zooplankton)))
 
     parameters = (nitrogen_ratio, phosphorus_ratio, temperature_sensitivity, light_threshold, free_iron_preference,
                   concentration_regularisation, regularisation, mortality_half_saturation, mortality_threshold)
 
-    return PISCESPlankton(phytoplankton, sea_ice_concentration, convert(Union{Nothing, FT}, latitude),
-                          mixed_layer, euphotic_depth, day_length, convert_parameter(FT, shear),
+    return PISCESPlankton(phytoplankton, zooplankton, sea_ice_concentration, convert(Union{Nothing, FT}, latitude),
+                          mixed_layer, convert_parameter(FT, euphotic_depth), convert_parameter(FT, day_length), convert_parameter(FT, shear),
                           map(x -> convert(FT, x), parameters)...)
 end
 
@@ -343,7 +348,7 @@ end
 
 Adapt.@adapt_structure PISCESPlankton
 
-members(p::PISCESPlankton) = values(p.phytoplankton)
+members(p::PISCESPlankton) = (values(p.phytoplankton)..., values(p.zooplankton)...)
 
 required_biogeochemical_tracers(p::PISCESPlankton) = member_tracer_names(members(p))
 
@@ -352,10 +357,23 @@ required_biogeochemical_auxiliary_fields(::PISCESPlankton) = (:PAR₁, :PAR₂, 
 @inline component_tendency(i, j, k, grid, p::PISCESPlankton, val_name::Val, bgc::NPD{FT}, clock, fields, auxiliary_fields) where FT =
     community_tendency(i, j, k, grid, members(p), val_name, p, bgc, fields, auxiliary_fields, zero(FT))
 
-# the production less the excretion and the losses to mortality at the element's quota; grazing is not yet resolved
+# the production less the excretion, and the losses to mortality and grazing at the element's quota
 @inline member_tendency(i, j, k, grid, a::MixedQuotaAutotroph, val_element::Val{element}, p, bgc, fields, auxiliary_fields) where element =
     getproperty(growth(i, j, k, grid, a, bgc, fields, auxiliary_fields), element) -
-    quota(biomass(i, j, k, a, fields), val_element, p.concentration_regularisation) * losses(i, j, k, grid, a, bgc, fields, auxiliary_fields).total
+    quota(biomass(i, j, k, a, fields), val_element, p.concentration_regularisation) *
+    (losses(i, j, k, grid, a, bgc, fields, auxiliary_fields).total + grazed(i, j, k, grid, a, bgc, fields, auxiliary_fields))
+
+# the key a member is grazed by
+@generated member_key(member) = :(Val($(QuoteNode(Symbol(chop(string(tracer_name(fieldtype(fieldtype(member, :tracers), :C)()))))))))
+
+@inline total_over(f, ::Tuple{}) = 0
+@inline total_over(f, members::Tuple) = sum(map(f, members))
+
+# the carbon of `member` grazed by all the zooplankton
+@inline grazed(i, j, k, grid, member, bgc, fields, auxiliary_fields) =
+    total_over(values(bgc.plankton.zooplankton)) do z
+        eaten(feeding(i, j, k, grid, z, bgc, fields, auxiliary_fields).grazed, member_key(member))
+    end
 
 @inline quota(B, ::Val{:C}, ε) = 1
 @inline quota(B, ::Val{element}, ε) where element = getproperty(B, element) / (B.C + ε)
@@ -555,7 +573,7 @@ end
 function update_biogeochemical_state!(model, p::PISCESPlankton, npd::NPD)
     update_column_properties!(model, (p.mixed_layer, p.euphotic_depth, p.day_length, p.shear))
 
-    return update_pisces_plankton_state!(model, members(p), npd)
+    return update_pisces_plankton_state!(model, values(p.phytoplankton), npd)
 end
 
 update_pisces_plankton_state!(model, ::Tuple{}, npd) = nothing
@@ -622,7 +640,7 @@ end
 #####
 
 @inline total_growth(i, j, k, grid, p::PISCESPlankton, bgc, fields, auxiliary_fields) =
-    summed(map(a -> growth(i, j, k, grid, a, bgc, fields, auxiliary_fields), members(p)))
+    summed(map(a -> growth(i, j, k, grid, a, bgc, fields, auxiliary_fields), values(p.phytoplankton)))
 
 @inline carbon_ratio(::PISCESPlankton, ::NPD{FT}) where FT = one(FT)
 @inline nitrogen_ratio(p::PISCESPlankton, ::NPD) = p.nitrogen_ratio
@@ -661,50 +679,103 @@ end
 @inline nutrient_uptake(i, j, k, grid, ::Val{:Si}, p::PISCESPlankton, bgc, fields, auxiliary_fields) =
     total_growth(i, j, k, grid, p, bgc, fields, auxiliary_fields).Si
 
+@inline zooplankton_total(f, i, j, k, grid, p::PISCESPlankton, bgc, fields, auxiliary_fields) =
+    total_over(z -> f(z, feeding(i, j, k, grid, z, bgc, fields, auxiliary_fields)), values(p.zooplankton))
+
+@inline phytoplankton_total(f, p::PISCESPlankton) = total_over(f, values(p.phytoplankton))
+
+@inline in_class(::Val{class}, ::Val{class}) where class = true
+@inline in_class(::Val, ::Val) = false
+
+@inline small_class(::FluxFeeding{S}) where S = Val(S)
+@inline large_class(::FluxFeeding{S, L}) where {S, L} = Val(L)
+@inline small_class(::Nothing) = Val(nothing)
+@inline large_class(::Nothing) = Val(nothing)
+
+# the excretion of the phytoplankton and the dissolved organic excretion of the zooplankton
 @inline dissolved_waste(i, j, k, grid, p::PISCESPlankton, bgc, fields, auxiliary_fields) =
-    total_growth(i, j, k, grid, p, bgc, fields, auxiliary_fields).excreted
+    total_growth(i, j, k, grid, p, bgc, fields, auxiliary_fields).excreted +
+    zooplankton_total((z, f) -> f.dissolved, i, j, k, grid, p, bgc, fields, auxiliary_fields)
 
-@inline inorganic_waste(i, j, k, grid, ::PISCESPlankton, ::NPD{FT}, fields, auxiliary_fields) where FT = zero(FT)
+@inline inorganic_waste(i, j, k, grid, p::PISCESPlankton, bgc::NPD{FT}, fields, auxiliary_fields) where FT =
+    zooplankton_total((z, f) -> f.inorganic, i, j, k, grid, p, bgc, fields, auxiliary_fields) + zero(FT)
 
-@inline summed_over_members(f, p::PISCESPlankton) = sum(map(f, members(p)))
+@inline inorganic_iron_waste(i, j, k, grid, p::PISCESPlankton, bgc::NPD{FT}, fields, auxiliary_fields) where FT =
+    zooplankton_total((z, f) -> f.dissolved_iron, i, j, k, grid, p, bgc, fields, auxiliary_fields) + zero(FT)
+
+@inline zooplankton_carbon(i, j, k, grid, p::PISCESPlankton, bgc::NPD{FT}, fields, auxiliary_fields) where FT =
+    total_over(z -> prey_carbon(i, j, k, z, bgc, fields, auxiliary_fields), values(p.zooplankton)) + zero(FT)
 
 @inline solid_waste(i, j, k, grid, p::PISCESPlankton, bgc, fields, auxiliary_fields) =
-    summed_over_members(a -> losses(i, j, k, grid, a, bgc, fields, auxiliary_fields).total, p)
+    phytoplankton_total(a -> losses(i, j, k, grid, a, bgc, fields, auxiliary_fields).total, p) +
+    zooplankton_total((z, f) -> f.particles, i, j, k, grid, p, bgc, fields, auxiliary_fields)
 
+# the losses of the phytoplankton, the egested and dead carbon of the zooplankton and the small particles broken from
+# large ones by the flux feeders
 @inline particulate_class_production(i, j, k, grid, p::PISCESPlankton, class::Val, fraction, bgc, fields, auxiliary_fields) =
-    summed_over_members(a -> class_losses(i, j, k, grid, a, class, bgc, fields, auxiliary_fields), p) -
+    phytoplankton_total(a -> class_losses(i, j, k, grid, a, class, bgc, fields, auxiliary_fields), p) +
+    zooplankton_total(i, j, k, grid, p, bgc, fields, auxiliary_fields) do z, f
+        ifelse(in_class(z.particle_class, class), f.particles, zero(f.particles)) +
+        ifelse(in_class(small_class(z.flux_feeding), class), f.ff.fragmentation, zero(f.particles))
+    end -
     hard_organic_production(i, j, k, grid, bgc.inorganic_carbon, bgc, fields, auxiliary_fields) * fraction
+
+# the particles the zooplankton graze, feed on and break
+@inline grazing(i, j, k, grid, class::Val, p::PISCESPlankton, bgc::NPD{FT}, fields, auxiliary_fields) where FT =
+    zooplankton_total(i, j, k, grid, p, bgc, fields, auxiliary_fields) do z, f
+        eaten(f.grazed, class) +
+        ifelse(in_class(small_class(z.flux_feeding), class), f.ff.small, zero(f.ff.small)) +
+        ifelse(in_class(large_class(z.flux_feeding), class), f.ff.large + f.ff.fragmentation, zero(f.ff.large))
+    end + zero(FT)
 
 # the iron lost with the carbon, at the iron quota, to the particles of each detritus class and to them all
 @inline particulate_iron_production(i, j, k, grid, p::PISCESPlankton, class::Val, bgc::NPD, fields, auxiliary_fields) =
-    summed_over_members(p) do a
+    phytoplankton_total(p) do a
         quota(biomass(i, j, k, a, fields), Val(:Fe), p.concentration_regularisation) *
         class_losses(i, j, k, grid, a, class, bgc, fields, auxiliary_fields)
+    end +
+    zooplankton_total(i, j, k, grid, p, bgc, fields, auxiliary_fields) do z, f
+        ifelse(in_class(z.particle_class, class), f.particle_iron, zero(f.particle_iron)) +
+        ifelse(in_class(small_class(z.flux_feeding), class), f.ff.fragmentation_iron, zero(f.particle_iron))
     end
 
 @inline particulate_iron_production(i, j, k, grid, p::PISCESPlankton, bgc::NPD, fields, auxiliary_fields) =
-    summed_over_members(p) do a
+    phytoplankton_total(p) do a
         quota(biomass(i, j, k, a, fields), Val(:Fe), p.concentration_regularisation) *
         losses(i, j, k, grid, a, bgc, fields, auxiliary_fields).total
-    end
+    end +
+    zooplankton_total((z, f) -> f.particle_iron, i, j, k, grid, p, bgc, fields, auxiliary_fields)
 
-# the silicon of the silicifiers' losses, which becomes biogenic silica
+# the iron of the particles the zooplankton graze, feed on and break
+@inline particulate_iron_grazing(i, j, k, grid, p::PISCESPlankton, class::Val, bgc::NPD{FT}, fields, auxiliary_fields) where FT =
+    zooplankton_total(i, j, k, grid, p, bgc, fields, auxiliary_fields) do z, f
+        eaten(f.grazed_iron, class) +
+        ifelse(in_class(small_class(z.flux_feeding), class), f.ff.small_iron, zero(f.ff.small_iron)) +
+        ifelse(in_class(large_class(z.flux_feeding), class), f.ff.large_iron + f.ff.fragmentation_iron, zero(f.ff.large_iron))
+    end + zero(FT)
+
+# the silicon of the silicifiers' losses and of the diatoms grazed, which becomes biogenic silica
 @inline solid_silicon_waste(i, j, k, grid, p::PISCESPlankton, bgc, fields, auxiliary_fields) =
-    summed_over_members(p) do a
+    phytoplankton_total(p) do a
         quota(biomass(i, j, k, a, fields), Val(:Si), p.concentration_regularisation) *
         losses(i, j, k, grid, a, bgc, fields, auxiliary_fields).total
-    end
+    end +
+    zooplankton_total((z, f) -> f.silica, i, j, k, grid, p, bgc, fields, auxiliary_fields)
 
-# the calcium carbonate formed with the losses sinks with them, and none is dissolved
+# the calcium carbonate formed with the losses and with the grazed calcifiers sinks, and the flux feeders dissolve some
+# of the sinking calcium carbonate they eat
 @inline biological_calcium_carbonate_precipitation(i, j, k, grid, p::PISCESPlankton, bgc, fields, auxiliary_fields) =
-    summed_over_members(a -> losses(i, j, k, grid, a, bgc, fields, auxiliary_fields).calcium_carbonate, p)
+    phytoplankton_total(a -> losses(i, j, k, grid, a, bgc, fields, auxiliary_fields).calcium_carbonate, p) +
+    zooplankton_total((z, f) -> f.calcite, i, j, k, grid, p, bgc, fields, auxiliary_fields)
+
+@inline biological_calcium_carbonate_dissolution(i, j, k, grid, p::PISCESPlankton, bgc::NPD{FT}, fields, auxiliary_fields) where FT =
+    zooplankton_total((z, f) -> f.ff.dissolved_calcite, i, j, k, grid, p, bgc, fields, auxiliary_fields) + zero(FT)
 
 @inline particulate_calcium_carbonate_production(i, j, k, grid, p::PISCESPlankton, bgc, fields, auxiliary_fields) =
-    biological_calcium_carbonate_precipitation(i, j, k, grid, p, bgc, fields, auxiliary_fields)
+    phytoplankton_total(a -> losses(i, j, k, grid, a, bgc, fields, auxiliary_fields).calcium_carbonate, p) +
+    zooplankton_total((z, f) -> f.calcite - f.ff.dissolved_calcite, i, j, k, grid, p, bgc, fields, auxiliary_fields)
 
-@inline biological_calcium_carbonate_dissolution(i, j, k, grid, ::PISCESPlankton, ::NPD{FT}, fields, auxiliary_fields) where FT = zero(FT)
-
-@inline total_chlorophyll(i, j, k, grid, p::PISCESPlankton, fields) = sum(map(a -> biomass(i, j, k, a, fields).Chl, members(p)))
+@inline total_chlorophyll(i, j, k, grid, p::PISCESPlankton, fields) = sum(map(a -> biomass(i, j, k, a, fields).Chl, values(p.phytoplankton)))
 
 chlorophyll(p::PISCESPlankton, model) = KernelFunctionOperation{Center, Center, Center}(total_chlorophyll, model.grid, p, model.tracers)
 
@@ -719,4 +790,6 @@ Base.summary(p::PISCESPlankton) = string("PISCESPlankton ", required_biogeochemi
 Base.show(io::IO, member::Union{MixedQuotaAutotroph, Silicification}) = print(io, summary(member))
 
 Base.show(io::IO, p::PISCESPlankton) =
-    print(io, summary(p), "\n", "└── Phytoplankton: ", join(map((name, a) -> string(name, " (", summary(a), ")"), keys(p.phytoplankton), values(p.phytoplankton)), ", "))
+    print(io, summary(p), "\n",
+          "├── Phytoplankton: ", join(map((name, a) -> string(name, " (", summary(a), ")"), keys(p.phytoplankton), values(p.phytoplankton)), ", "), "\n",
+          "└── Zooplankton: ", join(keys(p.zooplankton), ", "))

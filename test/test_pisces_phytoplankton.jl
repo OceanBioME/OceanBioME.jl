@@ -3,7 +3,7 @@ include("dependencies_for_runtests.jl")
 using OceanBioME.Models.NutrientsPlanktonDetritusModels.PlanktonModels:
     size_scaled_half_saturation, preferential_nitrogen_limitation, iron_uptake_limitation, iron_quota_limitation,
     size_from_biomass, size_from_growth, day_length_factors, light_limited_growth, chlorophyll_production,
-    iron_uptake, optimal_silicon_ratio, phytoplankton_mortality
+    iron_uptake, optimal_silicon_ratio, nitrogen_quota_proxy, phytoplankton_mortality
 
 @testset "PISCES phytoplankton kernels" begin
     for FT in (Float32, Float64)
@@ -50,6 +50,8 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels.PlanktonModels:
 
             # nor silicon by diatoms above three times their mean ratio raised by the silicate
             @test optimal_silicon_ratio(FT(8), one(FT), one(FT), μᵐᵃˣ, μᵐᵃˣ, one(FT), false, one(FT), FT(8), FT(20), FT(0.13), ε, ε₀) == 0
+
+            @test nitrogen_quota_proxy(one(FT), μᵐᵃˣ / 2, μᵐᵃˣ, ε₀) == 1
 
             # nutrient replete cells do not aggregate
             m = phytoplankton_mortality(FT(2), one(FT), one(FT), FT(1e-7), FT(1e-7), FT(0.1), FT(1e-3))

@@ -483,14 +483,19 @@ function validate_pisces_plankton(plankton::PISCESPlankton, nutrients, detritus)
     return nothing
 end
 
-# the particulate classes the plankton's losses go to must carry their iron, and one their biogenic silica
+# the particulate classes the plankton's losses go to, and the zooplankton eat from, must carry their iron, and one
+# their biogenic silica
 function validate_loss_classes(plankton, detritus)
     iron_classes = detritus isa DissolvedParticulate ? map(content -> tracer_name(first(content)), something(detritus.particulate_iron, ())) : ()
     silicifies = any(a -> !isnothing(a.silicification), plankton.phytoplankton)
+    members = (keys(plankton.phytoplankton)..., keys(plankton.zooplankton)...)
 
-    for a in plankton.phytoplankton, class in (a.linear_mortality_class, a.aggregation_class)
-        tracer_name(class) in iron_classes && (!silicifies || !isnothing(detritus.biogenic_silica)) ||
-            throw(ArgumentError("`PISCESPlankton` needs a `DissolvedParticulate` detritus whose class `$(tracer_name(class))` carries `particulate_iron`" *
+    loss_classes = map(tracer_name, Iterators.flatten(map(a -> (a.linear_mortality_class, a.aggregation_class), plankton.phytoplankton)))
+    zooplankton_classes = Iterators.flatten(map(z -> (tracer_name(z.particle_class), filter(key -> !(key in members), keys(z.preferences))...), plankton.zooplankton))
+
+    for class in Iterators.flatten((loss_classes, zooplankton_classes))
+        class in iron_classes && (!silicifies || !isnothing(detritus.biogenic_silica)) ||
+            throw(ArgumentError("`PISCESPlankton` needs a `DissolvedParticulate` detritus whose class `$class` carries `particulate_iron`" *
                                 (silicifies ? " and which has `biogenic_silica`" : "")))
     end
 

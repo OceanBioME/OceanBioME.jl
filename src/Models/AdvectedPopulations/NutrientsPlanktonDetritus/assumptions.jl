@@ -54,6 +54,14 @@ tracer_name(::Val{name}) where name = name
 # the iron the plankton put into the particles of the detritus class `class` (mmol Fe m⁻³ s⁻¹)
 @inline particulate_iron_production(i, j, k, grid, plankton, ::Val, ::NutrientsPlanktonDetritus{FT}, fields, auxiliary_fields) where FT = zero(FT)
 
+# the iron of the particles of the detritus class `class` which the plankton graze (mmol Fe m⁻³ s⁻¹)
+@inline particulate_iron_grazing(i, j, k, grid, plankton, ::Val, ::NutrientsPlanktonDetritus{FT}, fields, auxiliary_fields) where FT = zero(FT)
+
+# the iron (mmol Fe m⁻³) the particles of the detritus class `class` carry, and the biogenic silica (mmol Si m⁻³) of
+# the detritus, none for a detritus which carries none
+@inline particulate_iron_concentration(i, j, k, grid, detritus, class::Val, bgc, fields, auxiliary_fields) = zero(grid)
+@inline biogenic_silica_concentration(i, j, k, grid, detritus, bgc, fields, auxiliary_fields) = zero(grid)
+
 # the rate at which the plankton take up the free (inorganic) iron per unit of it (1/s), given its `previous` value
 @inline specific_free_iron_uptake(i, j, k, grid, plankton, ::NutrientsPlanktonDetritus{FT}, fields, auxiliary_fields, previous) where FT = zero(FT)
 
