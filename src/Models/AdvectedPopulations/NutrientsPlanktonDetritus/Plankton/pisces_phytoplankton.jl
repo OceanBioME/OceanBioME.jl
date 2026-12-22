@@ -115,6 +115,10 @@ end
     return ifelse(silicate_limited, ratio * saturation, ratio * Lμ^(7 // 10) * saturation)
 end
 
+# p4zprod.F90:190-195: the proxy of the nitrogen quota (relative to its maximum) from the nitrogen and phosphate
+# limitation `Lₙₚ` and the light limited growth rate `μ`
+@inline nitrogen_quota_proxy(Lₙₚ, μ, μᵐᵃˣ, ε₀) = min(1, 3 // 10 + 7 // 10 * (Lₙₚ * μᵐᵃˣ / (μ + ε₀)))
+
 # p4zmort.F90:78-93,157-173: the aggregation, faster for nutrient limited cells and with more shear, and the linear
 # mortality, saturating at the half saturation `Kₘ`, of the carbon above `threshold`
 @inline function phytoplankton_mortality(C, L, shear, aggregation_rate, linear_rate, Kₘ, threshold)

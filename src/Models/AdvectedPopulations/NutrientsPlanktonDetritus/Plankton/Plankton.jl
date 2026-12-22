@@ -1,7 +1,7 @@
 module PlanktonModels
 
 export Abiotic, ImplicitProductivity, IronQuota, GrowthDependentRainRatio, PhytoZoo, ManyPhytoZoo, Autotroph, Heterotroph, Grazing,
-       PISCESPlankton, MixedQuotaAutotroph
+       PISCESPlankton, MixedQuotaAutotroph, FoodQualityHeterotroph
 
 # plankton models *must* define `inorganic_waste`, `nutrient_uptake`, `dissolved_waste`, and `solid_waste`
 # and may define `carbon_ratio`, `nitrogen_ratio`, `phosphate_ratio`, `iron_ratio`, `silicon_ratio`, and `calcium_carbonate_rain_ratio`
@@ -81,6 +81,8 @@ import ..NutrientsPlanktonDetritusModels:
     inorganic_nitrogen_waste,
     inorganic_phosphate_waste,
     inorganic_iron_waste,
+    zooplankton_carbon,
+    particulate_iron_grazing,
     inorganic_silicon_waste,
     solid_nitrogen_waste,
     solid_phosphate_waste,
@@ -107,7 +109,12 @@ import ..NutrientsPlanktonDetritusModels.DetritusModels:
 
 using ..NutrientsPlanktonDetritusModels.DetritusModels: local_value, convert_parameter
 
-using ..NutrientsPlanktonDetritusModels: hard_organic_production
+using ..NutrientsPlanktonDetritusModels: hard_organic_production, anoxic_fraction, particulate_iron_concentration,
+                                         biogenic_silica_concentration
+
+using ..NutrientsPlanktonDetritusModels.DetritusModels: particulate_sinking_speed
+
+using ..NutrientsPlanktonDetritusModels.InorganicCarbonModels: ExplicitCalciumCarbonate
 
 chlorophyll(bgc::NutrientsPlanktonDetritus, model) =
     chlorophyll(bgc.plankton, model)
@@ -119,6 +126,8 @@ include("implicit.jl")
 include("phyto_zoo.jl")
 include("many_phyto_zoo.jl")
 include("pisces_phytoplankton.jl")
+include("pisces_zooplankton.jl")
 include("pisces_plankton.jl")
+include("pisces_feeding.jl")
 
 end # module

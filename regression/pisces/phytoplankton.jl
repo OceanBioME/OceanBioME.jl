@@ -3,7 +3,7 @@ using OceanBioME: NutrientsPlanktonDetritus, Nutrients, NitrateAmmonia, Dissolve
 using OceanBioME.Models.NutrientsPlanktonDetritusModels: nutrient_uptake, dissolved_waste
 using OceanBioME.Models.NutrientsPlanktonDetritusModels.InorganicCarbonModels: primary_production
 using OceanBioME.Models.NutrientsPlanktonDetritusModels.PlanktonModels: pisces_nanophytoplankton, pisces_diatoms, Silicification,
-                                                                       CalcifyingFraction, growth
+                                                                       CalcifyingFraction, growth, total_growth
 using Oceananigans.AbstractOperations: KernelFunctionOperation
 using Oceananigans.Units: day
 using NCDatasets: NCDataset
@@ -12,6 +12,7 @@ using NCDatasets: NCDataset
 const pisces_particle_contents = (particulate_iron = (POC = :sPFe, GOC = :bPFe), biogenic_silica = (GOC = :PSi,))
 
 const pisces_phytoplankton_tracers = (nanoC = "PHY", nanoChl = "NCHL", nanoFe = "NFe", diatC = "PHY2", diatChl = "DCHL", diatFe = "DFe", diatSi = "DSi")
+const pisces_zooplankton_tracers = (microzooC = "ZOO", mesozooC = "ZOO2")
 
 # the process term of NEMO's p4zprod.F90 which is the production of each phytoplankton tracer
 const pisces_production_terms = (nanoC = "T_prod_zprorcan", nanoChl = "T_prod_zprochln", nanoFe = "T_prod_zprofen",
@@ -82,7 +83,7 @@ pisces_member_element(plankton, name) =
 
 @inline uptake(i, j, k, grid, name, bgc, fields) = nutrient_uptake(i, j, k, grid, name, bgc.plankton, bgc, fields, fields)
 @inline gross_production(i, j, k, grid, bgc, fields) = primary_production(i, j, k, grid, bgc.plankton, bgc, fields, fields)
-@inline excretion(i, j, k, grid, bgc, fields) = dissolved_waste(i, j, k, grid, bgc.plankton, bgc, fields, fields)
+@inline excretion(i, j, k, grid, bgc, fields) = total_growth(i, j, k, grid, bgc.plankton, bgc, fields, fields).excreted
 
 # NEMO's oxygen production by photosynthesis (o2ut = 138/117 per carbon, and o2nit = 32/117 per carbon, 2 per
 # nitrogen, of new production, p4zprod.F90:344) and alkalinity change (rno3 per carbon of new less regenerated
@@ -92,6 +93,11 @@ pisces_member_element(plankton, name) =
 
 @inline alkalinity_change(i, j, k, grid, bgc, fields) =
     uptake(i, j, k, grid, Val(:NO₃), bgc, fields) - uptake(i, j, k, grid, Val(:NH₄), bgc, fields)
+
+# NEMO's sinking speeds of the small and large particles (m/s; p4zsink.F90:85-97), the large particles' with the mixed
+# layer and euphotic depth of `pisces_environment`, which the detritus holds and updates
+pisces_sinking_speeds(grid, case, column) =
+    (pisces_namelist_parameter(case, "wsbio") / day, pisces_large_particle_sinking_speed(case, pisces_environment(grid, case, column)))
 
 """
     pisces_phytoplankton_model(arch, case, column; nitrogen, detritus, light_attenuation)
@@ -103,7 +109,8 @@ and silicate half saturation NEMO carried into the step. The `nitrogen` nutrient
 `light_attenuation` as functions of the grid, may be given.
 """
 function pisces_phytoplankton_model(arch, case, column; nitrogen = NitrateAmmonia(),
-                                    detritus = grid -> DissolvedParticulate(grid, :DOC, (:POC, :GOC); pisces_particle_contents...),
+                                    detritus = grid -> DissolvedParticulate(grid, :DOC, (:POC, :GOC); sinking_speeds = pisces_sinking_speeds(grid, case, column),
+                                                                            pisces_particle_contents...),
                                     light_attenuation = grid -> pisces_light(grid, case, column))
     grid = pisces_column_grid(arch, case, column)
 
@@ -117,13 +124,15 @@ function pisces_phytoplankton_model(arch, case, column; nitrogen = NitrateAmmoni
                                                       nutrients = Nutrients(nitrogen, OceanBioME.PO₄, OceanBioME.Fe, OceanBioME.Si),
                                                       detritus = detritus(grid),
                                                       light_attenuation = light_attenuation(grid),
-                                                      inorganic_carbon)
+                                                      inorganic_carbon,
+                                                      oxygen = pisces_oxygen(case))
 
     model = NonhydrostaticModel(grid; biogeochemistry, auxiliary_fields, tracers = :T,
                                       buoyancy = nothing, advection = nothing, closure = nothing)
 
     nemo_names = merge((NO₃ = "NO3", NH₄ = "NH4", PO₄ = "PO4", Fe = "Fer", Si = "Si", DOC = "DOC", POC = "POC", GOC = "GOC",
-                        DIC = "DIC", Alk = "Alkalini", CaCO₃ = "CaCO3", sPFe = "SFe", bPFe = "BFe", PSi = "GSi"), pisces_phytoplankton_tracers)
+                        DIC = "DIC", Alk = "Alkalini", CaCO₃ = "CaCO3", O₂ = "O2", sPFe = "SFe", bPFe = "BFe", PSi = "GSi"),
+                       pisces_phytoplankton_tracers, pisces_zooplankton_tracers)
 
     set_pisces_time!(model, case)
     set_from_pisces!(model.tracers, case, column, nemo_names)

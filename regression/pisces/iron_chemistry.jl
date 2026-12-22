@@ -9,14 +9,14 @@ using Oceananigans.Biogeochemistry: biogeochemical_drift_velocity
 using Oceananigans.TimeSteppers: update_state!
 using Oceananigans.Units: day
 
-import OceanBioME.Models.NutrientsPlanktonDetritusModels: particulate_iron_production, inorganic_iron_waste
+import OceanBioME.Models.NutrientsPlanktonDetritusModels: particulate_iron_production, particulate_iron_grazing, inorganic_iron_waste
 
 const PISCESIronNPD = NPD{<:Any, <:Nutrients{<:Any, <:Any, <:SpeciatedIron}, <:Abiotic} # the iron model of this check
 
-# The iron the plankton and the detritus exchange, given to the iron model's `Abiotic` plankton and detritus: the uptake
-# and mortality iron of a `PISCESPlankton` and the iron of the bacteria and of fixed nitrogen of a `DissolvedParticulate`,
-# evaluated in `pisces_iron_provider_model` (whose temperature is NEMO's, where the iron model's is that of NEMO's
-# chemistry), with NEMO's grazing iron (p4zmicro.F90, p4zmeso.F90), whose component is not written yet; the dissolved
+# The iron the plankton and the detritus exchange, given to the iron model's `Abiotic` plankton and detritus: the uptake,
+# mortality and grazing iron of a `PISCESPlankton` and the iron of the bacteria and of fixed nitrogen of a
+# `DissolvedParticulate`, evaluated in `pisces_iron_provider_model` (whose temperature is NEMO's, where the iron
+# model's is that of NEMO's chemistry); the dissolved
 # iron the detritus takes into the particles is taken with the plankton's
 @inline inorganic_iron_waste(i, j, k, grid, ::Abiotic, ::PISCESIronNPD, fields, auxiliary_fields) = @inbounds fields.plankton_Fe[i, j, k]
 @inline particulate_iron_production(i, j, k, grid, ::Abiotic, ::Val{:POC}, ::PISCESIronNPD, fields, auxiliary_fields) = @inbounds fields.plankton_sPFe[i, j, k]
@@ -30,8 +30,9 @@ const PISCESIronNPD = NPD{<:Any, <:Nutrients{<:Any, <:Any, <:SpeciatedIron}, <:A
 `phytoplankton_growth`'s model of `column` of `case` with the `DOC` remineralised by `bacterial_remineralisation`'s
 `ImplicitBacterialRemineralisation` with a `ImplicitBacterialIronUptake` with the parameters NEMO ran `case` with, and the
 `ImplicitNitrogenFixation` of `nitrogen_redox`, given NEMO's light, with NEMO's partition of the fixed
-nitrogen and its iron to carbon ratio of 30e-6 for the iron of the particles (p4zsed.F90:248-257). Its bacterial carbon
-and uptake efficiency are those it computes.
+nitrogen and its iron to carbon ratio of 30e-6 for the iron of the particles (p4zsed.F90:248-257), and NEMO's sinking
+speeds of the particles for the mesozooplankton's flux feeding. Its bacterial carbon and uptake efficiency are those
+it computes.
 """
 function pisces_iron_provider_model(arch, case, column)
     parameter(name) = pisces_namelist_parameter(case, name)
@@ -46,6 +47,7 @@ function pisces_iron_provider_model(arch, case, column)
                                     particulate_remineralisation_rate = (0, 0),
                                     fixed_nitrogen_partitioning = (DOC = 1/3, POC = 2/9, GOC = 1/9),
                                     fixed_iron_ratio = 30e-6,
+                                    sinking_speeds = pisces_sinking_speeds(grid, case, column),
                                     pisces_particle_contents...)
     end
 
@@ -72,8 +74,12 @@ function model_values(f, model, arguments...)
     return on_architecture(CPU(), interior(computed))[1, 1, :]
 end
 
-@inline plankton_iron_uptake(i, j, k, grid, bgc, fields) = nutrient_uptake(i, j, k, grid, Val(:Fe), bgc.plankton, bgc, fields, fields)
-@inline plankton_particulate_iron(i, j, k, grid, class, bgc, fields) = particulate_iron_production(i, j, k, grid, bgc.plankton, class, bgc, fields, fields)
+@inline plankton_dissolved_iron(i, j, k, grid, bgc, fields) =
+    inorganic_iron_waste(i, j, k, grid, bgc.plankton, bgc, fields, fields) - nutrient_uptake(i, j, k, grid, Val(:Fe), bgc.plankton, bgc, fields, fields)
+
+@inline plankton_particulate_iron(i, j, k, grid, class, bgc, fields) =
+    particulate_iron_production(i, j, k, grid, bgc.plankton, class, bgc, fields, fields) -
+    particulate_iron_grazing(i, j, k, grid, bgc.plankton, class, bgc, fields, fields)
 
 @inline free_iron_uptake_rate(i, j, k, grid, previous, bgc, fields) =
     specific_free_iron_uptake(i, j, k, grid, bgc.plankton, bgc, fields, fields, @inbounds previous[i, j, k])
@@ -170,16 +176,16 @@ iron chemistry (`p4zfechem.F90`) in every column of `case`: the free and bound i
 iron against NEMO's `Jbio_` with its nitrogen fixation's iron (`T_sed_zfact`); and the sinking speeds of the
 particulate iron against `wsbio3` and `wsbio4`.
 
-The iron of the plankton and the detritus is that of the `pisces_iron_provider_model`, with NEMO's temperature, and is
-compared there: the uptake rate of free iron against `consfe3_out`; the uptake efficiency of the bacteria against
+The iron of the plankton (their uptake, mortality and grazing) and of the detritus is that of the
+`pisces_iron_provider_model`, with NEMO's temperature, and is compared there: the uptake rate of free iron against `consfe3_out`; the uptake efficiency of the bacteria against
 `F_rem_zdepeff`; and, with NEMO's bacterial carbon and efficiency, the bacterial iron (`T_rem_zbactfer`) and the iron of
 fixed nitrogen (`T_sed_zfact`) of each particulate class and the dissolved iron. The release of the particulate iron at
 the rates of `particle_lability`'s `ReactivityContinuum` is compared with `T_poc_zofer__Fer` and `T_poc_zofer2__Fer`.
 
 NEMO's temperature and salinity in its chemistry (`M_tempis`, `M_salinprac`), its light ([`pisces_light`](@ref)), its
 pH from the previous step `-log10(hi_in)`, its uptake rate of free iron of the previous step `consfe3_in`, its
-remineralisation rates times `M_tgfunc`, its calcite and biogenic silica, its dust concentration and its grazing iron
-(the `T_` terms of `p4zmicro` and `p4zmeso`) are prescribed, and the shear and the mixed layer and euphotic depths which set the sinking speed are those of
+remineralisation rates times `M_tgfunc`, its calcite and biogenic silica and its dust concentration are prescribed,
+and the shear and the mixed layer and euphotic depths which set the sinking speed are those of
 [`pisces_environment`](@ref). NEMO's aggregation iron flux is `zagg × SFe / (POC + rtrn)`
 (`p4zagg.F90:89`), so its share in NEMO's particulate iron tendencies is divided by `POC / (POC + rtrn)` before
 comparison. The relative difference is only measured where NEMO's value exceeds 1e-9 of its largest magnitude in the
@@ -241,10 +247,6 @@ function iron_chemistry_regression(arch, case; tolerance = 1e-12, depth_scaling_
     gdept = pisces_variable(case, "gdept")
     hmld, heup = pisces_variable(case, "hmld"), pisces_variable(case, "heup_01")
 
-    grazing_Fe  = tendency("Fer", "T_micro", "T_meso")
-    grazing_SFe = tendency("SFe", "T_micro", "T_meso")
-    grazing_BFe = tendency("BFe", "T_micro", "T_meso")
-
     for column in eachindex(mbkt)
         grid = pisces_column_grid(arch, case, column)
 
@@ -259,9 +261,9 @@ function iron_chemistry_regression(arch, case; tolerance = 1e-12, depth_scaling_
         record!("consfe3_out", bottom_up_field(model_values(free_iron_uptake_rate, provider_model, consfe3_in)),
                 pisces_variable(case, "consfe3_out"), column)
 
-        uptake = model_values(plankton_iron_uptake, provider_model)
-        mortality_sPFe = model_values(plankton_particulate_iron, provider_model, Val(:POC))
-        mortality_bPFe = model_values(plankton_particulate_iron, provider_model, Val(:GOC))
+        plankton_iron = (Fe = model_values(plankton_dissolved_iron, provider_model),
+                         sPFe = model_values(plankton_particulate_iron, provider_model, Val(:POC)),
+                         bPFe = model_values(plankton_particulate_iron, provider_model, Val(:GOC)))
 
         bacteria = provider_model.biogeochemistry.underlying_biogeochemistry.detritus.dissolved_remineralisation_rate
 
@@ -303,9 +305,9 @@ function iron_chemistry_regression(arch, case; tolerance = 1e-12, depth_scaling_
                             pH = centre(-log10.(pisces_variable(case, "hi_in"))),
                             CaCO₃ = centre(pisces_tracer(case, "CaCO3")),
                             GSi = centre(pisces_tracer(case, "GSi")),
-                            plankton_Fe = bottom_up_field(bottom_up(grazing_Fe, column, Nz) .- uptake .- detritus_iron.sPFe .- detritus_iron.bPFe),
-                            plankton_sPFe = bottom_up_field(bottom_up(grazing_SFe, column, Nz) .+ mortality_sPFe),
-                            plankton_bPFe = bottom_up_field(bottom_up(grazing_BFe, column, Nz) .+ mortality_bPFe),
+                            plankton_Fe = bottom_up_field(plankton_iron.Fe .- detritus_iron.sPFe .- detritus_iron.bPFe),
+                            plankton_sPFe = bottom_up_field(plankton_iron.sPFe),
+                            plankton_bPFe = bottom_up_field(plankton_iron.bPFe),
                             detritus_sPFe = bottom_up_field(detritus_iron.sPFe),
                             detritus_bPFe = bottom_up_field(detritus_iron.bPFe))
 

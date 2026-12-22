@@ -17,8 +17,8 @@ content_class(C::Type, n) = C.parameters[n].parameters[1].parameters[1]
 content_tracer(C::Type, n) = C.parameters[n].parameters[2].parameters[1]
 
 # the tendency of the iron carried by the class `C`, `tracer`: what the plankton, the nutrients' iron and the detritus
-# itself put into the class's particles, less its remineralisation at the class's rate, and moved between the classes
-# which carry iron by the class transfers
+# itself put into the class's particles, less what the plankton graze of it and its remineralisation at the class's
+# rate, and moved between the classes which carry iron by the class transfers
 @inline @generated function particulate_iron_tendency(i, j, k, grid, detritus::DissolvedParticulate, ::Val{tracer},
                                                       bgc, fields, auxiliary_fields) where tracer
     PI = fieldtype(detritus, :particulate_iron)
@@ -44,12 +44,33 @@ content_tracer(C::Type, n) = C.parameters[n].parameters[2].parameters[1]
         $(Expr(:meta, :inline))
         @inbounds +(
             particulate_iron_production(i, j, k, grid, bgc.plankton, Val($class), bgc, fields, auxiliary_fields)
+          - particulate_iron_grazing(i, j, k, grid, bgc.plankton, Val($class), bgc, fields, auxiliary_fields)
           + particulate_iron_production(i, j, k, grid, bgc.nutrients.iron, Val($class), bgc, fields, auxiliary_fields)
           + particulate_iron_production(i, j, k, grid, detritus, Val($class), bgc, fields, auxiliary_fields)
           - class_remineralisation_rate(i, j, k, grid, detritus, Val($class), bgc, fields, auxiliary_fields) * fields[$name][i, j, k],
           $(transfers...)
         )
     end
+end
+
+# the iron the particles of the class `C` carry, none if they carry none
+@inline @generated function particulate_iron_concentration(i, j, k, grid, detritus::DissolvedParticulate, ::Val{C},
+                                                           bgc, fields, auxiliary_fields) where C
+    PI = fieldtype(detritus, :particulate_iron)
+    n = content_class_index(PI, C)
+
+    isnothing(n) && return :(zero(grid))
+
+    return :(@inbounds fields[$(QuoteNode(content_tracer(PI, n)))][i, j, k])
+end
+
+# the biogenic silica the particulate classes carry
+@inline @generated function biogenic_silica_concentration(i, j, k, grid, detritus::DissolvedParticulate, bgc, fields, auxiliary_fields)
+    BS = fieldtype(detritus, :biogenic_silica)
+
+    BS === Nothing && return :(zero(grid))
+
+    return :(@inbounds +($(map(n -> :(fields[$(QuoteNode(content_tracer(BS, n)))][i, j, k]), eachindex(BS.parameters))...)))
 end
 
 # the biogenic silica the plankton make
