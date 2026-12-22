@@ -6,6 +6,9 @@ include("iron_dust_deposition.jl")
 include("sinking_velocity_fields.jl")
 include("solvers.jl")
 include("implicit_column_sinking.jl")
+include("column_properties.jl")
+include("mixed_layer.jl")
+include("day_length.jl")
 
 """
     (day_length::CBMDayLength)(t, φ)

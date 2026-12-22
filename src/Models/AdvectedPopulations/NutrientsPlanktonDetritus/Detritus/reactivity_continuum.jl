@@ -1,7 +1,7 @@
 using KernelAbstractions: @kernel, @index
 using Oceananigans: fields
 using Oceananigans.Architectures: architecture
-using Oceananigans.BoundaryConditions: getbc, fill_halo_regions!
+using Oceananigans.BoundaryConditions: fill_halo_regions!
 using Oceananigans.Fields: CenterField
 using Oceananigans.Grids: znode, Center
 using Oceananigans.Operators: Δzᶜᶜᶜ
@@ -14,7 +14,7 @@ using Oceananigans.Utils: launch!
                         number_of_lability_classes = 15,
                         lability_range = (1 / 400, 10),
                         lability_classes = gamma_lability_classes(shape, number_of_lability_classes, lability_range),
-                        mixed_layer_depth = 0,
+                        mixed_layer = 0,
                         temperature_sensitivity = nothing,
                         steady_mixed_layer = (),
                         inflows = NamedTuple(),
@@ -36,7 +36,7 @@ of each lability class in each particulate class is computed down each column, a
 particulate class is the mean rate of its lability classes, no more than the `mean_rate`, times
 `exp(temperature_sensitivity × T)`.
 
-In the mixed layer, above `max(mixed_layer_depth, the depth of the top cell's centre)`, the classes named in
+In the mixed layer, in cells whose centres are above the deeper of the depth of the `mixed_layer` and of the top cell's centre,, the classes named in
 `steady_mixed_layer` are in the steady state of the production, remineralisation, consumption and sinking summed over
 the mixed layer, and the others are freshly produced. Below, each lability class decays at its rate plus the
 specific consumption of the particulate class over the time it takes to sink through half a cell, and the production
@@ -58,7 +58,7 @@ Keyword Arguments
 - `lability_range`: the range of the bounds between the lability classes, in units of the `mean_rate`
 - `lability_classes`: the share of fresh organic matter in each lability class and the mean rate of each in units of
   the `mean_rate`, as two tuples, computed from the gamma distribution unless given
-- `mixed_layer_depth`: (m) a number or a two dimensional field
+- `mixed_layer`: a [`MixedLayerProperties`](@ref), or the mixed layer depth (m)
 - `temperature_sensitivity`: (1/°C) or `nothing` for no dependence on the temperature `T`
 - `steady_mixed_layer`: the classes in steady state in the mixed layer
 - `inflows`: a `NamedTuple` of the class whose transfer into each class carries its lability
@@ -77,7 +77,7 @@ struct ReactivityContinuum{CN, N, FT, R, D, T, P, C, I, S, U, L}
                      class_rates :: NTuple{N, FT} # 1/s
                        mean_rate :: FT            # 1/s
                            rates :: R
-               mixed_layer_depth :: D             # m
+                     mixed_layer :: D
          temperature_sensitivity :: T             # 1/°C
                       production :: P
                      consumption :: C
@@ -101,7 +101,7 @@ function ReactivityContinuum(grid::AbstractGrid{FT}, classes = (:POC, :GOC);
                              number_of_lability_classes = 15,                # (jcpoc)
                              lability_range = (1 / 400, 10),                 # (p4zpoc.F90:497-517)
                              lability_classes = gamma_lability_classes(shape, number_of_lability_classes, lability_range),
-                             mixed_layer_depth = 0,                          # m
+                             mixed_layer = 0,                                # m
                              temperature_sensitivity = nothing,              # 1/°C
                              steady_mixed_layer = (),
                              inflows = NamedTuple(),
@@ -124,7 +124,7 @@ function ReactivityContinuum(grid::AbstractGrid{FT}, classes = (:POC, :GOC);
                                convert.(FT, relative_rates .* mean_rate),
                                convert(FT, mean_rate),
                                map(_ -> CenterField(grid), classes),
-                               convert_parameter(FT, mixed_layer_depth),
+                               convert_parameter(FT, mixed_layer),
                                convert_parameter(FT, temperature_sensitivity),
                                map(name -> class_value(production, name), classes),
                                map(name -> class_value(consumption, name), classes),
@@ -141,7 +141,7 @@ end
 
 Adapt.adapt_structure(to, c::ReactivityContinuum) =
     ReactivityContinuum(c.class_names, c.fresh_fractions, c.class_rates, c.mean_rate, adapt(to, c.rates),
-                        adapt(to, c.mixed_layer_depth), c.temperature_sensitivity, adapt(to, c.production),
+                        adapt(to, c.mixed_layer), c.temperature_sensitivity, adapt(to, c.production),
                         adapt(to, c.consumption), c.inflows, c.steady_mixed_layer, c.update_interval, nothing,
                         c.rate_bound, c.decay_bound, c.concentration_regularisation, c.speed_regularisation, c.regularisation)
 
@@ -326,7 +326,7 @@ end
 
     M = length(CN)
     top_depth = - znode(i, j, Nz, grid, Center(), Center(), Center())
-    mixed_layer_bottom = max(getbc(c.mixed_layer_depth, i, j, grid), top_depth)
+    mixed_layer_bottom = max(mixed_layer_depth(i, j, c.mixed_layer), top_depth)
 
     sums = ntuple(_ -> (zero(grid), zero(grid), zero(grid)), Val(M))
 

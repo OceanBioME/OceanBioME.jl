@@ -1,3 +1,5 @@
+using OceanBioME: OceanBioME, update_column_properties!
+
 # the parameter of the `n`th class, from one for each class or one for all
 @inline class_parameter(x::Tuple, n) = @inbounds x[n]
 @inline class_parameter(x, n) = x
@@ -53,8 +55,8 @@ The transfers between the classes of a [`DissolvedParticulate`](@ref) detritus b
 [`AggregationTerm`](@ref) or a [`Fragmentation`](@ref). Each moves mass from one class to another, so the total of the
 classes is unchanged.
 
-`shear`, which the `AggregationTerm`s are proportional to, is a number, a field, or a function called as
-`γ(i, j, k, grid, bgc, fields, auxiliary_fields)`.
+`shear`, which the `AggregationTerm`s are proportional to, is a number, a field, a function called as
+`γ(i, j, k, grid, bgc, fields, auxiliary_fields)`, or a [`MixedLayerProperties`](@ref), whose shear rate it is.
 
 Example
 =======
@@ -82,6 +84,11 @@ struct ClassTransfers{T, G}
     terms :: T
     shear :: G
 end
+
+OceanBioME.update_column_properties!(model, transfers::ClassTransfers) =
+    update_column_properties!(model, (transfers.shear, transfers.terms))
+
+OceanBioME.update_column_properties!(model, fragmentation::Fragmentation) = update_column_properties!(model, fragmentation.rate)
 
 ClassTransfers(terms::ClassTransfer...; shear = 1) = ClassTransfers(terms, shear)
 
