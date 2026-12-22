@@ -143,13 +143,32 @@ nitrogen = NitrateAmmonia(; nitrification_rate = 0.05 / day,                    
 nothing # hide
 ```
 
-The `light` of the `HyperbolicLightInhibition` should be the PAR averaged over the mixed layer (PISCES's `emoy`) and that
+The `light` of the `HyperbolicLightInhibition` should be the PAR averaged over the mixed layer (PISCES's `emoy`, a [`MixedLayerProperties`](@ref) given as the `light`, see below) and that
 of the `ImplicitNitrogenFixation` the daily mean PAR (`etot_ndcy`), and both take PISCES's sea ice concentration
 `fr_i` as their `sea_ice_concentration`. The fixed nitrogen becomes ammonium less what the detritus takes into organic
 matter through its `fixed_organic_matter`, which in PISCES is two thirds with the carbon, phosphate and iron that go
 with it. The oxygen taken by the remineralisation is not limited to the oxygen there is in a time step, as PISCES's is
 (`p4zrem.F90:118`), which in PISCES also limits the remineralisation.
 
+### Column properties
+
+Some components read properties of each water column: [`MixedLayerProperties`](@ref) (the mixed layer depth, diagnosed from the buoyancy or prescribed, the mean of fields over the mixed layer, and a shear rate which is lower below it), [`EuphoticDepth`](@ref) (the depth of the bottom of the deepest cell whose light is above a fraction of the surface light or a fixed level) and [`DayLength`](@ref). Each component is given the ones it reads, and components may be given the same one. Each component updates the ones it holds at the start of its own state update, and each is computed only once in each update of the model's state, after the light. One held only inside a function of your own (such as a sinking speed) is not updated by the model, so update it yourself.
+
+With the definitions of PISCES (NEMO 4.2), for its mixed layer depth `hmld`, the light averaged over it (`emoy`, `enanom` and `ediatm`, which PISCES averages only down to the depth where its light becomes negligible, about 2350 m), its euphotic depth `heup_01`, its shear rate `xdiss` and its day length `strn`, the nitrification and the aggregation of particles read the same mixed layer:
+
+```@example column_properties
+using OceanBioME, Oceananigans
+
+grid = RectilinearGrid(size = 50, z = (-200, 0), topology = (Flat, Flat, Bounded))
+
+mixed_layer = MixedLayerProperties(grid; averaged_fields = (:PAR, :PAR₁, :PAR₂, :PAR₃), maximum_averaging_depth = 2350)
+euphotic_depth = EuphoticDepth(grid; light_level = 0.1)
+day_length = DayLength(grid; latitude = 31.5)
+
+nitrogen = NitrateAmmonia(; nitrification_light_limit = HyperbolicLightInhibition(; light = mixed_layer))
+aggregation = ClassTransfers(AggregationTerm(source = :POC, partner = :POC, destination = :GOC, shear_coefficient = 1e-7);
+                             shear = mixed_layer)
+```
 
 Users can over-ride the default parameters for any component by optionally passing in parameter values. Not all parameters need to be specified.  Any parameters that are not specified will be set to the default value.
 

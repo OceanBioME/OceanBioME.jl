@@ -30,7 +30,7 @@ end
         zooplankton = CenterField(grid)
         set!(zooplankton, (x, y, z) -> 2 * exp(z / 100))
 
-        remineralisation = ImplicitBacterialRemineralisation(grid; mixed_layer_depth = 60, euphotic_depth = 110, zooplankton)
+        remineralisation = ImplicitBacterialRemineralisation(grid; mixed_layer = 60, euphotic_depth = 110, zooplankton)
         model = organic_matter_model(grid; dissolved_remineralisation_rate = remineralisation)
 
         concentrations = (DOC = 40, NO₃ = 2, NH₄ = 0.05, PO₄ = 0.2, Fe = 2e-4)

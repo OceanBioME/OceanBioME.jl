@@ -10,7 +10,8 @@ export TwoBandPhotosyntheticallyActiveRadiation,
        PARFromShortwave,
        SingleBandPhotosyntheticallyActiveRadiation,
        SubcolumnPAR,
-       TabulatedChlorophyllAttenuation
+       TabulatedChlorophyllAttenuation,
+       EuphoticDepth
 
 using Adapt
 
@@ -66,6 +67,7 @@ include("prescribed.jl")
 include("prescribed_attenuation.jl")
 
 include("compute_euphotic_depth.jl")
+include("euphotic_depth.jl")
 
 include("PAR_from_shortwave.jl")
 

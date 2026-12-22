@@ -11,7 +11,7 @@
                                       bacterial_carbon_coefficient = 0.6,
                                       bacterial_carbon_exponent = 0.6,
                                       depth_exponent = 0.683,
-                                      mixed_layer_depth = 0,
+                                      mixed_layer = 0,
                                       euphotic_depth = 0,
                                       zooplankton = nothing,
                                       iron_uptake = nothing,
@@ -24,8 +24,8 @@ The remineralisation rate of a dissolved class of a [`DissolvedParticulate`](@re
     max(rate_per_bacterial_carbon × L × B, minimum_rate),
 
 where the bacterial carbon `B` (mmol C/m³) is `bacterial_carbon_coefficient × Z ^ bacterial_carbon_exponent` of the
-zooplankton carbon `Z` (mmol C/m³) above the depth `D`, the deepest of the `mixed_layer_depth`, the `euphotic_depth`
-and the depth of the top cell's centre, and below it that of the cell above `D` times
+zooplankton carbon `Z` (mmol C/m³) above the depth `D`, the deepest of the depths of the `mixed_layer` and the
+`euphotic_depth` and of the top cell's centre, and below it that of the cell above `D` times
 `(D / depth) ^ depth_exponent`. It is recomputed in the detritus's `update_biogeochemical_state!` and held in its
 `bacterial_carbon` field. The limitation by the nutrients and the dissolved organic carbon `C` (the tracer named
 `dissolved_organic_carbon`) is
@@ -52,7 +52,8 @@ Keyword Arguments
 - `dissolved_organic_carbon_half_saturation`: (mmol C/m³; PISCES's `xkdoc`)
 - `bacterial_carbon_coefficient`: ((mmol C/m³)^(1 - bacterial_carbon_exponent))
 - `bacterial_carbon_exponent`, `depth_exponent`
-- `mixed_layer_depth`, `euphotic_depth`: (m) numbers or two dimensional fields
+- `mixed_layer`: a [`MixedLayerProperties`](@ref), or the mixed layer depth (m)
+- `euphotic_depth`: an [`EuphoticDepth`](@ref), or the euphotic depth (m)
 - `zooplankton`: the zooplankton carbon (mmol C/m³), a number, a field, or a function called as
   `Z(i, j, k, grid, bgc, fields, auxiliary_fields)`, or `nothing` for the plankton's `zooplankton_carbon`
 - `iron_uptake`: `nothing`, or a [`ImplicitBacterialIronUptake`](@ref)
@@ -70,8 +71,8 @@ struct ImplicitBacterialRemineralisation{FT, B, D, M, E, Z, I}
                bacterial_carbon_coefficient :: FT
                   bacterial_carbon_exponent :: FT
                              depth_exponent :: FT
-                          mixed_layer_depth :: M  # m
-                             euphotic_depth :: E  # m
+                                mixed_layer :: M
+                             euphotic_depth :: E
                                 zooplankton :: Z  # mmol C/m³
                                 iron_uptake :: I
                              regularisation :: FT
@@ -90,7 +91,7 @@ function ImplicitBacterialRemineralisation(grid::AbstractGrid{FT};
                                            bacterial_carbon_coefficient = 0.6,                       # (p4zrem.F90:98)
                                            bacterial_carbon_exponent = 0.6,                          # (p4zrem.F90:98)
                                            depth_exponent = 0.683,                                   # (p4zrem.F90:103)
-                                           mixed_layer_depth = 0,                                    # m
+                                           mixed_layer = 0,                                          # m
                                            euphotic_depth = 0,                                       # m
                                            zooplankton = nothing,                                    # mmol C/m³
                                            iron_uptake = nothing,
@@ -103,7 +104,7 @@ function ImplicitBacterialRemineralisation(grid::AbstractGrid{FT};
                                              convert(FT, dissolved_organic_carbon_half_saturation),
                                              convert(FT, bacterial_carbon_coefficient), convert(FT, bacterial_carbon_exponent),
                                              convert(FT, depth_exponent),
-                                             convert_parameter(FT, mixed_layer_depth), convert_parameter(FT, euphotic_depth),
+                                             convert_parameter(FT, mixed_layer), convert_parameter(FT, euphotic_depth),
                                              convert_parameter(FT, zooplankton), iron_uptake, convert(FT, regularisation), CenterField(grid))
 end
 
@@ -112,7 +113,7 @@ Adapt.adapt_structure(to, r::ImplicitBacterialRemineralisation) =
                                       r.nitrogen_half_saturation, r.ammonium_preference, r.phosphate_half_saturation,
                                       r.iron_half_saturation, r.dissolved_organic_carbon_half_saturation,
                                       r.bacterial_carbon_coefficient, r.bacterial_carbon_exponent, r.depth_exponent,
-                                      adapt(to, r.mixed_layer_depth), adapt(to, r.euphotic_depth), adapt(to, r.zooplankton),
+                                      adapt(to, r.mixed_layer), adapt(to, r.euphotic_depth), adapt(to, r.zooplankton),
                                       adapt(to, r.iron_uptake), r.regularisation, adapt(to, r.bacterial_carbon))
 
 # the limitation of the bacteria by the nutrients, PISCES's `xlimbacl`, and by the dissolved organic carbon (p4zlim.F90:144-159)
@@ -154,7 +155,7 @@ end
     i, j = @index(Global, NTuple)
 
     top_depth = - znode(i, j, Nz, grid, Center(), Center(), Center())
-    D = max(getbc(r.mixed_layer_depth, i, j, grid), getbc(r.euphotic_depth, i, j, grid), top_depth)
+    D = max(mixed_layer_depth(i, j, r.mixed_layer), euphotic_depth(i, j, r.euphotic_depth), top_depth)
 
     surface_carbon = zero(grid)
 

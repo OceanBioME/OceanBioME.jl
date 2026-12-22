@@ -1,3 +1,5 @@
+using OceanBioME: OceanBioME, MixedLayerProperties, mixed_layer_mean, update_column_properties!
+
 
 #####
 ##### Separate nitrogen and ammonia
@@ -80,29 +82,36 @@ end
     HyperbolicLightInhibition(FT = Float64; half_inhibition_light = 1, light = :PAR, sea_ice_concentration = nothing)
 
 A `nitrification_light_limit` for [`NitrateAmmonia`](@ref) which multiplies the nitrification by
-`(1 + c × PAR / half_inhibition_light) / (1 + PAR / half_inhibition_light)`, where `PAR` is the auxiliary field
-named `light` and `c` the `sea_ice_concentration`, as PISCES's `p4z_rem` (`p4zrem.F90`, NEMO 4.2)
-does with the PAR averaged over the mixed layer, `emoy`.
+`(1 + c × PAR / half_inhibition_light) / (1 + PAR / half_inhibition_light)`, where `PAR` is the `light` and `c` the
+`sea_ice_concentration`, as PISCES's `p4z_rem` (`p4zrem.F90`, NEMO 4.2) does with the PAR averaged over the mixed
+layer, `emoy`.
 
 Keyword Arguments
 =================
 
 - `half_inhibition_light`: the light which halves the nitrification without sea ice (W/m²; PISCES's is 1)
-- `light`: the name of the auxiliary field of the light (W/m²)
+- `light`: the name of the auxiliary field of the light (W/m²), or a [`MixedLayerProperties`](@ref) for its mean of
+  `PAR`
 - `sea_ice_concentration`: the fraction of the cell area covered by sea ice, a number or a two dimensional `Field`, or
   `nothing` (the default) for none
 """
 struct HyperbolicLightInhibition{FT, L, I}
     half_inhibition_light :: FT # W/m²
-               light_name :: Val{L}
+                    light :: L
     sea_ice_concentration :: I
 end
 
 HyperbolicLightInhibition(FT = Float64; half_inhibition_light = 1, light = :PAR, sea_ice_concentration = nothing) = # W/m²
-    HyperbolicLightInhibition(convert(FT, half_inhibition_light), Val(light), sea_ice_concentration)
+    HyperbolicLightInhibition(convert(FT, half_inhibition_light), light isa Symbol ? Val(light) : light, sea_ice_concentration)
 
 Adapt.adapt_structure(to, inhibition::HyperbolicLightInhibition) =
-    HyperbolicLightInhibition(inhibition.half_inhibition_light, inhibition.light_name, adapt(to, inhibition.sea_ice_concentration))
+    HyperbolicLightInhibition(inhibition.half_inhibition_light, adapt(to, inhibition.light), adapt(to, inhibition.sea_ice_concentration))
+
+OceanBioME.update_column_properties!(model, nitrogen::NitrateAmmonia) = update_column_properties!(model, nitrogen.nitrification_light_limit)
+OceanBioME.update_column_properties!(model, inhibition::HyperbolicLightInhibition) = update_column_properties!(model, inhibition.light)
+
+@inline inhibiting_light(i, j, k, ::Val{name}, auxiliary_fields) where name = @inbounds getproperty(auxiliary_fields, name)[i, j, k]
+@inline inhibiting_light(i, j, k, mixed_layer::MixedLayerProperties, auxiliary_fields) = mixed_layer_mean(i, j, k, mixed_layer, Val(:PAR))
 
 """
     ImplicitNitrogenFixation(FT = Float64;
@@ -211,11 +220,11 @@ const NitrateAmmoniaNPD{FT} = NutrientsPlanktonDetritus{FT, <:Nutrients{<:Nitrat
 
 @inline nitrification_light_fraction(i, j, k, grid, ::Nothing, auxiliary_fields) = 1
 
-@inline nitrification_light_fraction(i, j, k, grid, inhibition::HyperbolicLightInhibition{<:Any, L, Nothing}, auxiliary_fields) where L =
-    1 / (1 + @inbounds(getproperty(auxiliary_fields, L)[i, j, k]) / inhibition.half_inhibition_light)
+@inline nitrification_light_fraction(i, j, k, grid, inhibition::HyperbolicLightInhibition{<:Any, <:Any, Nothing}, auxiliary_fields) =
+    1 / (1 + inhibiting_light(i, j, k, inhibition.light, auxiliary_fields) / inhibition.half_inhibition_light)
 
-@inline function nitrification_light_fraction(i, j, k, grid, inhibition::HyperbolicLightInhibition{<:Any, L}, auxiliary_fields) where L
-    I = @inbounds getproperty(auxiliary_fields, L)[i, j, k] / inhibition.half_inhibition_light
+@inline function nitrification_light_fraction(i, j, k, grid, inhibition::HyperbolicLightInhibition, auxiliary_fields)
+    I = inhibiting_light(i, j, k, inhibition.light, auxiliary_fields) / inhibition.half_inhibition_light
     c = getbc(inhibition.sea_ice_concentration, i, j, grid)
 
     return (1 + c * I) / (1 + I)

@@ -3,14 +3,11 @@ include("dependencies_for_runtests.jl")
 using Oceananigans.Biogeochemistry: required_biogeochemical_tracers
 using OceanBioME.Models.NutrientsPlanktonDetritusModels: nutrient_uptake
 
-# the light, mixed layer, euphotic depth, day length and complexed iron, which other components will provide
-function prescribed_environment(grid; PAR = (30, 20, 10), mixed_layer_depth = 30)
+# the light and complexed iron, which other components will provide
+function prescribed_environment(grid; PAR = (30, 20, 10))
     centre(value) = (field = CenterField(grid); set!(field, value); field)
-    column(value) = (field = Field{Center, Center, Nothing}(grid); set!(field, value); field)
 
     return (PAR₁ = centre(z -> PAR[1] * exp(z / 20)), PAR₂ = centre(z -> PAR[2] * exp(z / 10)), PAR₃ = centre(z -> PAR[3] * exp(z / 5)),
-            mixed_layer_mean_PAR₁ = centre(PAR[1] / 2), mixed_layer_mean_PAR₂ = centre(PAR[2] / 2), mixed_layer_mean_PAR₃ = centre(PAR[3] / 2),
-            mixed_layer_depth = column(mixed_layer_depth), euphotic_depth = column(60), day_length = column(12hours),
             complexed_iron_fraction = centre(0.9))
 end
 
@@ -19,7 +16,9 @@ function pisces_column(grid; kwargs...)
 
     biogeochemistry = NutrientsPlanktonDetritus(grid;
                                                 nutrients = Nutrients(NitrateAmmonia{FT}(), OceanBioME.PO₄, OceanBioME.Fe, OceanBioME.Si),
-                                                plankton = PISCESPlankton(grid; latitude = 31.5, kwargs...),
+                                                plankton = PISCESPlankton(grid; latitude = 31.5, euphotic_depth = 60, day_length = 12hours,
+                                                                          mixed_layer = MixedLayerProperties(grid; depth = 30, averaged_fields = (:PAR₁, :PAR₂, :PAR₃)),
+                                                                          kwargs...),
                                                 detritus = DissolvedParticulate(grid, :DOC, (:POC, :GOC); open_bottom = false,
                                                                                 particulate_iron = (POC = :sPFe, GOC = :bPFe),
                                                                                 biogenic_silica = (GOC = :PSi,)),
@@ -105,7 +104,8 @@ total(model, group) = sum(coefficient * sum(Array(interior(model.tracers[name]))
     light_attenuation = PrescribedPhotosyntheticallyActiveRadiation(prescribed_environment(grid))
     biogeochemistry = NutrientsPlanktonDetritus(grid; light_attenuation,
                                                 nutrients = Nutrients(NitrateAmmonia(), OceanBioME.PO₄, OceanBioME.Fe, OceanBioME.Si),
-                                                plankton = PISCESPlankton(grid; latitude = 31.5),
+                                                plankton = PISCESPlankton(grid; latitude = 31.5, euphotic_depth = 60, day_length = 12hours,
+                                                                          mixed_layer = MixedLayerProperties(grid; depth = 30, averaged_fields = (:PAR₁, :PAR₂, :PAR₃))),
                                                 detritus = DissolvedParticulate(grid, :DOC, (:POC, :GOC); open_bottom = false,
                                                                                 particulate_iron = (POC = :sPFe, GOC = :bPFe),
                                                                                 biogenic_silica = (GOC = :PSi,)),

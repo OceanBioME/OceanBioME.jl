@@ -44,7 +44,8 @@ export TwoBandPhotosyntheticallyActiveRadiation,
        PARFromShortwave,
        SingleBandPhotosyntheticallyActiveRadiation,
        SubcolumnPAR,
-       TabulatedChlorophyllAttenuation
+       TabulatedChlorophyllAttenuation,
+       EuphoticDepth
 
 # airsea flux
 export GasExchange, CarbonDioxideGasExchangeBoundaryCondition, OxygenGasExchangeBoundaryCondition, GasExchangeBoundaryCondition,
@@ -58,7 +59,8 @@ export Sediments, FlatSediment
 
 # Utilities
 export column_advection_timescale, sinking_advection_timescale, Budget, ExplicitSinking, ImplicitSinking,
-       DepthDependentDissolutionLength, UndecayedProduction, ProportionalRemineralisation
+       DepthDependentDissolutionLength, UndecayedProduction, ProportionalRemineralisation,
+       MixedLayerProperties, DayLength, PISCESDayLength
 
 # Positivity preservation utilities
 export ScaleNegativeTracers, ZeroNegativeTracers

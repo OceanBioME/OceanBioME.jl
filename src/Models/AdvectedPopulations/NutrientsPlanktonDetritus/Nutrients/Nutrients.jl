@@ -114,4 +114,8 @@ include("speciated_iron.jl")
 include("defaults.jl")
 include("adapt_show_methods.jl")
 
+# the iron is updated separately, after the detritus
+update_biogeochemical_state!(model, nutrients::Nutrients, npd::NutrientsPlanktonDetritus) =
+    update_column_properties!(model, nutrients.nitrogen)
+
 end # module

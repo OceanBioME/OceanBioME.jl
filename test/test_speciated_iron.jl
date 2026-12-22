@@ -30,7 +30,7 @@ function iron_test_model(grid; precipitation = IronPrecipitation(eltype(grid); p
 
     iron = SpeciatedIron(grid; precipitation, scavenging = ConcentrationScavenging(FT; dust = 1e-8))
 
-    bacteria = ImplicitBacterialRemineralisation(grid; zooplankton = 1, mixed_layer_depth = 50, euphotic_depth = 100,
+    bacteria = ImplicitBacterialRemineralisation(grid; zooplankton = 1, mixed_layer = 50, euphotic_depth = 100,
                                                        iron_uptake = ImplicitBacterialIronUptake(grid))
 
     detritus = DissolvedParticulate(grid, :DOC, (:POC, :GOC); dissolved_remineralisation_rate = bacteria,
@@ -42,20 +42,18 @@ function iron_test_model(grid; precipitation = IronPrecipitation(eltype(grid); p
 
     nitrogen = NitrateAmmonia{FT}(; nitrogen_fixation = ImplicitNitrogenFixation(FT))
 
-    auxiliary_fields = NamedTuple{(:PAR₁, :PAR₂, :PAR₃, :mixed_layer_mean_PAR₁, :mixed_layer_mean_PAR₂, :mixed_layer_mean_PAR₃,
-                                   :mixed_layer_depth, :euphotic_depth, :day_length)}(ntuple(n -> CenterField(grid), 9))
-
-    map(name -> set!(auxiliary_fields[name], 20 / 3), (:PAR₁, :PAR₂, :PAR₃, :mixed_layer_mean_PAR₁, :mixed_layer_mean_PAR₂, :mixed_layer_mean_PAR₃))
-    set!(auxiliary_fields.mixed_layer_depth, 50)
-    set!(auxiliary_fields.euphotic_depth, 100)
-    set!(auxiliary_fields.day_length, 12 * 3600)
+    auxiliary_fields = NamedTuple{(:PAR₁, :PAR₂, :PAR₃)}(ntuple(n -> CenterField(grid), 3))
+    map(name -> set!(auxiliary_fields[name], 20 / 3), (:PAR₁, :PAR₂, :PAR₃))
 
     # a `HydrostaticFreeSurfaceModel` only has the biogeochemistry's auxiliary fields, so they are given with the light
     light_attenuation = PrescribedPhotosyntheticallyActiveRadiation(hydrostatic ? merge((; PAR = light), auxiliary_fields) : light)
 
     biogeochemistry = NutrientsPlanktonDetritus(grid; nutrients = Nutrients(; nitrogen, phosphate = OceanBioME.PO₄, iron,
                                                                               silicate = OceanBioME.Si),
-                                                      plankton = PISCESPlankton(grid; phytoplankton = (; nano = pisces_nanophytoplankton(FT)), latitude = 30),
+                                                      plankton = PISCESPlankton(grid; phytoplankton = (; nano = pisces_nanophytoplankton(FT)), latitude = 30,
+                                                                                euphotic_depth = 100, day_length = 12 * 3600,
+                                                                                mixed_layer = MixedLayerProperties(grid; depth = 50,
+                                                                                                                         averaged_fields = (:PAR₁, :PAR₂, :PAR₃))),
                                                       detritus, oxygen, light_attenuation)
 
     model = hydrostatic ? HydrostaticFreeSurfaceModel(grid; biogeochemistry, tracers = (:T, :S), buoyancy = nothing,

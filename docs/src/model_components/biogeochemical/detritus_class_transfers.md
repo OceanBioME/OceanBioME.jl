@@ -134,7 +134,7 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels.DetritusModels: class_re
 grid = RectilinearGrid(size = (1, 1, 20), extent = (1, 1, 400))
 
 lability = ReactivityContinuum(grid, (:POC, :GOC); mean_rate = 0.035 / day, # xremip
-                                                   mixed_layer_depth = 50,
+                                                   mixed_layer = 50,
                                                    temperature_sensitivity = 0.0631,
                                                    steady_mixed_layer = (:POC,),
                                                    inflows = (; POC = :GOC),
@@ -152,7 +152,7 @@ wsbio2, wsbio2max, wsbio2scale = 50, 50, 5000 # m/day, m/day, m
     (wsbio2 + max(0, wsbio2max - wsbio2) * max(0, -znode(i, j, k, grid, Center(), Center(), Face()) - 50) / wsbio2scale) / day
 
 detritus = DissolvedParticulate(grid, :DOC, (:POC, :GOC);
-                                dissolved_remineralisation_rate = ImplicitBacterialRemineralisation(grid; mixed_layer_depth = 50, euphotic_depth = 50),
+                                dissolved_remineralisation_rate = ImplicitBacterialRemineralisation(grid; mixed_layer = 50, euphotic_depth = 50),
                                 particulate_remineralisation_rate = lability,
                                 dissolved_fraction_of_remineralisation = (1, 1),
                                 sinking_speeds = (2 / day, goc_sinking_speed),

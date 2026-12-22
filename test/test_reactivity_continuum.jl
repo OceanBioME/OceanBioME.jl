@@ -118,11 +118,8 @@ bottom_up(values) = reshape(reverse(values), 1, 1, :)
 
         field_of(values) = (field = CenterField(grid); set!(field, bottom_up(values)); field)
 
-        mixed_layer = Field{Center, Center, Nothing}(grid)
-        set!(mixed_layer, mixed_layer_depth)
-
         xremip = 0.035 # 1/day
-        continuum = ReactivityContinuum(grid; mean_rate = xremip / day, mixed_layer_depth = mixed_layer, temperature_sensitivity = 0.0631,
+        continuum = ReactivityContinuum(grid; mean_rate = xremip / day, mixed_layer = mixed_layer_depth, temperature_sensitivity = 0.0631,
                                               steady_mixed_layer = (:POC,), inflows = (; POC = :GOC),
                                               production = (POC = field_of(production_POC), GOC = field_of(production_GOC)),
                                               consumption = (POC = field_of(consumption_POC), GOC = field_of(consumption_GOC)))

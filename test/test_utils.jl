@@ -4,6 +4,8 @@ using OceanBioME: setup_velocity_fields, valid_sinking_velocity_locations, conse
 
 using Oceananigans.Fields: AbstractField, CenterField, ConstantField, FunctionField, ZFaceField, location
 using Oceananigans.TimeSteppers: update_state!
+using Oceananigans.Architectures: on_architecture
+using Oceananigans.AbstractOperations: KernelFunctionOperation
 
 function test_negative_scaling(arch)
     grid = RectilinearGrid(arch, size = (1, 1, 1), extent = (1, 1, 1))
@@ -303,4 +305,130 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels: InstantRemineralisation
     expected_single = dust_flux * f_iron / M_Fe / λ * exp(z / λ)
     @test dep_single(1, 1, 2, grid, nothing, nothing) ≈ expected_single
     @test dep_single(1, 1, 2, grid, nothing, nothing) > dep(1, 1, 2, grid, nothing, nothing)
+end
+
+# a column property which counts its computations
+struct CountingProperty{C} <: OceanBioME.AbstractColumnProperty
+    computations :: C
+     computed_at :: C
+end
+
+CountingProperty() = CountingProperty(Ref(0), Ref(-1))
+
+Oceananigans.Biogeochemistry.update_biogeochemical_state!(model, property::CountingProperty) = (property.computations[] += 1; nothing)
+
+# which, as a light and a shear, is no light and unit shear
+@inline OceanBioME.Models.NutrientsPlanktonDetritusModels.NutrientsModels.inhibiting_light(i, j, k, ::CountingProperty, auxiliary_fields) = 0
+@inline OceanBioME.Models.NutrientsPlanktonDetritusModels.DetritusModels.local_value(::CountingProperty, args...) = 1
+
+@testset "Column properties" begin
+    column(field) = on_architecture(CPU(), interior(field, 1, 1, :))
+    shear_column(mixed_layer, grid) =
+        column(compute!(Field(KernelFunctionOperation{Center, Center, Center}(OceanBioME.shear_rate, grid, mixed_layer))))
+    compute_now!(model, properties) = foreach(p -> Oceananigans.Biogeochemistry.update_biogeochemical_state!(model, p), properties)
+
+    # the nitrification and the aggregation hold the same `property`
+    function sharing_model(grid, property; kwargs...)
+        nitrogen = NitrateAmmonia(; nitrification_light_limit = HyperbolicLightInhibition(; light = property))
+        aggregation = AggregationTerm(source = :POC, partner = :POC, destination = :GOC, shear_coefficient = 1e-3)
+        detritus = DissolvedParticulate(grid, :DOC, (:POC, :GOC); class_transfers = ClassTransfers(aggregation; shear = property))
+
+        biogeochemistry = NutrientsPlanktonDetritus(grid; nutrients = Nutrients(; nitrogen), detritus, kwargs...)
+
+        return NonhydrostaticModel(grid; biogeochemistry)
+    end
+
+    for FT in (Float32, Float64)
+        grid = RectilinearGrid(architecture, FT; size = 10, z = (-100, 0), topology = (Flat, Flat, Bounded))
+        Nz = size(grid, 3)
+
+        λ = 15 # m
+        PAR = CenterField(grid)
+        set!(PAR, z -> exp(z / λ))
+        PAR_interface = Field{Center, Center, Face}(grid)
+        set!(PAR_interface, 1)
+
+        light_attenuation = PrescribedPhotosyntheticallyActiveRadiation((; PAR, PAR_interface))
+        light = column(PAR)
+
+        # two holders, one computation in each update of the state
+        counting = CountingProperty()
+        model = sharing_model(grid, counting; light_attenuation)
+        computations = counting.computations[]
+        update_state!(model)
+        @test counting.computations[] == computations + 1
+        update_state!(model)
+        @test counting.computations[] == computations + 2
+
+        # a mixed layer deepening with time
+        deepening_mixed_layer(i, j, grid, clock, fields) = 5 + 25 * clock.time / 79days
+        mixed_layer = MixedLayerProperties(grid; depth = deepening_mixed_layer)
+        model = sharing_model(grid, mixed_layer; light_attenuation)
+
+        # on the first day of the year: polar night, and a mixed layer shallower than the top cell, which holds no whole
+        # cell but whose top cell is still mixed
+        properties = (EuphoticDepth(grid; light_fraction = 0.01),
+                      EuphoticDepth(grid; light_level = 0.1),
+                      EuphoticDepth(grid; light_fraction = 1e-9, maximum_depth = 50),
+                      EuphoticDepth(grid; light_level = 2),
+                      DayLength(grid; latitude = 80))
+
+        update_state!(model)
+        compute_now!(model, properties)
+
+        @test column(properties[5].day_length)[1] == 0
+        @test column(mixed_layer.mixed_layer_means.PAR) == light
+
+        shear_rate = shear_column(mixed_layer, grid)
+        @test shear_rate[Nz] == 1
+        @test shear_rate[Nz-1] == FT(0.01)
+
+        # the light falls to 1 % at 69 m and to 0.1 W/m² at 35 m
+        @test [column(property.depth)[1] for property in properties[1:4]] == [70, 30, 50, 10]
+
+        # at the equinox, day 80, with the mixed layer down to 30 m, which the model's update computes
+        model.clock.time = 79days
+        update_state!(model)
+        compute_now!(model, properties[5:5])
+
+        mixed = (Nz-2):Nz
+
+        @test column(mixed_layer.mixed_layer_depth)[1] ≈ 30
+        @test column(properties[5].day_length)[1] ≈ 12hours
+
+        mean_light = column(mixed_layer.mixed_layer_means.PAR)
+        @test all(mean_light[mixed] .≈ sum(light[mixed]) / 3)
+        @test mean_light[1:Nz-3] == light[1:Nz-3]
+
+        shear_rate = shear_column(mixed_layer, grid)
+        @test shear_rate[mixed] == ones(FT, 3)
+        @test shear_rate[1:Nz-3] == fill(FT(0.01), Nz - 3)
+
+        # every stage of a time step updates it
+        set!(model, NO₃ = 1, NH₄ = 0.1, POC = 1, GOC = 1, DOC = 1)
+        time_step!(model, 1day)
+        @test column(mixed_layer.mixed_layer_depth)[1] ≈ 5 + 25 * model.clock.time / 79days
+
+        # light which vanishes below 15 m is averaged over the top two cells only
+        shallow_light = MixedLayerProperties(grid; depth = 30, maximum_averaging_depth = 15)
+        compute_now!(model, (shallow_light, ))
+
+        mean_light = column(shallow_light.mixed_layer_means.PAR)
+        @test all(mean_light[Nz-1:Nz] .≈ sum(light[Nz-1:Nz]) / 2)
+        @test mean_light[1:Nz-2] == light[1:Nz-2]
+
+        # by default the mixed layer is the cells from the surface down within 2.87e-4 m/s² of the surface's buoyancy,
+        # and changing the state and updating it again at the same time recomputes it
+        diagnosed = MixedLayerProperties(grid)
+        nitrogen = NitrateAmmonia(; nitrification_light_limit = HyperbolicLightInhibition(; light = diagnosed))
+        biogeochemistry = NutrientsPlanktonDetritus(grid; nutrients = Nutrients(; nitrogen), light_attenuation)
+        model = NonhydrostaticModel(grid; biogeochemistry, tracers = (:T, :S),
+                                          buoyancy = SeawaterBuoyancy(equation_of_state = LinearEquationOfState()))
+
+        set!(model, T = z -> ifelse(z > -30, 20, 10), S = 35)
+        @test column(diagnosed.mixed_layer_depth)[1] == 30
+
+        set!(model, T = z -> ifelse(z > -60, 20, 10))
+        @test column(diagnosed.mixed_layer_depth)[1] == 60
+    end
 end

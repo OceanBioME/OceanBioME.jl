@@ -7,8 +7,10 @@ function inorganic_waste end
 function nutrient_uptake end
 function class_transfer_rate end
 
-# a parameter which is a number, a field, or a function called as `f(i, j, k, grid, bgc, fields, auxiliary_fields)`
+# a parameter which is a number, a field, a function called as `f(i, j, k, grid, bgc, fields, auxiliary_fields)`, or
+# the shear rate of a mixed layer
 @inline local_value(x::Number, i, j, k, grid, bgc, fields, auxiliary_fields) = x
+@inline local_value(x::MixedLayerProperties, i, j, k, grid, bgc, fields, auxiliary_fields) = shear_rate(i, j, k, grid, x)
 @inline local_value(x::AbstractArray, i, j, k, grid, bgc, fields, auxiliary_fields) = @inbounds x[i, j, k]
 @inline local_value(x, i, j, k, grid, bgc, fields, auxiliary_fields) = x(i, j, k, grid, bgc, fields, auxiliary_fields)
 
