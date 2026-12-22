@@ -29,7 +29,7 @@ const PISCESIronNPD = NPD{<:Any, <:Nutrients{<:Any, <:Any, <:SpeciatedIron}, <:A
 
 `phytoplankton_growth`'s model of `column` of `case` with the `DOC` remineralised by `bacterial_remineralisation`'s
 `ImplicitBacterialRemineralisation` with a `ImplicitBacterialIronUptake` with the parameters NEMO ran `case` with, and the
-`ImplicitNitrogenFixation` of `nitrogen_redox`, given NEMO's daily mean PAR, with NEMO's partition of the fixed
+`ImplicitNitrogenFixation` of `nitrogen_redox`, given NEMO's light, with NEMO's partition of the fixed
 nitrogen and its iron to carbon ratio of 30e-6 for the iron of the particles (p4zsed.F90:248-257). Its bacterial carbon
 and uptake efficiency are those it computes.
 """
@@ -49,14 +49,7 @@ function pisces_iron_provider_model(arch, case, column)
                                     pisces_particle_contents...)
     end
 
-    function daily_light(grid)
-        daily_PAR = CenterField(grid)
-        set_from_reference!(daily_PAR, pisces_variable(case, "etot_ndcy"), column)
-
-        return PrescribedPhotosyntheticallyActiveRadiation(daily_PAR)
-    end
-
-    return pisces_phytoplankton_model(arch, case, column; nitrogen, detritus, light_attenuation = daily_light)
+    return pisces_phytoplankton_model(arch, case, column; nitrogen, detritus)
 end
 
 @inline bacterial_iron(i, j, k, grid, class, bgc, fields) =
@@ -125,7 +118,8 @@ function pisces_iron_model(grid, case, column, auxiliary_fields)
     iron = SpeciatedIron(grid; speciation, scavenging, precipitation,
                                concentration_regularisation = 1e6 * pisces_attribute(case, "rtrn"))
 
-    large_particle_sinking_speed = PISCESLargeParticleSinkingSpeed(parameter("wsbio2") / day, parameter("wsbio2max") / day, parameter("wsbio2scale"))
+    environment = pisces_environment(grid, case, column)
+    large_particle_sinking_speed = pisces_large_particle_sinking_speed(case, environment)
 
     terms = (map(term -> pisces_aggregation_term(term...), pisces_aggregation_terms)...,
              Fragmentation(source = :GOC, destination = :POC, rate = auxiliary_fields.shrinking_rate))
@@ -135,14 +129,14 @@ function pisces_iron_model(grid, case, column, auxiliary_fields)
                                     particulate_remineralisation_rate = (auxiliary_fields.poc_rate, auxiliary_fields.goc_rate),
                                     dissolved_fraction_of_remineralisation = (1, 1),
                                     sinking_speeds = (parameter("wsbio") / day, large_particle_sinking_speed),
-                                    class_transfers = ClassTransfers(terms...; shear = auxiliary_fields.xdiss),
+                                    class_transfers = ClassTransfers(terms...; shear = environment.mixed_layer),
                                     particulate_iron = (POC = :sPFe, GOC = :bPFe))
 
     biogeochemistry = NutrientsPlanktonDetritus(grid; plankton = Abiotic(),
                                                       nutrients = Nutrients(; nitrogen = NitrateAmmonia(), iron),
                                                       detritus,
                                                       oxygen = pisces_oxygen(case),
-                                                      light_attenuation = PrescribedPhotosyntheticallyActiveRadiation(auxiliary_fields.etot))
+                                                      light_attenuation = pisces_light(grid, case, column))
 
     model = NonhydrostaticModel(grid; biogeochemistry, auxiliary_fields, tracers = (:T, :S),
                                       buoyancy = nothing, advection = nothing, closure = nothing)
@@ -182,10 +176,11 @@ compared there: the uptake rate of free iron against `consfe3_out`; the uptake e
 fixed nitrogen (`T_sed_zfact`) of each particulate class and the dissolved iron. The release of the particulate iron at
 the rates of `particle_lability`'s `ReactivityContinuum` is compared with `T_poc_zofer__Fer` and `T_poc_zofer2__Fer`.
 
-NEMO's temperature and salinity in its chemistry (`M_tempis`, `M_salinprac`), its light `etot`, its pH from the
-previous step `-log10(hi_in)`, its uptake rate of free iron of the previous step `consfe3_in`, its shear `xdiss`, its
+NEMO's temperature and salinity in its chemistry (`M_tempis`, `M_salinprac`), its light ([`pisces_light`](@ref)), its
+pH from the previous step `-log10(hi_in)`, its uptake rate of free iron of the previous step `consfe3_in`, its
 remineralisation rates times `M_tgfunc`, its calcite and biogenic silica, its dust concentration and its grazing iron
-(the `T_` terms of `p4zmicro` and `p4zmeso`) are prescribed. NEMO's aggregation iron flux is `zagg × SFe / (POC + rtrn)`
+(the `T_` terms of `p4zmicro` and `p4zmeso`) are prescribed, and the shear and the mixed layer and euphotic depths which set the sinking speed are those of
+[`pisces_environment`](@ref). NEMO's aggregation iron flux is `zagg × SFe / (POC + rtrn)`
 (`p4zagg.F90:89`), so its share in NEMO's particulate iron tendencies is divided by `POC / (POC + rtrn)` before
 comparison. The relative difference is only measured where NEMO's value exceeds 1e-9 of its largest magnitude in the
 column, and elsewhere the absolute difference is held to that. Returns one row per quantity with the largest absolute
@@ -300,17 +295,11 @@ function iron_chemistry_regression(arch, case; tolerance = 1e-12, depth_scaling_
                 tendency("Fer", "T_poc_zofer"), column)
         record!("T_poc_zofer2__Fer (ReactivityContinuum)", bottom_up_field(model_values(class_iron_release, lability_model, :BFe, Val(:GOC))),
                 tendency("Fer", "T_poc_zofer2"), column)
-        surface(values) = (field = Field{Center, Center, Nothing}(grid); set!(field, values[column]); field)
-
         rate(name) = pisces_variable(case, name) ./ day .* pisces_variable(case, "M_tgfunc") # 1/s
 
-        auxiliary_fields = (xdiss = centre(pisces_variable(case, "xdiss")),
-                            mixed_layer_depth = surface(pisces_variable(case, "hmld")),
-                            euphotic_depth = surface(pisces_variable(case, "heup_01")),
-                            poc_rate = centre(rate("remintpoc_used")),
+        auxiliary_fields = (poc_rate = centre(rate("remintpoc_used")),
                             goc_rate = centre(rate("remintgoc_used")),
                             shrinking_rate = centre(solgoc .* rate("remintgoc_used")),
-                            etot = centre(pisces_variable(case, "etot")),
                             pH = centre(-log10.(pisces_variable(case, "hi_in"))),
                             CaCO₃ = centre(pisces_tracer(case, "CaCO3")),
                             GSi = centre(pisces_tracer(case, "GSi")),

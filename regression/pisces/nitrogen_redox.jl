@@ -1,5 +1,5 @@
 using OceanBioME: NutrientsPlanktonDetritus, Nutrients, NitrateAmmonia, HyperbolicLightInhibition, ImplicitNitrogenFixation,
-                  Detritus, Oxygen, PrescribedPhotosyntheticallyActiveRadiation
+                  Detritus, Oxygen, PrescribedPhotosyntheticallyActiveRadiation, MixedLayerProperties
 using OceanBioME.Models.NutrientsPlanktonDetritusModels: Abiotic, InstantRemineralisationDetritus, anoxic_fraction, denitrification
 using OceanBioME.Models.NutrientsPlanktonDetritusModels.NutrientsModels: NutrientsModels, nitrification, anammox
 using OceanBioME.Models.NutrientsPlanktonDetritusModels.OxygenModels: denitrification_nitrate_limitation
@@ -75,8 +75,8 @@ field_of(f, grid, args...) = Field(KernelFunctionOperation{Center, Center, Cente
 
 Compare NEMO's anoxic factors, nitrification, anammox (`zdenitnh4`), denitrification, oxic remineralisation and
 nitrogen fixation in every column of `case` with those of `NitrateAmmonia` and `Oxygen` configured as PISCES, given
-NEMO's state after sinking, its remineralisation of dissolved organic carbon as that of a `Detritus`, its PAR averaged
-over the mixed layer `M_emoy` for the nitrification, its daily mean PAR `etot_ndcy` for the fixation, its temperature
+NEMO's state after sinking, its remineralisation of dissolved organic carbon as that of a `Detritus`, its PAR `etot`
+averaged over its mixed layer `hmld` by a `MixedLayerProperties` for the nitrification, its daily mean PAR `etot_ndcy` for the fixation, its temperature
 and its sea ice concentration `fr_i`. The fixation is compared with the nitrogen NEMO fixes, three times the part it
 puts into ammonium (p4zsed.F90:248), and its oxygen with the part of NEMO's which would be the nitrification of that
 nitrogen (p4zsed.F90:254). The relative difference is only measured where NEMO's value exceeds `threshold` of its
@@ -84,7 +84,8 @@ largest magnitude in the column, and elsewhere the absolute difference is held t
 """
 function pisces_nitrogen_redox_regression(arch, case; tolerance = 1e-9, threshold = 1e-9)
     remineralisation = pisces_dissolved_organic_carbon_remineralisation(case)
-    mixed_layer_light = pisces_variable(case, "M_emoy")
+    light = pisces_variable(case, "etot")
+    mixed_layer_depth = pisces_variable(case, "hmld")
     daily_light = pisces_variable(case, "etot_ndcy")
     sea_ice_concentration = pisces_variable(case, "fr_i")
 
@@ -122,11 +123,14 @@ function pisces_nitrogen_redox_regression(arch, case; tolerance = 1e-9, threshol
         oxygen = pisces_oxygen(case)
 
         # nitrification, anammox, denitrification and oxic remineralisation
-        light = CenterField(grid)
-        set_from_reference!(light, mixed_layer_light, column)
+        PAR = CenterField(grid)
+        set_from_reference!(PAR, light, column)
+
+        mixed_layer = MixedLayerProperties(grid; depth = mixed_layer_depth[column], maximum_averaging_depth = pisces_light_extinction_depth)
 
         nitrogen = NitrateAmmonia(; nitrification_rate = pisces_namelist_parameter(case, "nitrif") / day,
-                                    nitrification_light_limit = HyperbolicLightInhibition(; sea_ice_concentration = sea_ice_concentration[column]),
+                                    nitrification_light_limit = HyperbolicLightInhibition(; light = mixed_layer,
+                                                                                               sea_ice_concentration = sea_ice_concentration[column]),
                                     oxygen_limited_nitrification = true,
                                     anammox_nitrate_ratio = 3 / 5) # rdenita
 
@@ -135,7 +139,7 @@ function pisces_nitrogen_redox_regression(arch, case; tolerance = 1e-9, threshol
                                                           plankton = Abiotic(),
                                                           detritus = Detritus(grid; remineralisation_rate = 1, sinking_speed = 0),
                                                           oxygen,
-                                                          light_attenuation = PrescribedPhotosyntheticallyActiveRadiation(light))
+                                                          light_attenuation = PrescribedPhotosyntheticallyActiveRadiation(PAR))
 
         model = NonhydrostaticModel(grid; biogeochemistry, buoyancy = nothing, advection = nothing, closure = nothing)
 

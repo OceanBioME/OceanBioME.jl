@@ -1,5 +1,6 @@
-using OceanBioME: NutrientsPlanktonDetritus, Nutrients, DissolvedParticulate, ClassTransfers, AggregationTerm, Fragmentation,
-                  PrescribedPhotosyntheticallyActiveRadiation
+using OceanBioME: OceanBioME, NutrientsPlanktonDetritus, Nutrients, DissolvedParticulate, ClassTransfers, AggregationTerm,
+                  Fragmentation, PrescribedPhotosyntheticallyActiveRadiation, mixed_layer_depth
+using OceanBioME.Light: euphotic_depth
 using OceanBioME.Models.NutrientsPlanktonDetritusModels: Abiotic
 using OceanBioME.Models.NutrientsPlanktonDetritusModels.DetritusModels: class_transfer_rate, class_remineralisation_rate
 using Oceananigans.AbstractOperations: KernelFunctionOperation
@@ -35,36 +36,48 @@ const pisces_aggregation_terms =
 
 const solgoc = 0.04 / 2.56 / (1 - 50^(-0.04)) # p4zpoc.F90:535
 
-# NEMO's sinking speed of the large particles at the bottom face of cell `k` (p4zsink.F90:89-93)
-struct PISCESLargeParticleSinkingSpeed{FT}
-            speed :: FT # m/s
-    maximum_speed :: FT # m/s
-     length_scale :: FT # m
+# NEMO's sinking speed of the large particles at the bottom face of cell `k` below the deeper of the mixed layer and
+# the euphotic depth (p4zsink.F90:89-93)
+struct PISCESLargeParticleSinkingSpeed{FT, M, E}
+             speed :: FT # m/s
+     maximum_speed :: FT # m/s
+      length_scale :: FT # m
+       mixed_layer :: M
+    euphotic_depth :: E
 end
+
+OceanBioME.Adapt.@adapt_structure PISCESLargeParticleSinkingSpeed
+
+OceanBioME.update_column_properties!(model, w::PISCESLargeParticleSinkingSpeed) =
+    update_column_properties!(model, (w.mixed_layer, w.euphotic_depth))
+
+pisces_large_particle_sinking_speed(case, environment) =
+    PISCESLargeParticleSinkingSpeed(pisces_namelist_parameter(case, "wsbio2") / day, pisces_namelist_parameter(case, "wsbio2max") / day,
+                                    pisces_namelist_parameter(case, "wsbio2scale"), environment.mixed_layer, environment.euphotic_depth)
 
 @inline function (w::PISCESLargeParticleSinkingSpeed)(i, j, k, grid, bgc, fields, auxiliary_fields)
     depth = -znode(i, j, k, grid, Center(), Center(), Face())
-    top = @inbounds max(fields.euphotic_depth[i, j, 1], fields.mixed_layer_depth[i, j, 1])
+    top = max(euphotic_depth(i, j, w.euphotic_depth), mixed_layer_depth(i, j, w.mixed_layer))
 
     return w.speed + max(0, w.maximum_speed - w.speed) * max(0, depth - top) / w.length_scale
 end
 
-function pisces_detritus_model(grid, case, column; terms, auxiliary_fields = NamedTuple())
+function pisces_detritus_model(grid, case, column; terms, environment, auxiliary_fields = NamedTuple())
     parameter(name) = pisces_namelist_parameter(case, name)
 
-    large_particle_sinking_speed = PISCESLargeParticleSinkingSpeed(parameter("wsbio2") / day, parameter("wsbio2max") / day, parameter("wsbio2scale"))
+    large_particle_sinking_speed = pisces_large_particle_sinking_speed(case, environment)
 
     detritus = DissolvedParticulate(grid, :DOC, (:POC, :GOC);
                                     dissolved_remineralisation_rate = 0,
                                     particulate_remineralisation_rate = (0, 0),
                                     dissolved_fraction_of_remineralisation = (1, 1),
                                     sinking_speeds = (parameter("wsbio") / day, large_particle_sinking_speed),
-                                    class_transfers = isempty(terms) ? nothing : ClassTransfers(terms...; shear = auxiliary_fields.xdiss))
+                                    class_transfers = isempty(terms) ? nothing : ClassTransfers(terms...; shear = environment.mixed_layer))
 
     biogeochemistry = NutrientsPlanktonDetritus(grid; plankton = Abiotic(),
                                                       nutrients = Nutrients(nothing, nothing, nothing, nothing),
                                                       detritus,
-                                                      light_attenuation = PrescribedPhotosyntheticallyActiveRadiation(ConstantField(0)))
+                                                      light_attenuation = pisces_light(grid, case, column))
 
     model = NonhydrostaticModel(grid; biogeochemistry, auxiliary_fields, buoyancy = nothing, advection = nothing, closure = nothing)
 
@@ -92,7 +105,7 @@ end
 
 Compare a `DissolvedParticulate` with `DOC`, `POC` and `GOC`, the class transfers of PISCES's aggregation
 (`p4zagg.F90`, coefficients converted to mmol C/m³) and shrinking of `GOC` into `POC` (`p4zpoc.F90`), with NEMO's
-shear `xdiss` prescribed and the remineralisation rates of a [`pisces_reactivity_continuum`](@ref), against NEMO's
+shear, mixed layer and euphotic depth of [`pisces_environment`](@ref) and the remineralisation rates of a [`pisces_reactivity_continuum`](@ref), against NEMO's
 process terms in every column of `case`: each statement of `p4z_agg` and the remineralisation and
 shrinking of `p4z_poc` for the three classes, the detritus's tendency of each class against the sum of those terms,
 the particulate iron moved at the detritus's rates (`class_transfer_rate`, `class_remineralisation_rate`) against
@@ -140,15 +153,14 @@ function particle_transfers_regression(arch, case; tolerance = 1e-12)
         centre(values) = (field = CenterField(grid); set_from_reference!(field, values, column); field)
         surface(values) = (field = Field{Center, Center, Nothing}(grid); set!(field, values[column]); field)
 
-        auxiliary_fields = (xdiss = centre(pisces_variable(case, "xdiss")),
-                            mixed_layer_depth = surface(pisces_variable(case, "hmld")),
-                            euphotic_depth = surface(pisces_variable(case, "heup_01")),
-                            SFe = centre(pisces_tracer(case, "SFe")),
+        environment = pisces_environment(grid, case, column)
+
+        auxiliary_fields = (SFe = centre(pisces_tracer(case, "SFe")),
                             BFe = centre(pisces_tracer(case, "BFe")))
 
         for statement in keys(pisces_aggregation_statements)
             terms = map(term -> pisces_aggregation_term(term...), pisces_aggregation_statements[statement])
-            model = pisces_detritus_model(grid, case, column; terms, auxiliary_fields)
+            model = pisces_detritus_model(grid, case, column; terms, environment, auxiliary_fields)
 
             for class in pisces_aggregation_classes[statement]
                 nemo_term = string("T_agg_", statement)
@@ -160,8 +172,8 @@ function particle_transfers_regression(arch, case; tolerance = 1e-12)
         terms = (map(term -> pisces_aggregation_term(term...), pisces_aggregation_terms)...,
                  Fragmentation(source = :GOC, destination = :POC, rate = PISCESShrinkingRate(solgoc)))
 
-        class_transfers = ClassTransfers(terms...; shear = auxiliary_fields.xdiss)
-        model = pisces_lability_model(grid, case, column; class_transfers, auxiliary_fields)
+        class_transfers = ClassTransfers(terms...; shear = environment.mixed_layer)
+        model = pisces_lability_model(grid, case, column; class_transfers, environment, auxiliary_fields)
 
         for (class, nemo_name) in pairs(pisces_detritus_tracers)
             expected = pisces_tendency(case, nemo_name; term = "T_agg") .+ pisces_tendency(case, nemo_name; term = "T_poc")
