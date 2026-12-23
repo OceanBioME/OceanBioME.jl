@@ -41,7 +41,8 @@ export TwoBandPhotosyntheticallyActiveRadiation,
        PrescribedAttenuationPAR,
        PARFromShortwave,
        SingleBandPhotosyntheticallyActiveRadiation,
-       SubcolumnPAR
+       SubcolumnPAR,
+       TabulatedChlorophyllAttenuation
 
 # airsea flux
 export GasExchange, CarbonDioxideGasExchangeBoundaryCondition, OxygenGasExchangeBoundaryCondition, GasExchangeBoundaryCondition,

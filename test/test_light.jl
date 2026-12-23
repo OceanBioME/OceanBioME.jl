@@ -250,25 +250,31 @@ end
         test_two_band(grid, model, surface_PAR, false)
     end
 
-    half_PAR = PARFromShortwave(shortwave; photosynthetic_fraction_of_shortwave = fₚₐᵣ / 2)
+    # a quarter of the shortwave through half open water gives the same light as half of it with no ice
+    quarter_fraction = Field{Center, Center, Nothing}(grid)
+    set!(quarter_fraction, fₚₐᵣ / 4)
 
-    light_attenuation = PrescribedAttenuationPAR(grid, half_PAR; attenuation = 0.1)
+    for half_PAR in (PARFromShortwave(shortwave; photosynthetic_fraction_of_shortwave = fₚₐᵣ / 2),
+                     PARFromShortwave(shortwave; photosynthetic_fraction_of_shortwave = quarter_fraction, sea_ice_concentration = 0.5))
 
-    biogeochemistry = ImplicitBiology(grid; light_attenuation)
+        light_attenuation = PrescribedAttenuationPAR(grid, half_PAR; attenuation = 0.1)
 
-    model = HydrostaticFreeSurfaceModel(grid;
-                                        biogeochemistry,
-                                        tracers = unique((required_biogeochemical_tracers(biogeochemistry)..., :T, :S)))
+        biogeochemistry = ImplicitBiology(grid; light_attenuation)
 
-    K, Δz, PAR⁰ = 0.1, 1.0, 50.0
+        model = HydrostaticFreeSurfaceModel(grid;
+                                            biogeochemistry,
+                                            tracers = unique((required_biogeochemical_tracers(biogeochemistry)..., :T, :S)))
 
-    e = exp(-K * Δz)
+        K, Δz, PAR⁰ = 0.1, 1.0, 50.0
 
-    expected_PAR = [PAR⁰ * e * (1 - e) / (K * Δz), PAR⁰ * (1 - e) / (K * Δz)]
+        e = exp(-K * Δz)
 
-    results_PAR = Array(interior(biogeochemical_auxiliary_fields(biogeochemistry).PAR))[1, 1, 1:2]
+        expected_PAR = [PAR⁰ * e * (1 - e) / (K * Δz), PAR⁰ * (1 - e) / (K * Δz)]
 
-    @test all(results_PAR .≈ expected_PAR)
+        results_PAR = Array(interior(biogeochemical_auxiliary_fields(biogeochemistry).PAR))[1, 1, 1:2]
+
+        @test all(results_PAR .≈ expected_PAR)
+    end
 end
 
 @testset "SingleBandPhotosyntheticallyActiveRadiation" begin
@@ -319,6 +325,45 @@ end
 
         if test_interface
             @test Array(interior(auxiliary_fields.PAR_interface))[1, 1, :] ≈ expected_PAR_interface
+        end
+    end
+end
+
+@testset "MultiBandPhotosyntheticallyActiveRadiation with TabulatedChlorophyllAttenuation" begin
+    PAR⁰ = 90
+
+    # the bottom cell is above the maximum chlorophyll, the middle in class 41 and the top below the minimum,
+    # so their blue, green and red coefficients (1/m) are NEMO's for 10, 1 and 0.05 mg Chl/m³
+    K = ((0.47804, 0.27178, 0.56870), (0.11114, 0.11639, 0.41809), (0.02501, 0.07866, 0.38189))
+
+    Chlᵢ(x, y, z) = ifelse(z < -3, 20.0, ifelse(z < -1, 1.0, 0.01))
+
+    for FT in (Float64, Float32)
+        grid = RectilinearGrid(architecture, FT; size = (1, 1, 3), x = (0, 1), y = (0, 1), z = [-7, -3, -1, 0])
+        Δz = [4, 2, 1]
+
+        attenuation = TabulatedChlorophyllAttenuation(FT)
+        light_attenuation = MultiBandPhotosyntheticallyActiveRadiation(grid, PAR⁰; attenuation)
+
+        biogeochemistry = NPZD(grid; light_attenuation)
+
+        model = NonhydrostaticModel(grid; biogeochemistry, buoyancy = nothing, tracers = nothing)
+
+        Rᶜₚ = biogeochemistry.underlying_biogeochemistry.plankton.chlorophyll_ratio
+
+        set!(model, P = (x, y, z) -> Chlᵢ(x, y, z) / Rᶜₚ)
+
+        time_step!(model, 1)
+
+        auxiliary_fields = biogeochemical_auxiliary_fields(light_attenuation)
+
+        # the light at each cell centre has crossed every cell above and half of its own
+        expected_PAR = [PAR⁰ / 3 * exp(-(sum(K[m][band] * Δz[m] for m in k+1:3; init = 0) + K[k][band] * Δz[k] / 2))
+                        for k in 1:3, band in 1:3]
+
+        for (band, name) in enumerate((:PAR₁, :PAR₂, :PAR₃))
+            @test eltype(auxiliary_fields[name]) == FT
+            @test on_architecture(CPU(), interior(auxiliary_fields[name]))[1, 1, :] ≈ expected_PAR[:, band]
         end
     end
 end
