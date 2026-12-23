@@ -17,7 +17,7 @@ julia --project run_regression.jl --model=pisces --case=BATS
 ```
 
 `--model` is `marbl` (the default) or `pisces`. Without `--case` every case of the model runs, and without
-`--check` MARBL runs `carbonate_chemistry` and `light`, and PISCES `calcite_dissolution`, `light`, `environment`, `phytoplankton_growth`, `phytoplankton_losses`, `zooplankton`, `particle_transfers`, `particle_lability`, `nitrogen_redox`, `bacterial_remineralisation`, `fixed_organic_matter` and `iron_chemistry`. The script prints a
+`--check` MARBL runs `carbonate_chemistry` and `light`, and PISCES `calcite_dissolution`, `light`, `environment`, `phytoplankton_growth`, `phytoplankton_losses`, `zooplankton`, `particle_transfers`, `particle_lability`, `nitrogen_redox`, `bacterial_remineralisation`, `fixed_organic_matter`, `iron_chemistry` and `silica_dissolution`. The script prints a
 markdown table of the largest absolute and relative difference for each case and quantity, writes it to `--output`
 (`<model>_regression.md` by default), and exits non-zero if any relative difference exceeds its tolerance.
 
@@ -142,7 +142,8 @@ K₁ and K₂ account for up to 1.7e-3 of the pH, K_B for 6e-4 and K_W for 2e-4.
   and the calcium carbonate with the dissolved inorganic carbon and alkalinity it takes and gives. The phytoplankton
   growth and shear come from the same fields as in `phytoplankton_growth`. In the phytoplankton and zooplankton
   checks the detritus carries the particulate iron of `POC` and `GOC` (`sPFe`, `bPFe`) and the biogenic silica of `GOC`
-  (`PSi`), set to NEMO's `SFe`, `BFe` and `GSi`, which the zooplankton read.
+  (`PSi`), set to NEMO's `SFe`, `BFe` and `GSi`, which the zooplankton read; the biogenic silica dissolves as in
+  `silica_dissolution`.
 - `zooplankton`: the microzooplankton `microzoo` and mesozooplankton `mesozoo` of the same `PISCESPlankton`, with the
   parameters of the case's namelist, against every process term of `p4zmicro.F90` and `p4zmeso.F90`
   (`T_micro_*` and `T_meso_*`: the grazing of each prey and its chlorophyll, iron and silicon, the flux feeding and
@@ -213,7 +214,8 @@ K₁ and K₂ account for up to 1.7e-3 of the pH, K_B for 6e-4 and K_W for 2e-4.
   tolerance is that of `nitrogen_redox`, whose fixation differs by up to 1.6e-10 where the light is almost zero.
 - `iron_chemistry`: a `SpeciatedIron` with the parameters of the case's namelist (`ligand`, `xlam1`,
   `xlamdust`, `scaveff`, `kfep`), with `particle_transfers`'s `DissolvedParticulate` whose `POC` and `GOC` carry the
-  iron `sPFe` and `bPFe`, and scavenging by `POC`, `GOC`, calcite and biogenic silica, against NEMO's iron chemistry
+  iron `sPFe` and `bPFe` and whose `GOC` carries the biogenic silica `PSi`, and scavenging by `POC`, `GOC`, calcite and
+  `PSi`, against NEMO's iron chemistry
   (`p4zfechem.F90`): the free and bound iron `F_fechem_zFe3` and `F_fechem_zFeL1`, the complexed fraction `M_plig`, the
   colloidal iron `F_fechem_zfecoll`, the solubility `F_fechem_fe3sol` and every process term
   `T_fechem_<term>__<tracer>`; the tendencies of `Fe`, `sPFe` and `bPFe` against NEMO's `Fer`, `SFe` and `BFe` of `Jbio_`
@@ -228,7 +230,7 @@ K₁ and K₂ account for up to 1.7e-3 of the pH, K_B for 6e-4 and K_W for 2e-4.
   fixed nitrogen of each particulate class and of the dissolved iron against `T_rem_zbactfer` and `T_sed_zfact` (the
   latter held to `nitrogen_redox`'s 1e-9). The release of the particulate iron at the rates of `particle_lability`'s
   `ReactivityContinuum` is compared with `T_poc_zofer__Fer` and `T_poc_zofer2__Fer`. Prescribed: NEMO's light, the pH
-  `-log10(hi_in)`, `consfe3_in`, the remineralisation rates, `CaCO3` and `GSi`, the dust concentration
+  `-log10(hi_in)`, `consfe3_in`, the remineralisation rates, `CaCO3`, the dust concentration
   (recovered from `T_bc_zdustdep__Fer` of the second level, `p4zbc.F90:98-105`). The iron chemistry is given NEMO's own temperature and salinity,
   `M_tempis` and `M_salinprac`, as the model's `T` and `S`: `SpeciatedIron` uses the model's `T` and `S`
   directly, where NEMO converts its conservative temperature to an in-situ temperature as if it were potential temperature
@@ -241,3 +243,16 @@ K₁ and K₂ account for up to 1.7e-3 of the pH, K_B for 6e-4 and K_W for 2e-4.
   dark cells which keep a `consfe3` of earlier steps in all but `DYFAMED`; the least oxygen factor of the scavenging
   (10⁻³) and the least particle concentration are not reached. The relative difference is only measured where NEMO's
   value exceeds 1e-9 of its largest magnitude in the column, and elsewhere the absolute difference is held to that.
+- `silica_dissolution`: `phytoplankton_growth`'s model, whose detritus's `GOC` carries the biogenic silica `PSi` and
+  whose `SilicaDissolution` has the case's `xsiremlab`, `xsirem` and `xsilab`, the plankton's mixed layer and euphotic depth,
+  NEMO's silicate at saturation `M_sio3eq` (NEMO computes it from its in-situ temperature where the dissolution reads its
+  model temperature, `p4zche.F90:416`, `p4zrem.F90:207-209`) and its `rtrn` as the least undersaturation and the
+  regularisation of the saturation, against `p4zrem.F90:201-230`: the dissolution of the biogenic silica into silicate
+  (`T_rem_zosil__GSi`, `T_rem_zosil__Si`); the ratio of labile to refractory silica at the bottom of each cell
+  (`F_rem_zfacsib`), from the labile fraction the dissolution rate is of; and the tendencies of `Si` and `PSi` against
+  NEMO's `Jbio_Si` and `Jbio_GSi`, which also hold the plankton's uptake, losses and grazing, held to 1e-11 as those
+  checks. No cell of the cases is supersaturated in silicate (where the least undersaturation would bind), and NEMO's
+  T points and the cell centres are on the same side of the deepest of the mixed layer and euphotic depths in every
+  cell; `DYFAMED`'s mixed layer reaches the floor, so its labile fraction is that of the surface everywhere. The relative
+  difference is only measured where NEMO's value exceeds 1e-9 of its largest magnitude in the column, and elsewhere the
+  absolute difference is held to that.

@@ -39,7 +39,7 @@ function pisces_iron_provider_model(arch, case, column)
 
     nitrogen = NitrateAmmonia(; nitrogen_fixation = pisces_nitrogen_fixation(case, column))
 
-    function detritus(grid)
+    function detritus(grid, plankton)
         iron_uptake = ImplicitBacterialIronUptake(grid; iron_carbon_ratio = parameter("feratb"), iron_half_saturation = 1e6 * parameter("xkferb"))
 
         return DissolvedParticulate(grid, :DOC, (:POC, :GOC);
@@ -84,7 +84,8 @@ end
 @inline free_iron_uptake_rate(i, j, k, grid, previous, bgc, fields) =
     specific_free_iron_uptake(i, j, k, grid, bgc.plankton, bgc, fields, fields, @inbounds previous[i, j, k])
 
-const pisces_iron_tracers = (Fe = "Fer", sPFe = "SFe", bPFe = "BFe", DOC = "DOC", POC = "POC", GOC = "GOC", NO₃ = "NO3", NH₄ = "NH4", O₂ = "O2")
+const pisces_iron_tracers = (Fe = "Fer", sPFe = "SFe", bPFe = "BFe", DOC = "DOC", POC = "POC", GOC = "GOC", NO₃ = "NO3", NH₄ = "NH4", O₂ = "O2",
+                             PSi = "GSi")
 
 """
     pisces_dust_concentration(case)
@@ -116,7 +117,7 @@ function pisces_iron_model(grid, case, column, auxiliary_fields)
     scavenging = ConcentrationScavenging(; particle_rate = parameter("xlam1") / day,
                                            dust_rate = parameter("xlamdust") / day,
                                            dust = pisces_dust_concentration(case)[column],
-                                           particles = (:POC, :GOC, :CaCO₃, :GSi),
+                                           particles = (:POC, :GOC, :CaCO₃, :PSi),
                                            retained_fraction = 1e-6 * parameter("scaveff"))
 
     precipitation = IronPrecipitation(; pH = auxiliary_fields.pH, rate = parameter("kfep") / day)
@@ -136,7 +137,8 @@ function pisces_iron_model(grid, case, column, auxiliary_fields)
                                     dissolved_fraction_of_remineralisation = (1, 1),
                                     sinking_speeds = (parameter("wsbio") / day, large_particle_sinking_speed),
                                     class_transfers = ClassTransfers(terms...; shear = environment.mixed_layer),
-                                    particulate_iron = (POC = :sPFe, GOC = :bPFe))
+                                    particulate_iron = (POC = :sPFe, GOC = :bPFe),
+                                    biogenic_silica = (GOC = :PSi,))
 
     biogeochemistry = NutrientsPlanktonDetritus(grid; plankton = Abiotic(),
                                                       nutrients = Nutrients(; nitrogen = NitrateAmmonia(), iron),
@@ -184,7 +186,7 @@ the rates of `particle_lability`'s `ReactivityContinuum` is compared with `T_poc
 
 NEMO's temperature and salinity in its chemistry (`M_tempis`, `M_salinprac`), its light ([`pisces_light`](@ref)), its
 pH from the previous step `-log10(hi_in)`, its uptake rate of free iron of the previous step `consfe3_in`, its
-remineralisation rates times `M_tgfunc`, its calcite and biogenic silica and its dust concentration are prescribed,
+remineralisation rates times `M_tgfunc`, its calcite, its biogenic silica (carried by the `GOC`) and its dust concentration are prescribed,
 and the shear and the mixed layer and euphotic depths which set the sinking speed are those of
 [`pisces_environment`](@ref). NEMO's aggregation iron flux is `zagg × SFe / (POC + rtrn)`
 (`p4zagg.F90:89`), so its share in NEMO's particulate iron tendencies is divided by `POC / (POC + rtrn)` before
@@ -304,7 +306,6 @@ function iron_chemistry_regression(arch, case; tolerance = 1e-12, depth_scaling_
                             shrinking_rate = centre(solgoc .* rate("remintgoc_used")),
                             pH = centre(-log10.(pisces_variable(case, "hi_in"))),
                             CaCO₃ = centre(pisces_tracer(case, "CaCO3")),
-                            GSi = centre(pisces_tracer(case, "GSi")),
                             plankton_Fe = bottom_up_field(plankton_iron.Fe .- detritus_iron.sPFe .- detritus_iron.bPFe),
                             plankton_sPFe = bottom_up_field(plankton_iron.sPFe),
                             plankton_bPFe = bottom_up_field(plankton_iron.bPFe),
