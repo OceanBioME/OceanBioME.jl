@@ -73,9 +73,10 @@ end
     return :(@inbounds +($(map(n -> :(fields[$(QuoteNode(content_tracer(BS, n)))][i, j, k]), eachindex(BS.parameters))...)))
 end
 
-# the biogenic silica the plankton make
+# the biogenic silica the plankton make, less that which dissolves
 @inline biogenic_silica_tendency(i, j, k, grid, detritus::DissolvedParticulate, bgc, fields, auxiliary_fields) =
-    solid_silicon_waste(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields)
+    solid_silicon_waste(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields) -
+    silica_dissolution(i, j, k, grid, detritus, bgc, fields, auxiliary_fields)
 
 # the iron of the particles remineralised at the rates of their classes (mmol Fe m⁻³ s⁻¹)
 @inline @generated function particulate_iron_remineralisation(i, j, k, grid, detritus::DissolvedParticulate, bgc, fields, auxiliary_fields)

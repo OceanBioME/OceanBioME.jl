@@ -174,3 +174,4 @@ With a [`SpeciatedIron`](@ref) as the nutrients' iron, each class's iron also ga
 it gives the class, and the iron the detritus takes from the dissolved iron for it: that of the bacteria of an
 [`ImplicitBacterialIronUptake`](@ref) and, with a `fixed_iron_ratio`, of the organic matter of fixed nitrogen.
 The plankton's grazing on a class takes its iron with it (their `particulate_iron_grazing` of the class).
+With a `silica_dissolution`, a [`SilicaDissolution`](@ref), the biogenic silica dissolves into the nutrients' silicate.
