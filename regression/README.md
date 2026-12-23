@@ -17,7 +17,7 @@ julia --project run_regression.jl --model=pisces --case=BATS
 ```
 
 `--model` is `marbl` (the default) or `pisces`. Without `--case` every case of the model runs, and without
-`--check` MARBL runs `carbonate_chemistry` and `light`, and PISCES `calcite_dissolution`, `light`, `environment`, `phytoplankton_growth`, `phytoplankton_losses`, `zooplankton`, `particle_transfers`, `particle_lability`, `nitrogen_redox`, `bacterial_remineralisation`, `fixed_organic_matter`, `iron_chemistry` and `silica_dissolution`. The script prints a
+`--check` MARBL runs `carbonate_chemistry` and `light`, and PISCES `calcite_dissolution`, `light`, `environment`, `phytoplankton_growth`, `phytoplankton_losses`, `zooplankton`, `particle_transfers`, `particle_lability`, `nitrogen_redox`, `bacterial_remineralisation`, `fixed_organic_matter`, `iron_chemistry`, `silica_dissolution` and `external_inputs`. The script prints a
 markdown table of the largest absolute and relative difference for each case and quantity, writes it to `--output`
 (`<model>_regression.md` by default), and exits non-zero if any relative difference exceeds its tolerance.
 
@@ -256,3 +256,15 @@ K₁ and K₂ account for up to 1.7e-3 of the pH, K_B for 6e-4 and K_W for 2e-4.
   cell; `DYFAMED`'s mixed layer reaches the floor, so its labile fraction is that of the surface everywhere. The relative
   difference is only measured where NEMO's value exceeds 1e-9 of its largest magnitude in the column, and elsewhere the
   absolute difference is held to that.
+- `external_inputs`: OceanBioME's forcing functions for NEMO's external inputs below the surface: `DustDissolution` of
+  iron, phosphate (whose phosphorus NEMO adds to its carbon unit phosphate) and silicate below the surface level
+  (`p4zbc.F90:85-131`), evaluated at NEMO's T point depths `gdept`, with the dust deposition found from NEMO's release of
+  iron in its second level, against `T_bc_zdustdep__Fer`, `__PO4` and `__Si`; `InorganicParticulateIronSource` with NEMO's
+  `etot_ndcy` and `fr_i` (`p4zsed.F90:239-240`) against `T_sed_zsoufer__Fer`; and `DissolvedOrganicPhosphateRelease` with NEMO's
+  `concdnh4` (`p4zsed.F90:264-265`) against `T_sed_concdnh4__PO4`. The relative difference is only measured where NEMO's
+  value exceeds 1e-9 of its largest magnitude in the column, and elsewhere the absolute difference is held to that; the
+  light limitation `1 - exp(-PAR / diazolight)` loses precision where the light is nearly zero (1.6e-10 at `BATS`). The
+  surface inputs (dust, nitrogen deposition and rivers) are flux boundary conditions, with the alkalinity falling by one
+  per nitrate added as NEMO's does (`p4zbc.F90:151,163`), and the iron from the sediments a prescribed field, which
+  OceanBioME adds as they are, so they are not compared; the hydrothermal and sea ice iron and the ammonium deposition are
+  not in the cases.
