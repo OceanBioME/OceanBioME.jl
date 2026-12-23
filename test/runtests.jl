@@ -23,6 +23,7 @@ include("test_gasexchange_carbon_chem.jl")
 include("test_sediments.jl")
 include("test_MARBL_regression.jl")
 include("test_burial_sediment.jl")
+include("test_metamodel_burial_sediment.jl")
 include("test_external_inputs.jl")
 
 if architecture == CPU()

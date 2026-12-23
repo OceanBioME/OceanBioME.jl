@@ -11,7 +11,7 @@ export Abiotic, ImplicitProductivity, IronQuota, GrowthDependentRainRatio, Phyto
 export Detritus, DissolvedParticulate, InstantRemineralisationDetritus, CarbonNitrogenDissolvedParticulate, MultiElementRefractoryDissolvedParticulate
 export ClassTransfers, AggregationTerm, Fragmentation, ReactivityContinuum, ImplicitBacterialRemineralisation, ImplicitBacterialIronUptake, SilicaDissolution
 export Oxygen
-export BurialSediment, TEOS10Conversion, burial_diagnostics
+export BurialSediment, MetamodelBurialSediment, TEOS10Conversion, burial_diagnostics
 
 using Adapt
 using Oceananigans.Grids: AbstractGrid
@@ -62,5 +62,6 @@ include("constructor.jl")
 include("utils.jl")
 include("teos10_conversions.jl")
 include("burial_sediment.jl")
+include("metamodel_burial_sediment.jl")
 
 end # module
