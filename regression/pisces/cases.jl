@@ -1,14 +1,41 @@
 using NCDatasets: NCDataset
+using DataDeps
 
-pisces_file(case, name = "pisces_$case.nc") = joinpath(ENV["PISCES_REGRESSION_DIRECTORY"], name)
+# SHA256 of the dump and PISCES namelist of each case in https://doi.org/10.5281/zenodo.25501086
+const PISCES_REGRESSION_FILES = [
+    "pisces_BATS.nc" => "512bec2263f65cccfb66e87b444c443ecdbf3c7d9346f67ec01d3489fe85f8cd",
+    "BATS.output.namelist.pis" => "01fc950350365e72afc2cabc9dc11a228feef0b6d210ff42c65128af7a1a0eb9",
+    "pisces_BATS_PO4x0.03.nc" => "a8aadf56cfd5596514c2bed7c7c585b7ac4c343e184e7c38b5a0bde2363e24f0",
+    "BATS_PO4x0.03.output.namelist.pis" => "01fc950350365e72afc2cabc9dc11a228feef0b6d210ff42c65128af7a1a0eb9",
+    "pisces_DYFAMED.nc" => "2065534d7924cd91da63b411b0e1cf5ba61e9dcf509d4641770aeebf0967df03",
+    "DYFAMED.output.namelist.pis" => "753c43507f2934659b6610aaa1cd32ba148feac32f7859936375512677c4b878",
+    "pisces_HOT.nc" => "d7c746924fe3203ecdb174b481402727d1874609a691069e96a47db53e013678",
+    "HOT.output.namelist.pis" => "38cb1addd1dbac9224ecb945c1e61f87962045bd82693a5af0f561e632f3f68c",
+    "pisces_HOT_O2x0.02_200-1200m_NO3x0_450-850m.nc" => "ee3bcb80ddf8ce39558ba7a83d1c828dd6b36b12913c7ba56aba421cd42ae8c8",
+    "HOT_O2x0.02_200-1200m_NO3x0_450-850m.output.namelist.pis" => "38cb1addd1dbac9224ecb945c1e61f87962045bd82693a5af0f561e632f3f68c",
+    "pisces_KERFIX.nc" => "9e5e864ad7eb374842013e9d0d6b12de905c88c462a2e4ea14f065a9fa87db98",
+    "KERFIX.output.namelist.pis" => "ea1a97e4a9dee98320805c96fb0fafc59714a9c2b5f68cb78729a3b7cccbcc74",
+    "pisces_KERFIX_Fex3.nc" => "13fe0edc37cc0b6d0c8678855149f4afd4896810c61fd05db8f4fcfaae3c6e57",
+    "KERFIX_Fex3.output.namelist.pis" => "ea1a97e4a9dee98320805c96fb0fafc59714a9c2b5f68cb78729a3b7cccbcc74",
+    "pisces_NABE.nc" => "7dd798062ccee1b6073966e6ce1ed6fb2b72a2d84510ffe1e2dd5ecc4d12d1d5",
+    "NABE.output.namelist.pis" => "2df728495d97e2d965968d0436256fd0cd57ec1a38100f0d415b0992f891ac35",
+]
+
+haskey(DataDeps.registry, "pisces_regression") ||
+    register(DataDep("pisces_regression",
+                     "NEMO 4.2.3 PISCES single-step reference output (https://doi.org/10.5281/zenodo.25501086) for the regression against Fortran",
+                     ["https://zenodo.org/api/records/25501086/files/$file/content" for file in first.(PISCES_REGRESSION_FILES)],
+                     last.(PISCES_REGRESSION_FILES)))
+
+pisces_file(case, name = "pisces_$case.nc") = joinpath(datadep"pisces_regression", name)
 
 """
     pisces_cases()
 
-The cases in `PISCES_REGRESSION_DIRECTORY`: each is dumped as `pisces_<case>.nc` by a NEMO patched to write one
-evaluation of `p4z_sms`, with the namelists it ran with.
+The cases of the reference: each is dumped as `pisces_<case>.nc` by a NEMO patched to write one evaluation of
+`p4z_sms`, with the PISCES namelist it ran with.
 """
-pisces_cases() = [match(r"^pisces_(.+)\.nc$", file)[1] for file in readdir(ENV["PISCES_REGRESSION_DIRECTORY"]) if occursin(r"^pisces_.+\.nc$", file)]
+pisces_cases() = [match(r"^pisces_(.+)\.nc$", file)[1] for file in first.(PISCES_REGRESSION_FILES) if endswith(file, ".nc")]
 
 """
     pisces_variable(case, name)

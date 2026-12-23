@@ -13,7 +13,7 @@ julia --project -e 'using Pkg; Pkg.instantiate()'
 julia --project run_regression.jl
 julia --project run_regression.jl --case=general5 --check=carbonate_chemistry --output=results.md
 julia --project run_regression.jl --check=tendencies
-PISCES_REGRESSION_DIRECTORY=/path/to/dumps julia --project run_regression.jl --model=pisces --case=BATS
+julia --project run_regression.jl --model=pisces --case=BATS
 ```
 
 `--model` is `marbl` (the default) or `pisces`. Without `--case` every case of the model runs, and without
@@ -66,14 +66,16 @@ No column of the cases reaches the calcification of a bloom (`spC` above 2.5 mmo
 
 Output of NEMO 4.2.3's standard PISCES (`P4Z`, without the ligand tracer or the sediment model) in single water
 columns: the stations `BATS`, `HOT`, `KERFIX`, `NABE` and `DYFAMED` of the PISCES 1D demonstrator in the second model
-year, and any other case in the same form. NEMO is patched to write, at one time step, `pisces_<case>.nc` holding the
+year, and three made from them to reach rarely used branches: `HOT_O2x0.02_200-1200m_NO3x0_450-850m` (oxygen × 0.02
+between 200 and 1200 m and no nitrate between 450 and 850 m), `BATS_PO4x0.03` (phosphate × 0.03) and `KERFIX_Fex3`
+(iron × 3). NEMO is patched to write, at one time step, `pisces_<case>.nc` holding the
 state `p4z_sms` was called with (`<tracer>`), the state after sinking that its tendencies are evaluated from
 (`<tracer>_postsink`), the total tendency (`J_<tracer>`), that of each stage (`Jtrcbc_`, `Jbc_`, `Jbio_`, `Jlys_`,
 `Jsed_`, `Jflx_`) and of each process term (`T_<routine>_<term>__<tracer>`) before the scaling of negative
 concentrations, the fields carried between time steps, intermediate rates and factors, and the physical forcing; the
-README that comes with the files describes every variable. The cases are the `pisces_<case>.nc` files in the
-directory `PISCES_REGRESSION_DIRECTORY`, which also holds the namelists NEMO wrote for each
-(`<case>.output.namelist.pis`).
+README that comes with the files describes every variable. Each case's dump and the PISCES namelist NEMO wrote for
+it (`<case>.output.namelist.pis`) are published, with the patch and scripts that made them, at
+[10.5281/zenodo.25501086](https://doi.org/10.5281/zenodo.25501086) and are downloaded with DataDeps on first use.
 
 `pisces/cases.jl` builds a column's grid from NEMO's level depths `gdepw` down to the bottom of the deepest wet level
 `mbkt`, and converts NEMO's tracers (mol/L, of carbon for `PO4`, `NO3` and `NH4`, g Chl/L for chlorophyll) to

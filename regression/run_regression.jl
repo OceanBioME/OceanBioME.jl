@@ -28,7 +28,7 @@ settings = ArgParseSettings(description = "Compare OceanBioME against MARBL Fort
         help = "marbl or pisces"
         default = "marbl"
     "--case"
-        help = "Comma separated cases, MARBL: cesm2.1, cesm2.1+cocco, general2, general5; PISCES: those in PISCES_REGRESSION_DIRECTORY (default: all of the model's)"
+        help = "Comma separated cases, MARBL: cesm2.1, cesm2.1+cocco, general2, general5; PISCES: BATS, HOT, KERFIX, NABE, DYFAMED, HOT_O2x0.02_200-1200m_NO3x0_450-850m, BATS_PO4x0.03, KERFIX_Fex3 (default: all of the model's)"
     "--check"
         help = "Comma separated checks, MARBL: carbonate_chemistry, light, tendencies (default: carbonate_chemistry, light); PISCES: calcite_dissolution (default)"
     "--output"
