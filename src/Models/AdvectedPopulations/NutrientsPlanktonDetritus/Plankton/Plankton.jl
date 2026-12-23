@@ -103,6 +103,7 @@ chlorophyll(bgc::NutrientsPlanktonDetritus, model) =
     chlorophyll(bgc.plankton, model)
 
 include("primitives.jl")
+include("members.jl")
 include("abiotic.jl")
 include("implicit.jl")
 include("phyto_zoo.jl")
