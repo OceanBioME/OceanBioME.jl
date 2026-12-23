@@ -102,6 +102,7 @@ component_pages = [
     "Carbon chemistry" => "model_components/carbon-chemistry.md",
     "Sediment models" => sediments_pages,
     "Light attenuation models" => "model_components/light.md",
+    "External inputs" => "model_components/external_inputs.md",
     "Individuals" => individuals_pages,
     "Utilities" => "model_components/utils.md"
 ]
