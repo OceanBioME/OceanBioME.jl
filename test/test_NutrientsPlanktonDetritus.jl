@@ -2153,6 +2153,26 @@ end
         @test first(on_architecture(CPU(), interior(model.timestepper.Gⁿ.CaCO₃))) ≈ -k * 0.3^m * 3.0
     end
 
+    @testset "dissolution with a near-saturation regime" begin
+        k, m, Ω₀, n = 3e-5, 4.7, 0.8, 0.11
+        Ω = CenterField(grid)
+
+        model = explicit_calcium_carbonate_model(grid; prescribed_saturation = Ω,
+            calcium_carbonate_dissolution_rate = k, calcium_carbonate_dissolution_exponent = m,
+            calcium_carbonate_dissolution_threshold = Ω₀, calcium_carbonate_near_saturation_dissolution_exponent = n)
+
+        function dissolution(Ωval)
+            set!(Ω, Ωval)
+            set!(model, DIC = 2000, Alk = 2300, CaCO₃ = 3.0)
+            return -first(on_architecture(CPU(), interior(model.timestepper.Gⁿ.CaCO₃)))
+        end
+
+        @test dissolution(0.5) ≈ k * 0.5^m * 3.0
+        @test dissolution(0.9) ≈ k * (1 - Ω₀)^(m - n) * 0.1^n * 3.0
+        @test dissolution(1.2) == 0
+        @test dissolution(prevfloat(Ω₀)) ≈ dissolution(Ω₀)
+    end
+
     @testset "Ω matches a direct carbon-chemistry call" begin
         model = explicit_calcium_carbonate_model(grid; T = 12.0, S = 34.0)
         set!(model, DIC = 2100, Alk = 2350, CaCO₃ = 4.0)
