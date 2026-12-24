@@ -52,7 +52,6 @@ The class which carries the biogenic silica must sink explicitly, and the model 
   from the cell centres.
 - The sinking speed through a cell is that at its bottom face; with a closed bottom the bottom cell's labile fraction
   is zero.
-- The burial of biogenic silica at the sea floor is not included.
 
 `regression/pisces/silica_dissolution.jl` compares the dissolution, the labile fraction and the tendencies of the
 silicate and biogenic silica with NEMO's in eight water columns.
