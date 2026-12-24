@@ -9,7 +9,7 @@ export Biogeochemistry
 
 
 export NutrientsPlanktonDetritus
-export NPZD, LOBSTER, ImplicitBiology, MITgcmDIC, MARBL, PISCES, DepthDependantSinkingSpeed, PrescribedLatitude, ModelLatitude, PISCESModel
+export NPZD, LOBSTER, ImplicitBiology, MITgcmDIC, MARBL, PISCES
 
 export Nutrients, NitrateAmmonia, HyperbolicLightInhibition, ImplicitNitrogenFixation, SimpleIron, ParticleScavenging, PrognosticLigand,
        SpeciatedIron, OneLigandEquilibrium, ConcentrationScavenging, ColloidalCoagulation, IronPrecipitation
@@ -17,13 +17,12 @@ export IronDustDeposition, IronDustDepositionForcing, DustDissolution, Inorganic
 export CarbonateSystem, ExplicitCalciumCarbonate, ImplicitCalciumCarbonate
 export Abiotic, ImplicitProductivity, IronQuota, GrowthDependentRainRatio, PhytoZoo, ManyPhytoZoo, Autotroph, Heterotroph, Grazing, PISCESPlankton, MixedQuotaAutotroph, FoodQualityHeterotroph
 export Detritus, DissolvedParticulate, InstantRemineralisationDetritus, CarbonNitrogenDissolvedParticulate, MultiElementRefractoryDissolvedParticulate
-export ClassTransfers, AggregationTerm, Fragmentation, ReactivityContinuum, ImplicitBacterialRemineralisation, ImplicitBacterialIronUptake, SilicaDissolution
+export ClassTransfers, AggregationTerm, Fragmentation, ReactivityContinuum, ImplicitBacterialRemineralisation, ImplicitBacterialIronUptake, SilicaDissolution, DepthDependantSinkingSpeed
 export Oxygen
 
 export SugarKelp, SugarKelpParticles, GiantKelp
 
 export InstantRemineralisationSediment, SimpleMultiGSediment, BurialSediment, MetamodelBurialSediment, TEOS10Conversion, burial_diagnostics
-export DepthDependantSinkingSpeed, PrescribedLatitude, ModelLatitude, PISCESModel
 
 # Macroalgae models
 export BiogeochemicalParticles, SugarKelp, SugarKelpParticles

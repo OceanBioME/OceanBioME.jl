@@ -17,7 +17,7 @@ julia --project run_regression.jl --model=pisces --case=BATS
 ```
 
 `--model` is `marbl` (the default) or `pisces`. Without `--case` every case of the model runs, and without
-`--check` MARBL runs `carbonate_chemistry` and `light`, and PISCES `calcite_dissolution`, `light`, `environment`, `phytoplankton_growth`, `phytoplankton_losses`, `zooplankton`, `particle_transfers`, `particle_lability`, `nitrogen_redox`, `bacterial_remineralisation`, `fixed_organic_matter`, `iron_chemistry`, `silica_dissolution`, `external_inputs` and `bottom_boundary`. The script prints a
+`--check` MARBL runs `carbonate_chemistry` and `light`, and PISCES `calcite_dissolution`, `light`, `environment`, `phytoplankton_growth`, `phytoplankton_losses`, `zooplankton`, `particle_transfers`, `particle_lability`, `nitrogen_redox`, `bacterial_remineralisation`, `fixed_organic_matter`, `iron_chemistry`, `silica_dissolution`, `external_inputs`, `bottom_boundary` and `preset_tendencies`. The script prints a
 markdown table of the largest absolute and relative difference for each case and quantity, writes it to `--output`
 (`<model>_regression.md` by default), and exits non-zero if any relative difference exceeds its tolerance.
 
@@ -269,10 +269,9 @@ K₁ and K₂ account for up to 1.7e-3 of the pH, K_B for 6e-4 and K_W for 2e-4.
   OceanBioME adds as they are, so they are not compared; the hydrothermal and sea ice iron and the ammonium deposition are
   not in the cases.
 - `bottom_boundary`: a `MetamodelBurialSediment` with NEMO's burial, sedimentary denitrification and returns to the floor cell
-  (`p4zsed.F90:94-216`), in the model of the `phytoplankton_growth` check (whose plankton give the stoichiometry of the
-  returns) with the detritus classes `DOC`, `POC` and `GOC`, carrying NEMO's particulate iron (`sPFe`, `bPFe`) and
-  biogenic silica (`PSi`), and an `ExplicitCalciumCarbonate` sinking at NEMO's `wsbio3` and `wsbio4` of each level, the
-  oxygen of the `nitrogen_redox` check and first order upwind advection, against NEMO's process terms: the floor fluxes
+  (`p4zsed.F90:94-216`), with the case's parameters, as the sea floor of the `PISCES` preset model of the
+  `preset_tendencies` check (whose particles sink at NEMO's speeds, with first order upwind advection), against NEMO's
+  process terms: the floor fluxes
   of the particulate organic carbon, particulate iron, calcium carbonate and biogenic silica against NEMO's losses of
   them from the floor cell (`T_sed_zws3__POC`, `T_sed_zws4__GOC`, `T_sed_zws3__SFe`, `T_sed_zws4__BFe`,
   `T_sed_zcaloss__CaCO3`, `T_sed_zsiloss__GSi`, times the floor cell's thickness), the iron buried against the iron
@@ -282,3 +281,20 @@ K₁ and K₂ account for up to 1.7e-3 of the pH, K_B for 6e-4 and K_W for 2e-4.
   the floor are reached (undersaturation above 0.2 at `HOT`, below -0.1 at `DYFAMED` and `KERFIX`, between at `BATS` and
   `NABE`); the nitrate and oxygen limits of the sedimentary remineralisation, the bounds of the denitrification metamodel,
   floors shallower than 1000 m and NEMO's cap on the speed of the particles leaving the floor cell are not reached.
+- `preset_tendencies`: the `PISCES` preset in each column, with NEMO's state after sinking and given what one NEMO step
+  cannot supply: NEMO's light (as `pisces_light`), its mixed layer depth `hmld` (a turbocline, where the preset's default
+  is a buoyancy criterion), sea ice concentration `fr_i`, latitude and time, the dust deposition its iron scavenging
+  reads, its calcite saturation `F_lys_zomegaca` and the calcite sinking at `wsbio2`, its pH from the previous step
+  `hi_in` for the iron precipitation, its oxygen component with the case's time step as the timescale of the nitrate the
+  denitrification and anammox may use (as in `nitrogen_redox`; the preset's is NEMO's reference step), the state it
+  carried from earlier steps (`consfe3_in`, `sizen_in`, `sized_in`, `xksi_in`), and the two small sources of
+  `p4zsed.F90` (`InorganicParticulateIronSource`, `DissolvedOrganicPhosphateRelease`) as forcings. After its state update
+  these are also prescribed: the particles' remineralisation rates at the step (`remintpoc_used`, `remintgoc_used`,
+  which NEMO recomputes once a day), the bacterial carbon and iron uptake efficiency (`F_rem_zdepbac`, `F_rem_zdepeff`,
+  scaled by NEMO's T point depths below the mixed layer and euphotic depths), and what NEMO's chemistry computes with an
+  in-situ temperature where the model has NEMO's model temperature: the free iron and complexed fraction
+  (`F_fechem_zFe3`, `M_plig`) and the dissolution rate of the biogenic silica (`T_rem_zosil__Si / GSi`). The tendency of
+  every tracer, with the sediment's returns to the floor cell and, for the sinking tracers, without the sinking, is
+  compared with NEMO's `Jbio_ + Jlys_ + Jsed_` less, for the sinking tracers, their losses from the floor cell (which
+  OceanBioME leaves to the sinking). NEMO's external inputs of `trc_bc` and `p4z_bc` (`Jtrcbc_`, `Jbc_`) and its air-sea
+  fluxes (`Jflx_`) are boundary conditions and forcings the user attaches, and are not compared.

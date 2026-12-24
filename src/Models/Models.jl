@@ -4,7 +4,7 @@ export InstantRemineralisationSediment, SimpleMultiGSediment, BurialSediment, Me
 
 export NutrientsPlanktonDetritus
 
-export NPZD, LOBSTER, ImplicitBiology, MITgcmDIC, MARBL, PISCES, DepthDependantSinkingSpeed, PrescribedLatitude, ModelLatitude, PISCESModel
+export NPZD, LOBSTER, ImplicitBiology, MITgcmDIC, MARBL, PISCES
 
 export N, PO₄, Si, Fe
 export Nutrients, NitrateAmmonia, HyperbolicLightInhibition, ImplicitNitrogenFixation, SimpleIron, ParticleScavenging, PrognosticLigand,
@@ -12,7 +12,7 @@ export Nutrients, NitrateAmmonia, HyperbolicLightInhibition, ImplicitNitrogenFix
 export CarbonateSystem, ExplicitCalciumCarbonate, ImplicitCalciumCarbonate
 export Abiotic, ImplicitProductivity, IronQuota, GrowthDependentRainRatio, PhytoZoo, ManyPhytoZoo, Autotroph, Heterotroph, Grazing, PISCESPlankton, MixedQuotaAutotroph, FoodQualityHeterotroph
 export Detritus, DissolvedParticulate, InstantRemineralisationDetritus, CarbonNitrogenDissolvedParticulate, MultiElementRefractoryDissolvedParticulate
-export ClassTransfers, AggregationTerm, Fragmentation, ReactivityContinuum, ImplicitBacterialRemineralisation, ImplicitBacterialIronUptake, SilicaDissolution
+export ClassTransfers, AggregationTerm, Fragmentation, ReactivityContinuum, ImplicitBacterialRemineralisation, ImplicitBacterialIronUptake, SilicaDissolution, DepthDependantSinkingSpeed
 export Oxygen
 
 export SugarKelp, SugarKelpParticles, GiantKelp
@@ -38,13 +38,11 @@ include("AdvectedPopulations/NutrientsPlanktonDetritus/NutrientsPlanktonDetritus
 include("Individuals/SugarKelp/SugarKelp.jl")
 include("Individuals/DissolvingParticles/DissolvingParticles.jl")
 include("GasExchange/GasExchange.jl")
-include("AdvectedPopulations/PISCES/PISCES.jl")
 
 using .SedimentModels
 using .NutrientsPlanktonDetritusModels
 using .SugarKelpModel
 using .DissolvingParticlesModel
-using .PISCESModel
 using .CarbonChemistryModel
 using .GasExchangeModel
 

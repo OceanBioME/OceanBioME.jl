@@ -49,7 +49,7 @@ doctest(OceanBioME)
 | Changed area | Test files |
 |---|---|
 | `src/Models/AdvectedPopulations/NutrientsPlanktonDetritus/` | `test_NutrientsPlanktonDetritus.jl`, `test_external_plankton_interface.jl`, `test_construction_in_functions.jl` |
-| `src/Models/AdvectedPopulations/PISCES/` | `test_PISCES.jl` |
+| `src/Models/AdvectedPopulations/NutrientsPlanktonDetritus/pisces.jl` | `test_PISCES.jl` |
 | `src/Light/` | `test_light.jl` |
 | `src/Models/CarbonChemistry/`, `src/Models/GasExchange/` | `test_gasexchange_carbon_chem.jl` |
 | `src/Sediments/`, `src/Models/Sediments/` | `test_sediments.jl` |
