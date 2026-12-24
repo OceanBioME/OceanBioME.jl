@@ -1,7 +1,8 @@
 module DetritusModels
 
 export Detritus, DissolvedParticulate, InstantRemineralisationDetritus, CarbonNitrogenDissolvedParticulate, MultiElementRefractoryDissolvedParticulate
-export ClassTransfers, AggregationTerm, Fragmentation, ReactivityContinuum, ImplicitBacterialRemineralisation, ImplicitBacterialIronUptake
+export ClassTransfers, AggregationTerm, Fragmentation, ReactivityContinuum, ImplicitBacterialRemineralisation, ImplicitBacterialIronUptake,
+       SilicaDissolution
 
 using Adapt
 using Oceananigans.Grids: AbstractGrid
@@ -80,6 +81,7 @@ include("single_element.jl")
 include("particle_contents.jl")
 include("reactivity_continuum.jl")
 include("implicit_bacterial_remineralisation.jl")
+include("silica_dissolution.jl")
 include("carbon_nitrogen.jl")
 include("multi_element.jl")
 
@@ -92,13 +94,14 @@ function update_biogeochemical_state!(model, detritus::AbstractSinkingDetritus, 
     return update_sinking!(model, detritus.sinking, detritus, npd)
 end
 
-# the particulate rates may read the sinking speeds
+# the particulate rates and the silica dissolution may read the sinking speeds
 function update_biogeochemical_state!(model, detritus::DissolvedParticulate, npd::NutrientsPlanktonDetritus)
     update_column_properties!(model, detritus)
 
     compute_remineralisation_rates!(model, detritus.dissolved_remineralisation_rate, detritus, npd)
     update_sinking!(model, detritus.sinking, detritus, npd)
     compute_remineralisation_rates!(model, detritus.particulate_remineralisation_rate, detritus, npd)
+    compute_silica_dissolution!(model, detritus.silica_dissolution, detritus, npd)
 
     return nothing
 end
@@ -110,7 +113,7 @@ OceanBioME.update_column_properties!(model, r::ImplicitBacterialRemineralisation
 
 OceanBioME.update_column_properties!(model, detritus::DissolvedParticulate) =
     update_column_properties!(model, (detritus.dissolved_remineralisation_rate, detritus.particulate_remineralisation_rate,
-                                      detritus.class_transfers, detritus.sinking))
+                                      detritus.class_transfers, detritus.sinking, detritus.silica_dissolution))
 
 implicit_floor_fluxes(detritus::AbstractSinkingDetritus, npd::NutrientsPlanktonDetritus) =
     class_floor_fluxes(detritus.sinking)

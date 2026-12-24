@@ -48,8 +48,9 @@ Keyword Arguments
 - `fixed_iron_ratio`: `nothing`, or the iron to carbon ratio (mol Fe / mol C) of the organic matter of fixed nitrogen
   which the particulate classes with `particulate_iron` take from the nutrients' iron as their own, besides that at the
   plankton's ratio; PISCES's is 30e-6 (`p4zsed.F90:255-257`), and its plankton's ratio is zero
+- `silica_dissolution`: `nothing`, or a [`SilicaDissolution`](@ref) of the `biogenic_silica` into the nutrients' silicate
 """
-struct DissolvedParticulate{N, M, DN, PN, FN, FM, SK, RN, RM, CT, FX, PI, BS, FI} <: AbstractSinkingDetritus{SK}
+struct DissolvedParticulate{N, M, DN, PN, FN, FM, SK, RN, RM, CT, FX, PI, BS, FI, SD} <: AbstractSinkingDetritus{SK}
          dissolved_remineralisation_rate :: RN
        particulate_remineralisation_rate :: RM
 
@@ -65,6 +66,7 @@ struct DissolvedParticulate{N, M, DN, PN, FN, FM, SK, RN, RM, CT, FX, PI, BS, FI
                         particulate_iron :: PI
                          biogenic_silica :: BS
                         fixed_iron_ratio :: FI # mol Fe / mol C
+                      silica_dissolution :: SD
 end
 
 function DissolvedParticulate(FT = Float64;
@@ -80,7 +82,8 @@ function DissolvedParticulate(FT = Float64;
                               fixed_nitrogen_partitioning = nothing,
                               particulate_iron = nothing,
                               biogenic_silica = nothing,
-                              fixed_iron_ratio = nothing)
+                              fixed_iron_ratio = nothing,
+                              silica_dissolution = nothing)
 
     sinking isa ImplicitSinking && !isnothing(class_transfers) &&
         throw(ArgumentError("Class transfers need the particulate classes to be tracers, so cannot be used with implicit sinking"))
@@ -111,17 +114,19 @@ function DissolvedParticulate(FT = Float64;
                                 typeof(fixed_nitrogen_partitioning),
                                 typeof(particulate_iron),
                                 typeof(biogenic_silica),
-                                typeof(fixed_iron_ratio)}(dissolved_remineralisation_rate,
-                                                          particulate_remineralisation_rate,
-                                                          dissolved_waste_partitioning,
-                                                          particulate_waste_partitioning,
-                                                          dissolved_fraction_of_remineralisation,
-                                                          sinking,
-                                                          class_transfers,
-                                                          fixed_nitrogen_partitioning,
-                                                          particulate_iron,
-                                                          biogenic_silica,
-                                                          fixed_iron_ratio)
+                                typeof(fixed_iron_ratio),
+                                typeof(silica_dissolution)}(dissolved_remineralisation_rate,
+                                                            particulate_remineralisation_rate,
+                                                            dissolved_waste_partitioning,
+                                                            particulate_waste_partitioning,
+                                                            dissolved_fraction_of_remineralisation,
+                                                            sinking,
+                                                            class_transfers,
+                                                            fixed_nitrogen_partitioning,
+                                                            particulate_iron,
+                                                            biogenic_silica,
+                                                            fixed_iron_ratio,
+                                                            silica_dissolution)
 end
 
 class_fractions(FT, ::Nothing, names) = nothing
@@ -152,7 +157,8 @@ function DissolvedParticulate(grid::AbstractGrid{FT}, dissolved_names = :DOM, pa
                               fixed_nitrogen_partitioning = nothing,
                               particulate_iron = nothing,
                               biogenic_silica = nothing,
-                              fixed_iron_ratio = nothing) where FT
+                              fixed_iron_ratio = nothing,
+                              silica_dissolution = nothing) where FT
 
     particulate_names = possibly_tuple(particulate_names)
 
@@ -177,7 +183,8 @@ function DissolvedParticulate(grid::AbstractGrid{FT}, dissolved_names = :DOM, pa
                                 fixed_nitrogen_partitioning,
                                 particulate_iron,
                                 biogenic_silica,
-                                fixed_iron_ratio)
+                                fixed_iron_ratio,
+                                silica_dissolution)
 end
 
 possibly_tuple(names) = names
@@ -408,6 +415,7 @@ function Adapt.adapt_structure(to, detritus::DissolvedParticulate{N, M, DN, PN, 
     particulate_remineralisation_rate = adapt(to, detritus.particulate_remineralisation_rate)
     sinking = adapt(to, detritus.sinking)
     class_transfers = adapt(to, detritus.class_transfers)
+    silica_dissolution = adapt(to, detritus.silica_dissolution)
 
     return DissolvedParticulate{N, M, DN, PN, FN, FM,
                                 typeof(sinking),
@@ -417,17 +425,19 @@ function Adapt.adapt_structure(to, detritus::DissolvedParticulate{N, M, DN, PN, 
                                 typeof(detritus.fixed_nitrogen_partitioning),
                                 typeof(detritus.particulate_iron),
                                 typeof(detritus.biogenic_silica),
-                                typeof(detritus.fixed_iron_ratio)}(dissolved_remineralisation_rate,
-                                                                   particulate_remineralisation_rate,
-                                                                   detritus.dissolved_waste_partitioning,
-                                                                   detritus.particulate_waste_partitioning,
-                                                                   detritus.dissolved_fraction_of_remineralisation,
-                                                                   sinking,
-                                                                   class_transfers,
-                                                                   detritus.fixed_nitrogen_partitioning,
-                                                                   detritus.particulate_iron,
-                                                                   detritus.biogenic_silica,
-                                                                   detritus.fixed_iron_ratio)
+                                typeof(detritus.fixed_iron_ratio),
+                                typeof(silica_dissolution)}(dissolved_remineralisation_rate,
+                                                            particulate_remineralisation_rate,
+                                                            detritus.dissolved_waste_partitioning,
+                                                            detritus.particulate_waste_partitioning,
+                                                            detritus.dissolved_fraction_of_remineralisation,
+                                                            sinking,
+                                                            class_transfers,
+                                                            detritus.fixed_nitrogen_partitioning,
+                                                            detritus.particulate_iron,
+                                                            detritus.biogenic_silica,
+                                                            detritus.fixed_iron_ratio,
+                                                            silica_dissolution)
 end
 
 Base.summary(dp::DissolvedParticulate{N, M}) where {N, M} =
@@ -461,6 +471,8 @@ function Base.show(io::IO, dp::DissolvedParticulate{N, M, ND, NP, <:Any, <:Any, 
         isnothing(contents) ||
             (msg *= "├── $name : " * join(map(((class, tracer),) -> "$(tracer_name(tracer)) in $(tracer_name(class))", contents), ", ") * "\n")
     end
+
+    isnothing(dp.silica_dissolution) || (msg *= "├── Silica dissolution : $(summary(dp.silica_dissolution))\n")
 
     msg *= "└── Particle sinking speeds\n"
 
