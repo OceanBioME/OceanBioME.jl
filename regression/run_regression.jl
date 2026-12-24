@@ -33,6 +33,7 @@ include("pisces/iron_chemistry.jl")
 include("pisces/silica_dissolution.jl")
 include("pisces/external_inputs.jl")
 include("pisces/bottom_boundary.jl")
+include("pisces/preset_tendencies.jl")
 
 settings = ArgParseSettings(description = "Compare OceanBioME against MARBL Fortran driver or NEMO PISCES output.")
 
@@ -43,7 +44,7 @@ settings = ArgParseSettings(description = "Compare OceanBioME against MARBL Fort
     "--case"
         help = "Comma separated cases, MARBL: cesm2.1, cesm2.1+cocco, general2, general5; PISCES: BATS, HOT, KERFIX, NABE, DYFAMED, HOT_O2x0.02_200-1200m_NO3x0_450-850m, BATS_PO4x0.03, KERFIX_Fex3 (default: all of the model's)"
     "--check"
-        help = "Comma separated checks, MARBL: carbonate_chemistry, light, tendencies (default: carbonate_chemistry, light); PISCES: calcite_dissolution, light, environment, phytoplankton_growth, phytoplankton_losses, zooplankton, particle_transfers, particle_lability, nitrogen_redox, bacterial_remineralisation, fixed_organic_matter, iron_chemistry, silica_dissolution, external_inputs, bottom_boundary (default: all)"
+        help = "Comma separated checks, MARBL: carbonate_chemistry, light, tendencies (default: carbonate_chemistry, light); PISCES: calcite_dissolution, light, environment, phytoplankton_growth, phytoplankton_losses, zooplankton, particle_transfers, particle_lability, nitrogen_redox, bacterial_remineralisation, fixed_organic_matter, iron_chemistry, silica_dissolution, external_inputs, bottom_boundary, preset_tendencies (default: all)"
     "--output"
         help = "Markdown file the results table is written to (default: <model>_regression.md)"
 end
@@ -55,7 +56,7 @@ model = Symbol(arguments["model"])
 default_cases(::Val{:marbl}) = "cesm2.1, cesm2.1+cocco, general2, general5"
 default_cases(::Val{:pisces}) = join(pisces_cases(), ", ")
 
-default_checks = (marbl = "carbonate_chemistry, light", pisces = "calcite_dissolution, light, environment, phytoplankton_growth, phytoplankton_losses, zooplankton, particle_transfers, particle_lability, nitrogen_redox, bacterial_remineralisation, fixed_organic_matter, iron_chemistry, silica_dissolution, external_inputs, bottom_boundary")
+default_checks = (marbl = "carbonate_chemistry, light", pisces = "calcite_dissolution, light, environment, phytoplankton_growth, phytoplankton_losses, zooplankton, particle_transfers, particle_lability, nitrogen_redox, bacterial_remineralisation, fixed_organic_matter, iron_chemistry, silica_dissolution, external_inputs, bottom_boundary, preset_tendencies")
 
 cases = strip.(split(something(arguments["case"], default_cases(Val(model))), ","))
 checks = strip.(split(something(arguments["check"], default_checks[model]), ","))
@@ -79,6 +80,7 @@ run_check(::Val{:pisces}, ::Val{:iron_chemistry}, arch, case) = iron_chemistry_r
 run_check(::Val{:pisces}, ::Val{:silica_dissolution}, arch, case) = silica_dissolution_regression(arch, case)
 run_check(::Val{:pisces}, ::Val{:external_inputs}, arch, case) = pisces_external_inputs_regression(arch, case)
 run_check(::Val{:pisces}, ::Val{:bottom_boundary}, arch, case) = pisces_bottom_boundary_regression(arch, case)
+run_check(::Val{:pisces}, ::Val{:preset_tendencies}, arch, case) = preset_tendencies_regression(arch, case)
 
 lines = ["| case | check | quantity | max abs difference | max rel difference | tolerance | |",
          "|---|---|---|---|---|---|---|"]

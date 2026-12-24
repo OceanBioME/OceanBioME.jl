@@ -1,5 +1,4 @@
-using OceanBioME: DissolvedParticulate, ExplicitCalciumCarbonate, MetamodelBurialSediment, burial_diagnostics
-using Oceananigans.Advection: UpwindBiased
+using OceanBioME: MetamodelBurialSediment, burial_diagnostics
 using Oceananigans.Units: day
 
 # NEMO's tracers which the bottom boundary returns to, and its process terms of the floor cell's returns (p4zsed.F90:151-206)
@@ -9,23 +8,12 @@ const pisces_bottom_returns = (DOC = ("z1pdenit", "zolimit"), NH₄ = ("zpdenit"
                                PO₄ = ("zpdenit", "zolimit"), O₂ = ("zolimit",), DIC = ("zpdenit", "zolimit", "zcaloss"),
                                Alk = ("zolimit", "zcaloss"), Si = ("zsiloss",))
 
-# a face field holding NEMO's sinking speed (m/day) of each level at that level's bottom face
-function pisces_sinking_velocity(grid, case, column, name)
-    w = ZFaceField(grid)
-    speeds = bottom_up(pisces_variable(case, name), column, size(grid, 3))
-    interior(w)[1, 1, 1:size(grid, 3)] .= - speeds ./ day
-
-    return w
-end
-
 """
     pisces_bottom_boundary_regression(arch, case; tolerance = 1e-12)
 
-Compare a `MetamodelBurialSediment` with NEMO's bottom boundary (p4zsed.F90:94-216) in every column of `case`, given NEMO's state
-after sinking, its sinking speeds of the small particles and of the large particles, calcium carbonate and biogenic
-silica (`wsbio3`, `wsbio4`), its calcite saturation, its oxygen component (as in the `nitrogen_redox` check), and the
-plankton of the `phytoplankton_growth` check (whose stoichiometry the returns take). The detritus carries NEMO's
-particulate iron and biogenic silica, which sink with their classes. The floor fluxes of the particulate organic
+Compare a `MetamodelBurialSediment` with the parameters NEMO ran `case` with against NEMO's bottom boundary
+(p4zsed.F90:94-216) in every column of `case`, as the sea floor of the `PISCES` preset of the `preset_tendencies` check
+([`pisces_preset_model`](@ref)), whose particles sink at NEMO's speeds. The floor fluxes of the particulate organic
 carbon, the particulate iron, the calcium carbonate and the biogenic silica are compared with NEMO's losses of them
 from the floor cell (`T_sed_zws3`, `zws4`, `zcaloss` and `zsiloss`), the burial of the biogenic silica with NEMO's loss
 of it less the silicate it returns, the sediment's tendencies of the floor cell (the difference from the same model
@@ -50,29 +38,16 @@ function pisces_bottom_boundary_regression(arch, case; tolerance = 1e-12)
         grid = pisces_column_grid(arch, case, column)
         Nz = size(grid, 3)
 
-        sinking_speeds = (pisces_sinking_velocity(grid, case, column, "wsbio3"), pisces_sinking_velocity(grid, case, column, "wsbio4"))
-
-        detritus(grid, plankton) = DissolvedParticulate(grid, :DOC, (:POC, :GOC); dissolved_remineralisation_rate = 0,
-                                                                         particulate_remineralisation_rate = (0, 0),
-                                                                         sinking_speeds, pisces_particle_contents...)
-
-        inorganic_carbon(grid, prescribed_saturation) =
-            ExplicitCalciumCarbonate(grid; prescribed_saturation, calcium_carbonate_dissolution_rate = 0,
-                                           calcium_carbonate_sinking_speed = sinking_speeds[2], nitrogen_only_alkalinity = true)
-
         burial_sediment(grid) = MetamodelBurialSediment(grid; minimum_burial_efficiency = parameter("bureffmin"),
-                                                     variable_burial_efficiency = parameter("bureffvar"),
-                                                     residual_oxygen = 1e6 * rtrn,
-                                                     silica_burial_fraction = parameter("sedsilfrac"),
-                                                     calcite_dissolution_fraction = parameter("sedcalfrac"),
-                                                     minimum_calcite_dissolution = parameter("sedfactcalmin"),
-                                                     variable_calcite_dissolution = parameter("sedfactcalvar"))
+                                                              variable_burial_efficiency = parameter("bureffvar"),
+                                                              residual_oxygen = 1e6 * rtrn,
+                                                              silica_burial_fraction = parameter("sedsilfrac"),
+                                                              calcite_dissolution_fraction = parameter("sedcalfrac"),
+                                                              minimum_calcite_dissolution = parameter("sedfactcalmin"),
+                                                              variable_calcite_dissolution = parameter("sedfactcalvar"))
 
-        bottom_model(sediment) = pisces_phytoplankton_model(arch, case, column; detritus, inorganic_carbon, sediment,
-                                                            advection = UpwindBiased(order = 1))
-
-        model = bottom_model(burial_sediment)
-        reference = bottom_model(grid -> nothing)
+        model = pisces_preset_model(arch, case, column; sediment = burial_sediment)
+        reference = pisces_preset_model(arch, case, column; sediment = grid -> nothing)
 
         floor_thickness = thickness[Nz, column]
         diagnostics = burial_diagnostics(model)
