@@ -322,3 +322,21 @@ group_element_tracers(p::ManyPhytoZoo{FT}, bgc, ::Val{:silicate}) where FT =
 
 group_element_tracers(p::ManyPhytoZoo, bgc, ::Val{:oxygen}) =
     member_element_tracers(p, (; C = -bgc.oxygen.production_oxygen_carbon_ratio), -bgc.oxygen.production_oxygen_carbon_ratio)
+
+# the tracers of a `PISCESPlankton` which hold an element: those of each phytoplankton in `phytoplankton_ratios`, keyed
+# by (C, Chl, Fe, Si)
+function member_element_tracers(p::PISCESPlankton, phytoplankton_ratios)
+    phytoplankton_tracers = map(values(p.phytoplankton)) do a
+        names = filter(name -> !isnothing(a.tracers[name]), keys(phytoplankton_ratios))
+        NamedTuple{map(name -> PlanktonModels.tracer_name(a.tracers[name]), names)}(values(phytoplankton_ratios[names]))
+    end
+
+    return merge(NamedTuple(), phytoplankton_tracers...)
+end
+
+group_element_tracers(p::PISCESPlankton{FT}, bgc, ::Val{:carbon}) where FT = member_element_tracers(p, (; C = one(FT)))
+group_element_tracers(p::PISCESPlankton, bgc, ::Val{:nitrogen}) = member_element_tracers(p, (; C = p.nitrogen_ratio))
+group_element_tracers(p::PISCESPlankton, bgc, ::Val{:phosphate}) = member_element_tracers(p, (; C = p.phosphorus_ratio))
+group_element_tracers(p::PISCESPlankton{FT}, bgc, ::Val{:iron}) where FT = member_element_tracers(p, (; Fe = one(FT)))
+group_element_tracers(p::PISCESPlankton{FT}, bgc, ::Val{:silicate}) where FT = member_element_tracers(p, (; Si = one(FT)))
+group_element_tracers(p::PISCESPlankton, bgc, ::Val{:oxygen}) = member_element_tracers(p, (; C = -bgc.oxygen.production_oxygen_carbon_ratio))

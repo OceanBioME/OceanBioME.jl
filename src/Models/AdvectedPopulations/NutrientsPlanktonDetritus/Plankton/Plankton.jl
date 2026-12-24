@@ -1,6 +1,7 @@
 module PlanktonModels
 
-export Abiotic, ImplicitProductivity, IronQuota, GrowthDependentRainRatio, PhytoZoo, ManyPhytoZoo, Autotroph, Heterotroph, Grazing
+export Abiotic, ImplicitProductivity, IronQuota, GrowthDependentRainRatio, PhytoZoo, ManyPhytoZoo, Autotroph, Heterotroph, Grazing,
+       PISCESPlankton, MixedQuotaAutotroph
 
 # plankton models *must* define `inorganic_waste`, `nutrient_uptake`, `dissolved_waste`, and `solid_waste`
 # and may define `carbon_ratio`, `nitrogen_ratio`, `phosphate_ratio`, `iron_ratio`, `silicon_ratio`, and `calcium_carbonate_rain_ratio`
@@ -15,6 +16,7 @@ export Abiotic, ImplicitProductivity, IronQuota, GrowthDependentRainRatio, Phyto
 # and may also be defined with `Val(name)` between `grid` and `plankton` for tracer-specific uptake
 
 using Adapt
+using Oceananigans: Oceananigans
 using Oceananigans.Units
 using Oceananigans.AbstractOperations: KernelFunctionOperation
 using Oceananigans.Grids: AbstractGrid, Center
@@ -108,5 +110,7 @@ include("abiotic.jl")
 include("implicit.jl")
 include("phyto_zoo.jl")
 include("many_phyto_zoo.jl")
+include("pisces_phytoplankton.jl")
+include("pisces_plankton.jl")
 
 end # module

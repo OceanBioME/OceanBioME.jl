@@ -17,7 +17,7 @@ julia --project run_regression.jl --model=pisces --case=BATS
 ```
 
 `--model` is `marbl` (the default) or `pisces`. Without `--case` every case of the model runs, and without
-`--check` MARBL runs `carbonate_chemistry` and `light`, and PISCES `calcite_dissolution` and `light`. The script prints a
+`--check` MARBL runs `carbonate_chemistry` and `light`, and PISCES `calcite_dissolution`, `light` and `phytoplankton_growth`. The script prints a
 markdown table of the largest absolute and relative difference for each case and quantity, writes it to `--output`
 (`<model>_regression.md` by default), and exits non-zero if any relative difference exceeds its tolerance.
 
@@ -112,3 +112,16 @@ K₁ and K₂ account for up to 1.7e-3 of the pH, K_B for 6e-4 and K_W for 2e-4.
   relative difference is only measured where NEMO's light exceeds 1e-12 W/m², and elsewhere the absolute difference
   is held to 1e-12 W/m², since NEMO stops attenuating at the level `nksr` where its light would fall below 1e-15 W/m²
   for 33 W/m² of the bluest band (`trc_oce.F90:216-257`) and leaves the light zero below it.
+- `phytoplankton_growth`: a `PISCESPlankton` with NEMO's nanophytoplankton `nano` and diatoms `diat` and the
+  parameters of the case's namelist, against the process terms of `p4zprod.F90`: the production of each
+  phytoplankton tracer (`T_prod_zprorcan__PHY`, `T_prod_zprochln__NCHL`, `T_prod_zprofen__NFe` and the diatoms'
+  `zprorcad`, `zprochld`, `zprofed` and `zprodsil`), what the phytoplankton take up and release (`NO3`, `NH4`, `PO4`,
+  `Fer`, `Si`, `DIC`, `DOC`; the oxygen, as 138/117 of the gross production and 2 per nitrogen of the nitrate uptake;
+  and the alkalinity, as the nitrate less the ammonium uptake), and the cell sizes it computes for the next update
+  against `sizen_out` and `sized_out`. What other components will provide is prescribed from the dump: the light bands
+  `F_opt_ze1..3`, their means over the mixed layer, `hmld`, `heup_01`, the day length `M_strn`, the complexed iron
+  fraction `M_plig`, and the sizes `sizen_in`, `sized_in` and silicate half saturation `xksi_in` carried into the step.
+  NEMO averages the light over the mixed layer only down to the deepest level the light reaches (about 2350 m,
+  `p4zopt.F90:266`, `traqsr.F90:401`), which matters where the mixed layer is deeper (`DYFAMED`); the band means are
+  computed so. The relative difference is only measured where NEMO's value exceeds 1e-9 of its largest magnitude in
+  the column, and elsewhere the absolute difference is held to that.
