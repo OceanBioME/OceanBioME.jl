@@ -17,7 +17,7 @@ julia --project run_regression.jl --model=pisces --case=BATS
 ```
 
 `--model` is `marbl` (the default) or `pisces`. Without `--case` every case of the model runs, and without
-`--check` MARBL runs `carbonate_chemistry` and `light`, and PISCES `calcite_dissolution`, `light`, `phytoplankton_growth` and `particle_transfers`. The script prints a
+`--check` MARBL runs `carbonate_chemistry` and `light`, and PISCES `calcite_dissolution`, `light`, `phytoplankton_growth`, `particle_transfers` and `nitrogen_redox`. The script prints a
 markdown table of the largest absolute and relative difference for each case and quantity, writes it to `--output`
 (`<model>_regression.md` by default), and exits non-zero if any relative difference exceeds its tolerance.
 
@@ -82,7 +82,8 @@ it (`<case>.output.namelist.pis`) are published, with the patch and scripts that
 OceanBioME's units (mmol/m³ of the element, mg Chl/m³), with NEMO's C:P and C:N of 117:1 and 117:16. A check
 names the NEMO tracer behind each of its model's tracers. `pisces_tracer` gives the state after sinking,
 `set_from_pisces!` sets a model's tracers from it, `pisces_tendency` gives a total, stage or process tendency to compare
-with `reference_difference`, and `pisces_namelist_parameter` reads the parameters NEMO ran with.
+with `reference_difference`, `pisces_namelist_parameter` reads the parameters NEMO ran with, and `pisces_attribute` the dump's global attributes
+(e.g. the time step `rfact2`).
 
 NEMO's calcite saturation (`F_lys_zomegaca`) and pH (`pisces_total_pH`) are prescribed to the models rather than
 computed by `CarbonChemistry`, which differs from NEMO's `p4zche.F90` and `p4zlys.F90` at the five demonstrator stations by up to
@@ -142,3 +143,20 @@ K₁ and K₂ account for up to 1.7e-3 of the pH, K_B for 6e-4 and K_W for 2e-4.
   `rtrn / (POC + rtrn)`, up to 1.4e-8. With the namelists' `wsbio2max = wsbio2` the `GOC` speed is the same at every
   depth. The relative difference is only measured where NEMO's value exceeds 1e-9 of its largest magnitude in the
   column, and elsewhere the absolute difference is held to that.
+- `nitrogen_redox`: `NitrateAmmonia` with `HyperbolicLightInhibition`, `oxygen_limited_nitrification`, `anammox_nitrate_ratio` and
+  `ImplicitNitrogenFixation`, and `Oxygen` with NEMO's anoxic fraction, denitrification and stoichiometry
+  (`trcini_pisces.F90:189-194`, `p4zint.F90:87-96`, `p4zrem.F90:112-166`, `p4zsed.F90:222-254`), given NEMO's state after
+  sinking, its remineralisation of dissolved organic carbon `zremikc × DOC` (from `M_xlimbac`, `F_rem_zdepbac` and
+  `xremikc`) as that of a `Detritus`, its PAR averaged over the mixed layer `M_emoy` for the nitrification, its daily
+  mean PAR `etot_ndcy` for the fixation, its temperature, its sea ice concentration `fr_i`, its time step `rfact2` as
+  the time over which denitrification and anammox may take the nitrate and its `rtrn` as the nitrate they leave,
+  against NEMO's `M_nitrfac`, `M_nitrfac2`, `T_rem_zonitr__NO3`, `T_rem_zdenitnh4__NH4`, `T_rem_zdenitnh4__NO3`,
+  `T_rem_denitr__NO3`, the sum of the `T_rem_` terms of `NO3` and of `O2` (which holds the oxic remineralisation
+  `zolimic`), three times `T_sed_zfact__NH4` (the nitrogen NEMO fixes, a third of which it puts into ammonium) and the
+  share `3 o2nit / (2 o2ut + 3 o2nit)` of `T_sed_zfact__O2` (the oxygen of the nitrification of that nitrogen); the
+  relative difference is only measured where NEMO's value exceeds 1e-9 of its largest magnitude in the column, and
+  elsewhere the absolute difference is held to that. The differences left are NEMO's own round-off amplified by
+  cancellation: `1 - exp(-PAR / diazolight)` in the fixation where the light is nearly zero (1.6e-10 at BATS) and
+  `1 - nitrfac2` in the nitrate-free denitrifying cell (1.0e-10), whose rounding depends on the units it is computed in.
+  NEMO caps the oxic remineralisation by the oxygen there is in a time step (`p4zrem.F90:118`), which is not done here;
+  it does not bind in any cell of the cases.

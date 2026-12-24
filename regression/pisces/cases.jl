@@ -51,6 +51,13 @@ function pisces_variable(case, name)
 end
 
 """
+    pisces_attribute(case, name)
+
+The global attribute `name` of NEMO's dump for `case` (e.g. `"rfact2"`, the PISCES time step in seconds).
+"""
+pisces_attribute(case, name) = NCDataset(dataset -> dataset.attrib[name], pisces_file(case))
+
+"""
     pisces_namelist_parameter(case, name)
 
 The value of the PISCES namelist parameter `name` (e.g. `"kdca"`) that NEMO ran `case` with.

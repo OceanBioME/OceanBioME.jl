@@ -4,7 +4,7 @@ export NutrientsPlanktonDetritus
 
 export LOBSTER, NPZD, ImplicitBiology, MITgcmDIC, MARBL
 
-export Nutrients, N, PO₄, Si, Fe, NitrateAmmonia, SimpleIron, ParticleScavenging, PrognosticLigand
+export Nutrients, N, PO₄, Si, Fe, NitrateAmmonia, HyperbolicLightInhibition, ImplicitNitrogenFixation, SimpleIron, ParticleScavenging, PrognosticLigand
 export CarbonateSystem, ExplicitCalciumCarbonate, ImplicitCalciumCarbonate
 export Abiotic, ImplicitProductivity, IronQuota, GrowthDependentRainRatio, PhytoZoo, ManyPhytoZoo, Autotroph, Heterotroph, Grazing, PISCESPlankton, MixedQuotaAutotroph
 export Detritus, DissolvedParticulate, InstantRemineralisationDetritus, CarbonNitrogenDissolvedParticulate, MultiElementRefractoryDissolvedParticulate

@@ -32,7 +32,8 @@ using ..NutrientsPlanktonDetritusModels:
     organic_matter_mass_per_carbon,
     calcium_carbonate_molar_mass,
     nmol_per_cm²_per_mmol_per_m²,
-    denitrification
+    denitrification,
+    fixed_organic_matter
 
 import Base: summary, show
 
