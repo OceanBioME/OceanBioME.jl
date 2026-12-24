@@ -3,6 +3,12 @@ using Oceananigans.Fields: Field, set!
 using Oceananigans.Architectures: architecture
 using Oceananigans.Utils: launch!
 using KernelAbstractions: @kernel, @index
+using OceanBioME: MixedLayerProperties, DayLength, mixed_layer_depth, mixed_layer_mean, day_length, update_column_properties!
+using OceanBioME.Light: EuphoticDepth, euphotic_depth
+
+# the depth below which PISCES takes its light to vanish, where 33 W/m² of its faintest band would fall to 10⁻¹⁵ W/m²
+# (traqsr.F90:401, trc_oce.F90:93,157,244)
+const pisces_light_extinction_depth = 1 / 0.01618 * (log(10) * 15 + log(33)) # m
 
 """
     Silicification([FT = Float64;] kwargs...)
@@ -234,10 +240,9 @@ standard PISCES, with any number of [`MixedQuotaAutotroph`](@ref)s given as the 
 tracers are named after their keys. Its unit is carbon. It needs nitrate and ammonium ([`NitrateAmmonia`](@ref)),
 `PO₄`, `Fe` and, for silicifiers, `Si`, and reads the temperature tracer `T` (°C), which the model must have.
 
-It reads these auxiliary fields: the light in three bands `PAR₁`, `PAR₂`, `PAR₃` (W/m²) and their means over the mixed
-layer `mixed_layer_mean_PAR₁`, `mixed_layer_mean_PAR₂`, `mixed_layer_mean_PAR₃`; the `mixed_layer_depth` and
-`euphotic_depth` (m) and the `day_length` (s); and the `complexed_iron_fraction` of the dissolved iron, which is taken
-up `free_iron_preference` times less readily than the free iron.
+It reads the light in three bands, the auxiliary fields `PAR₁`, `PAR₂`, `PAR₃` (W/m²), and their means over its
+`mixed_layer`, its depth, the `euphotic_depth` and the `day_length`, and the auxiliary field `complexed_iron_fraction` of
+the dissolved iron, which is taken up `free_iron_preference` times less readily than the free iron.
 
 Each time the model's state is updated the mean cell size of each phytoplankton is set to the size computed from the
 previous state, and the size for the next update is computed from the current state; the silicate half saturation of
@@ -262,17 +267,26 @@ Keyword Arguments
 - `sea_ice_concentration`: `nothing`, or the fraction of the area covered by sea ice, a number or a field (on
   `Center, Center, Nothing`); the carbon fixation and iron uptake are multiplied by one less it
 - `latitude`: `nothing` for the grid's latitude, or a latitude (°N)
-- `shear`: which the aggregation is proportional to, a number, a field, or a function called as
-  `γ(i, j, k, grid, bgc, fields, auxiliary_fields)`
+- `mixed_layer`: a [`MixedLayerProperties`](@ref) averaging `(:PAR₁, :PAR₂, :PAR₃)`, by default diagnosed from the
+  buoyancy and averaging down to PISCES's light extinction depth (`nksr`, about 2350 m), or a mixed layer depth (m)
+  if it is not used for the light
+- `euphotic_depth`: an [`EuphoticDepth`](@ref), by default PISCES's where the light falls to 0.1 W/m² (`heup_01`), or
+  a depth (m)
+- `day_length`: a [`DayLength`](@ref), by default PISCES's at the `latitude`, or a day length (s)
+- `shear`: which the aggregation is proportional to, by default the shear rate of the `mixed_layer`, or a number, a
+  field, or a function called as `γ(i, j, k, grid, bgc, fields, auxiliary_fields)`
 - `mortality_half_saturation`: of the linear mortality (mmol C/m³; `xkmort`)
 - `mortality_threshold`: the carbon of each phytoplankton which does not die (mmol C/m³)
 - `concentration_regularisation`: added to concentrations which divide (mmol/m³)
 - `regularisation`: added to rates (1/s), depths (m), day fractions and limitations which divide
 """
-struct PISCESPlankton{FT, P, IF, L, G}
+struct PISCESPlankton{FT, P, IF, L, ML, E, D, G}
                    phytoplankton :: P
            sea_ice_concentration :: IF
                         latitude :: L
+                     mixed_layer :: ML
+                  euphotic_depth :: E
+                      day_length :: D
                            shear :: G
                   nitrogen_ratio :: FT # mol N / mol C
                 phosphorus_ratio :: FT # mol P / mol C
@@ -289,7 +303,11 @@ function PISCESPlankton(grid::AbstractGrid{FT};
                         phytoplankton = (nano = pisces_nanophytoplankton(FT), diat = pisces_diatoms(FT)),
                         sea_ice_concentration = nothing,
                         latitude = nothing,                             # °N
-                        shear = 1,
+                        mixed_layer = MixedLayerProperties(grid; averaged_fields = (:PAR₁, :PAR₂, :PAR₃),
+                                                                 maximum_averaging_depth = pisces_light_extinction_depth),
+                        euphotic_depth = EuphoticDepth(grid; light_level = 0.1), # W/m² (p4zopt.F90:248)
+                        day_length = DayLength(grid; latitude),
+                        shear = mixed_layer,
                         mortality_half_saturation = 0.1,                # mmol C/m³ (xkmort)
                         mortality_threshold = 1e-3,                     # mmol C/m³ (p4zmort.F90:78)
                         nitrogen_ratio = 16 / 117,                      # mol N / mol C (rno3)
@@ -305,7 +323,8 @@ function PISCESPlankton(grid::AbstractGrid{FT};
     parameters = (nitrogen_ratio, phosphorus_ratio, temperature_sensitivity, light_threshold, free_iron_preference,
                   concentration_regularisation, regularisation, mortality_half_saturation, mortality_threshold)
 
-    return PISCESPlankton(phytoplankton, sea_ice_concentration, convert(Union{Nothing, FT}, latitude), convert_parameter(FT, shear),
+    return PISCESPlankton(phytoplankton, sea_ice_concentration, convert(Union{Nothing, FT}, latitude),
+                          mixed_layer, euphotic_depth, day_length, convert_parameter(FT, shear),
                           map(x -> convert(FT, x), parameters)...)
 end
 
@@ -328,9 +347,7 @@ members(p::PISCESPlankton) = values(p.phytoplankton)
 
 required_biogeochemical_tracers(p::PISCESPlankton) = member_tracer_names(members(p))
 
-required_biogeochemical_auxiliary_fields(::PISCESPlankton) =
-    (:PAR₁, :PAR₂, :PAR₃, :mixed_layer_mean_PAR₁, :mixed_layer_mean_PAR₂, :mixed_layer_mean_PAR₃,
-     :mixed_layer_depth, :euphotic_depth, :day_length, :complexed_iron_fraction)
+required_biogeochemical_auxiliary_fields(::PISCESPlankton) = (:PAR₁, :PAR₂, :PAR₃, :complexed_iron_fraction)
 
 @inline component_tendency(i, j, k, grid, p::PISCESPlankton, val_name::Val, bgc::NPD{FT}, clock, fields, auxiliary_fields) where FT =
     community_tendency(i, j, k, grid, members(p), val_name, p, bgc, fields, auxiliary_fields, zero(FT))
@@ -349,12 +366,9 @@ required_biogeochemical_auxiliary_fields(::PISCESPlankton) =
 
 @inline band_light(i, j, k, fields) = @inbounds (fields.PAR₁[i, j, k], fields.PAR₂[i, j, k], fields.PAR₃[i, j, k])
 
-@inline mixed_layer_band_light(i, j, k, fields) =
-    @inbounds (fields.mixed_layer_mean_PAR₁[i, j, k], fields.mixed_layer_mean_PAR₂[i, j, k], fields.mixed_layer_mean_PAR₃[i, j, k])
-
-@inline mixed_layer_depth(i, j, fields) = @inbounds fields.mixed_layer_depth[i, j, 1]
-@inline euphotic_depth(i, j, fields) = @inbounds fields.euphotic_depth[i, j, 1]
-@inline day_length(i, j, fields) = @inbounds fields.day_length[i, j, 1]
+@inline mixed_layer_band_light(i, j, k, mixed_layer) =
+    (mixed_layer_mean(i, j, k, mixed_layer, Val(:PAR₁)), mixed_layer_mean(i, j, k, mixed_layer, Val(:PAR₂)),
+     mixed_layer_mean(i, j, k, mixed_layer, Val(:PAR₃)))
 @inline complexed_iron_fraction(i, j, k, fields) = @inbounds fields.complexed_iron_fraction[i, j, k]
 
 @inline ice_free(rate, i, j, ::Nothing) = rate
@@ -432,12 +446,12 @@ end
     light = band_light(i, j, k, fields)
     lit = light[1] + light[2] + light[3] > p.light_threshold
 
-    hours = day_length(i, j, fields) / 3600
-    f = day_length_factors(hours, euphotic_depth(i, j, fields), mixed_layer_depth(i, j, fields),
+    hours = day_length(i, j, p.day_length) / 3600
+    f = day_length_factors(hours, euphotic_depth(i, j, p.euphotic_depth), mixed_layer_depth(i, j, p.mixed_layer),
                            depth_of_bottom(i, j, k, grid), ε₀)
 
     PAR = absorbed(a.light_absorption, light)
-    PARₘ = absorbed(a.light_absorption, mixed_layer_band_light(i, j, k, fields))
+    PARₘ = absorbed(a.light_absorption, mixed_layer_band_light(i, j, k, p.mixed_layer))
 
     μ = light_limited_growth(μᵐᵃˣ, a.initial_light_slope, a.reference_photosynthesis_rate, B.C, B.Chl, PAR, PARₘ, f,
                              p.concentration_regularisation)
@@ -494,10 +508,10 @@ end
 ##### Losses
 #####
 
-@inline calcification(i, j, k, grid, ::Nothing, L, fields, ε₀) = 0
+@inline calcification(i, j, k, grid, ::Nothing, L, mixed_layer, fields, ε₀) = 0
 
 # p4zlim.F90:238-254
-@inline function calcification(i, j, k, grid, c::CalcifyingFraction, L, fields, ε₀)
+@inline function calcification(i, j, k, grid, c::CalcifyingFraction, L, mixed_layer, fields, ε₀)
     light = band_light(i, j, k, fields)
 
     @inbounds begin
@@ -507,7 +521,7 @@ end
     end
 
     return calcifying_fraction(L.nitrate + L.ammonium, PO₄, c.phosphate_half_saturation, Fe, c.iron_half_saturation, T,
-                               light[1] + light[2] + light[3], mixed_layer_depth(i, j, fields), c.mean_ratio, ε₀)
+                               light[1] + light[2] + light[3], mixed_layer_depth(i, j, mixed_layer), c.mean_ratio, ε₀)
 end
 
 # p4zmort.F90:76-117,155-194: the carbon lost to aggregation and to linear mortality, and the calcium carbonate formed
@@ -523,7 +537,7 @@ end
 
     total = m.aggregation + m.linear
 
-    return (; m.aggregation, m.linear, total, calcium_carbonate = calcification(i, j, k, grid, a.calcification, L, fields, p.regularisation) * total)
+    return (; m.aggregation, m.linear, total, calcium_carbonate = calcification(i, j, k, grid, a.calcification, L, p.mixed_layer, fields, p.regularisation) * total)
 end
 
 # the carbon of the losses of `a` which goes to the detritus class `name`
@@ -538,8 +552,11 @@ end
 ##### The cell size and silicate half saturation
 #####
 
-update_biogeochemical_state!(model, p::PISCESPlankton, npd::NPD) =
-    update_pisces_plankton_state!(model, members(p), npd)
+function update_biogeochemical_state!(model, p::PISCESPlankton, npd::NPD)
+    update_column_properties!(model, (p.mixed_layer, p.euphotic_depth, p.day_length, p.shear))
+
+    return update_pisces_plankton_state!(model, members(p), npd)
+end
 
 update_pisces_plankton_state!(model, ::Tuple{}, npd) = nothing
 

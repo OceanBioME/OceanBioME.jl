@@ -1,4 +1,4 @@
-using OceanBioME: Biogeochemistry, ScaleNegativeTracers
+using OceanBioME: Biogeochemistry, ScaleNegativeTracers, begin_state_update!, MixedLayerProperties, shear_rate
 using Oceananigans.Biogeochemistry: AbstractBiogeochemistry
 
 struct NutrientsPlanktonDetritus{FT, NUT, PLA, DET, CAR, OXY} <: AbstractBiogeochemistry
@@ -62,6 +62,8 @@ biogeochemical_auxiliary_fields(npd::NutrientsPlanktonDetritus) =
           biogeochemical_auxiliary_fields(npd.oxygen))
 
 function update_biogeochemical_state!(model, npd::NutrientsPlanktonDetritus)
+    begin_state_update!()
+
     update_biogeochemical_state!(model, npd.nutrients, npd)
     update_biogeochemical_state!(model, npd.plankton, npd)
     # the detritus may read the sinking flux stored by the inorganic carbon

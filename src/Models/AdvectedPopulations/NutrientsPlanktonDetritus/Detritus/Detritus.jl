@@ -5,7 +5,9 @@ export ClassTransfers, AggregationTerm, Fragmentation, ReactivityContinuum, Impl
 
 using Adapt
 using Oceananigans.Grids: AbstractGrid
-using OceanBioME: setup_velocity_fields, ExplicitSinking, ImplicitSinking, compute_implicit_sinking!, compute_sinking_speeds!
+using OceanBioME: setup_velocity_fields, ExplicitSinking, ImplicitSinking, compute_implicit_sinking!, compute_sinking_speeds!,
+                  mixed_layer_depth
+using OceanBioME.Light: euphotic_depth
 
 import OceanBioME: implicit_sinking_production
 
@@ -83,17 +85,31 @@ include("multi_element.jl")
 update_sinking!(model, sinking::ImplicitSinking, detritus, npd) = compute_implicit_sinking!(model, sinking, detritus, npd)
 update_sinking!(model, sinking::ExplicitSinking, detritus, npd) = compute_sinking_speeds!(model, sinking, npd)
 
-update_biogeochemical_state!(model, detritus::AbstractSinkingDetritus, npd::NutrientsPlanktonDetritus) =
-    update_sinking!(model, detritus.sinking, detritus, npd)
+function update_biogeochemical_state!(model, detritus::AbstractSinkingDetritus, npd::NutrientsPlanktonDetritus)
+    update_column_properties!(model, detritus)
+
+    return update_sinking!(model, detritus.sinking, detritus, npd)
+end
 
 # the particulate rates may read the sinking speeds
 function update_biogeochemical_state!(model, detritus::DissolvedParticulate, npd::NutrientsPlanktonDetritus)
+    update_column_properties!(model, detritus)
+
     compute_remineralisation_rates!(model, detritus.dissolved_remineralisation_rate, detritus, npd)
     update_sinking!(model, detritus.sinking, detritus, npd)
     compute_remineralisation_rates!(model, detritus.particulate_remineralisation_rate, detritus, npd)
 
     return nothing
 end
+
+OceanBioME.update_column_properties!(model, c::ReactivityContinuum) = update_column_properties!(model, c.mixed_layer)
+
+OceanBioME.update_column_properties!(model, r::ImplicitBacterialRemineralisation) =
+    update_column_properties!(model, (r.mixed_layer, r.euphotic_depth))
+
+OceanBioME.update_column_properties!(model, detritus::DissolvedParticulate) =
+    update_column_properties!(model, (detritus.dissolved_remineralisation_rate, detritus.particulate_remineralisation_rate,
+                                      detritus.class_transfers, detritus.sinking))
 
 implicit_floor_fluxes(detritus::AbstractSinkingDetritus, npd::NutrientsPlanktonDetritus) =
     class_floor_fluxes(detritus.sinking)
