@@ -1,10 +1,11 @@
 module DetritusModels
 
 export Detritus, DissolvedParticulate, InstantRemineralisationDetritus, CarbonNitrogenDissolvedParticulate, MultiElementRefractoryDissolvedParticulate
+export ClassTransfers, AggregationTerm, Fragmentation
 
 using Adapt
 using Oceananigans.Grids: AbstractGrid
-using OceanBioME: setup_velocity_fields, ExplicitSinking, ImplicitSinking, compute_implicit_sinking!
+using OceanBioME: setup_velocity_fields, ExplicitSinking, ImplicitSinking, compute_implicit_sinking!, compute_sinking_speeds!
 
 import OceanBioME: implicit_sinking_production
 
@@ -62,6 +63,7 @@ Supertype of the detritus components with sinking particulate classes. Their `si
 abstract type AbstractSinkingDetritus{SK} end
 
 include("defaults.jl")
+include("class_transfers.jl")
 include("instant_remineralisation.jl")
 include("single_detritus.jl")
 include("single_element.jl")
@@ -70,6 +72,9 @@ include("multi_element.jl")
 
 update_biogeochemical_state!(model, detritus::AbstractSinkingDetritus{<:ImplicitSinking}, npd::NutrientsPlanktonDetritus) =
     compute_implicit_sinking!(model, detritus.sinking, detritus, npd)
+
+update_biogeochemical_state!(model, detritus::AbstractSinkingDetritus{<:ExplicitSinking}, npd::NutrientsPlanktonDetritus) =
+    compute_sinking_speeds!(model, detritus.sinking, npd)
 
 implicit_floor_fluxes(detritus::AbstractSinkingDetritus, npd::NutrientsPlanktonDetritus) =
     class_floor_fluxes(detritus.sinking)

@@ -10,17 +10,64 @@ using Adapt
 
 """
     ExplicitSinking(sinking_speeds)
+    ExplicitSinking(grid, speeds, open_bottom)
 
 Sinking handled by the tracer advection scheme via `biogeochemical_drift_velocity`.
 `sinking_speeds` holds the drift velocities (m/s): a `NamedTuple` `(u, v, w)` of velocity fields for a
 single sinking tracer, or a `NamedTuple` of these by tracer name for several.
+
+From a `NamedTuple` of downward `speeds` (m/s) by tracer name, each a number, a field, or a function called as
+`w(i, j, k, grid, bgc, fields, auxiliary_fields)`, the drift velocities are made on `grid`; those of numbers are
+tapered to zero at the bottom unless `open_bottom`. The velocity at the bottom face of each cell `k` of a tracer with
+a function speed is recomputed from it in `update_biogeochemical_state!` of the component which sinks it.
 """
-struct ExplicitSinking{SS}
-    sinking_speeds :: SS
+struct ExplicitSinking{SS, SF}
+           sinking_speeds :: SS
+    varying_sinking_speeds :: SF
+end
+
+ExplicitSinking(sinking_speeds) = ExplicitSinking(sinking_speeds, nothing)
+
+function ExplicitSinking(grid::AbstractGrid, speeds::NamedTuple, open_bottom)
+    is_varying(speed) = !(speed isa Union{Number, AbstractField})
+
+    sinking_speeds = setup_velocity_fields(map(speed -> is_varying(speed) ? 0 : speed, speeds), grid, open_bottom; three_D = true)
+
+    varying_names = Tuple(name for (name, speed) in pairs(speeds) if is_varying(speed))
+    varying_sinking_speeds = isempty(varying_names) ? nothing : NamedTuple{varying_names}(map(name -> speeds[name], varying_names))
+
+    return ExplicitSinking(sinking_speeds, varying_sinking_speeds)
 end
 
 Adapt.adapt_structure(to, s::ExplicitSinking) =
-    ExplicitSinking(Adapt.adapt(to, s.sinking_speeds))
+    ExplicitSinking(Adapt.adapt(to, s.sinking_speeds), Adapt.adapt(to, s.varying_sinking_speeds))
+
+"""
+    compute_sinking_speeds!(model, sinking::ExplicitSinking, bgc)
+
+Recompute the vertical drift velocity of each tracer of `sinking` with a function sinking speed, as minus the speed
+at the bottom face of every cell.
+"""
+compute_sinking_speeds!(model, ::ExplicitSinking{<:Any, Nothing}, bgc) = nothing
+
+function compute_sinking_speeds!(model, sinking::ExplicitSinking, bgc)
+    grid = model.grid
+    auxiliary_fields = biogeochemical_auxiliary_fields(model.biogeochemistry)
+
+    for (name, speed) in pairs(sinking.varying_sinking_speeds)
+        w = sinking.sinking_speeds[name].w
+        launch!(architecture(grid), grid, :xyz, _compute_sinking_speed!, w, speed, grid, bgc, fields(model), auxiliary_fields)
+        fill_halo_regions!(w)
+    end
+
+    return nothing
+end
+
+@kernel function _compute_sinking_speed!(w, speed, grid, bgc, model_fields, auxiliary_fields)
+    i, j, k = @index(Global, NTuple)
+
+    @inbounds w[i, j, k] = - speed(i, j, k, grid, bgc, model_fields, auxiliary_fields)
+end
 
 """
     ImplicitSinking(grid, dissolution_length;
