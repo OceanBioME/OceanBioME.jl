@@ -35,6 +35,35 @@ a function called as `r(i, j, k, grid, bgc, fields, auxiliary_fields)`, evaluate
 function is evaluated at the bottom face of every cell `k` in `update_biogeochemical_state!` every time step, into the
 vertical drift velocity of its class.
 
+## Remineralisation from the lability of the particles
+
+A [`ReactivityContinuum`](@ref), given as the `particulate_remineralisation_rate`, computes the remineralisation rates of
+the particulate classes from the lability of the particles, after PISCES (`p4zpoc.F90`, NEMO 4.2). Fresh organic matter
+has a gamma distribution of remineralisation rates, divided into lability classes ``n`` with shares ``\alpha_n`` and
+rates ``r_n``. A particulate class with shares ``a_n`` remineralises at ``\min(\bar r, \sum_n a_n r_n) \, \tau``, where
+``\bar r`` is the mean rate of fresh matter and ``\tau = \exp(s T)`` the temperature dependence.
+
+The shares are computed down each column in the detritus's `update_biogeochemical_state!`. In the mixed layer a class
+is either freshly produced, ``a_n = \alpha_n``, or in the steady state of the mixed layer as a whole,
+
+```math
+a_n \propto \max\left(0, \frac{\alpha_n \int P \, dz}{r_n \int \tau \, dz + \int L / C \, dz + w}\right),
+```
+
+where ``P`` and ``L`` are the production and consumption of the class by other processes, ``C`` its concentration
+and ``w`` its sinking speed. Below, over the time ``\Delta t = \Delta z / 2w`` to sink through half of a cell, each lability
+class decays at ``d_n = r_n \tau + L / C`` and is replenished by the production in fresh shares and by the transfer
+``Q`` from another class (such as the shrinking of large particles) in that class's shares ``b_n``:
+
+```math
+a_n = a_n^{\uparrow} e^{-d_n \Delta t} + \frac{(P \alpha_n + Q b_n)(1 - e^{-d_n \Delta t})}{d_n C},
+```
+
+where ``a_n^{\uparrow}`` is carried from the half cell above, and the shares carried on to the cell below are the same
+step again from ``a_n``. Both are normalised. The production and consumption are, unless given, the plankton's
+particulate production of the class and its grazing on it. The rates can be recomputed at an `update_interval`, as
+PISCES does once a day.
+
 ## PISCES's organic carbon
 
 PISCES (NEMO 4.2) has dissolved organic carbon (`DOC`) and small (`POC`) and large (`GOC`) particulate organic carbon. Its
@@ -69,18 +98,28 @@ The `DOC` to `POC` terms are NEMO's `zaggdoc` (shear and differential settling) 
 The particles remineralise into the `DOC` (`p4zpoc.F90`) at their lability's rate times ``\exp(0.0631 T)``, and the
 `GOC` also shrinks into `POC` at `solgoc` ``= 0.04 / 2.56 / (1 - 50^{-0.04})`` times its remineralisation rate. The
 `POC` sinks at `wsbio` = 2 m/day and the `GOC` at a speed which increases below the mixed layer and the euphotic zone
-when `wsbio2max > wsbio2` (`p4zsink.F90`). With the remineralisation rate of the mixed layer, `xremip` = 0.035 day⁻¹,
-for both particle classes, NEMO's default sinking parameters, and the `DOC` remineralising at the least rate of
+when `wsbio2max > wsbio2` (`p4zsink.F90`). The remineralisation rates of the particles come from their lability, with
+the `POC` steady and the `GOC` fresh in the mixed layer and the `GOC`'s shrinking carrying its lability into the `POC`.
+NEMO's production and consumption of the particles by the plankton and the aggregation are those of the plankton and
+the class transfers. With NEMO's default sinking parameters and the `DOC` remineralising at the least rate of
 `p4zrem.F90`:
 
 ```@example pisces
-@inline particle_remineralisation_rate(i, j, k, grid, bgc, fields, auxiliary_fields) =
-    0.035 / day * exp(0.0631 * @inbounds(fields.T[i, j, k]))
+using OceanBioME.Models.NutrientsPlanktonDetritusModels.DetritusModels: class_remineralisation_rate
+
+grid = RectilinearGrid(size = (1, 1, 20), extent = (1, 1, 400))
+
+lability = ReactivityContinuum(grid, (:POC, :GOC); mean_rate = 0.035 / day, # xremip
+                                                   mixed_layer_depth = 50,
+                                                   temperature_sensitivity = 0.0631,
+                                                   steady_mixed_layer = (:POC,),
+                                                   inflows = (; POC = :GOC),
+                                                   update_interval = day)
 
 solgoc = 0.04 / 2.56 / (1 - 50^(-0.04))
 
 @inline shrinking_rate(i, j, k, grid, bgc, fields, auxiliary_fields) =
-    solgoc * particle_remineralisation_rate(i, j, k, grid, bgc, fields, auxiliary_fields)
+    solgoc * class_remineralisation_rate(i, j, k, grid, bgc.detritus, Val(:GOC), bgc, fields, auxiliary_fields)
 
 wsbio2, wsbio2max, wsbio2scale = 50, 50, 5000 # m/day, m/day, m
 
@@ -88,11 +127,9 @@ wsbio2, wsbio2max, wsbio2scale = 50, 50, 5000 # m/day, m/day, m
 @inline goc_sinking_speed(i, j, k, grid, bgc, fields, auxiliary_fields) =
     (wsbio2 + max(0, wsbio2max - wsbio2) * max(0, -znode(i, j, k, grid, Center(), Center(), Face()) - 50) / wsbio2scale) / day
 
-grid = RectilinearGrid(size = (1, 1, 20), extent = (1, 1, 400))
-
 detritus = DissolvedParticulate(grid, :DOC, (:POC, :GOC);
                                 dissolved_remineralisation_rate = 2.74e-4 / day,
-                                particulate_remineralisation_rate = (particle_remineralisation_rate, particle_remineralisation_rate),
+                                particulate_remineralisation_rate = lability,
                                 dissolved_fraction_of_remineralisation = (1, 1),
                                 sinking_speeds = (2 / day, goc_sinking_speed),
                                 class_transfers = ClassTransfers(aggregation_terms...,
