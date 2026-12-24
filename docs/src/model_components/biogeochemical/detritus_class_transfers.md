@@ -102,3 +102,12 @@ detritus = DissolvedParticulate(grid, :DOC, (:POC, :GOC);
 
 The remineralisation rate of the `DOC` here is a placeholder: PISCES's depends on a bacterial biomass, the
 temperature, the oxygen and the nutrients (`p4zrem.F90`), and is a function of the same form.
+
+## Iron and biogenic silica carried by the classes
+
+A `DissolvedParticulate`'s particulate classes may carry iron and biogenic silica as tracers of their own, named by its
+`particulate_iron` (e.g. `(POC = :sPFe, GOC = :bPFe)`) and `biogenic_silica` (e.g. `(GOC = :PSi,)`). Each sinks at its
+class's speed. The iron of a class is remineralised to the nutrients' iron at the class's remineralisation rate, and
+moves between the classes which carry iron at the rates the class transfers move their organic matter: where the
+transfers move a fraction of `POC` to `GOC`, the same fraction of `sPFe` becomes `bPFe`. The plankton put iron into each
+class (their `particulate_iron_production` of the class) and make the biogenic silica (their `solid_silicon_waste`).

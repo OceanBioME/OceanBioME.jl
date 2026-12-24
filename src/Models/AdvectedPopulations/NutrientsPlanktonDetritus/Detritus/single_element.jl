@@ -36,8 +36,14 @@ Keyword Arguments
 - `open_bottom`: whether particulate detritus can sink out of the bottom of the domain
 - `class_transfers`: `nothing` or the [`ClassTransfers`](@ref) between the classes, which need the classes to be
   tracers, so cannot be used with `implicit_sinking`
+- `particulate_iron`: `nothing`, or a `NamedTuple` of the tracer of the iron (mmol Fe/m³) each particulate class carries,
+  e.g. `(POC = :sPFe, GOC = :bPFe)`; the iron sinks with its class, is remineralised to the nutrients' iron at its
+  class's rate and moves between the classes which carry iron as the class transfers move them, and the plankton put
+  iron into it (their `particulate_iron_production` of its class)
+- `biogenic_silica`: `nothing`, or a `NamedTuple` of the tracer of the biogenic silica (mmol Si/m³) one particulate
+  class carries, e.g. `(GOC = :PSi,)`; it sinks with its class and the plankton make it (their `solid_silicon_waste`)
 """
-struct DissolvedParticulate{N, M, DN, PN, FN, FM, SK, RN, RM, CT} <: AbstractSinkingDetritus{SK}
+struct DissolvedParticulate{N, M, DN, PN, FN, FM, SK, RN, RM, CT, PI, BS} <: AbstractSinkingDetritus{SK}
          dissolved_remineralisation_rate :: RN
        particulate_remineralisation_rate :: RM
 
@@ -49,6 +55,8 @@ struct DissolvedParticulate{N, M, DN, PN, FN, FM, SK, RN, RM, CT} <: AbstractSin
                                  sinking :: SK
 
                          class_transfers :: CT
+                        particulate_iron :: PI
+                         biogenic_silica :: BS
 end
 
 function DissolvedParticulate(FT = Float64;
@@ -60,7 +68,9 @@ function DissolvedParticulate(FT = Float64;
                               sinking,
                               dissolved_names,
                               particulate_names,
-                              class_transfers = nothing)
+                              class_transfers = nothing,
+                              particulate_iron = nothing,
+                              biogenic_silica = nothing)
 
     sinking isa ImplicitSinking && !isnothing(class_transfers) &&
         throw(ArgumentError("Class transfers need the particulate classes to be tracers, so cannot be used with implicit sinking"))
@@ -73,6 +83,8 @@ function DissolvedParticulate(FT = Float64;
     dissolved_waste_partitioning = convert.(FT, dissolved_waste_partitioning)
     particulate_waste_partitioning = convert.(FT, particulate_waste_partitioning)
     dissolved_fraction_of_remineralisation = convert.(FT, dissolved_fraction_of_remineralisation)
+    particulate_iron = class_contents(particulate_iron)
+    biogenic_silica = class_contents(biogenic_silica)
 
     return DissolvedParticulate{length(dissolved_names),
                                 length(particulate_names),
@@ -83,17 +95,21 @@ function DissolvedParticulate(FT = Float64;
                                 typeof(sinking),
                                 typeof(dissolved_remineralisation_rate),
                                 typeof(particulate_remineralisation_rate),
-                                typeof(class_transfers)}(dissolved_remineralisation_rate,
-                                                       particulate_remineralisation_rate,
-                                                       dissolved_waste_partitioning,
-                                                       particulate_waste_partitioning,
-                                                       dissolved_fraction_of_remineralisation,
-                                                       sinking,
-                                                       class_transfers)
+                                typeof(class_transfers),
+                                typeof(particulate_iron),
+                                typeof(biogenic_silica)}(dissolved_remineralisation_rate,
+                                                         particulate_remineralisation_rate,
+                                                         dissolved_waste_partitioning,
+                                                         particulate_waste_partitioning,
+                                                         dissolved_fraction_of_remineralisation,
+                                                         sinking,
+                                                         class_transfers,
+                                                         particulate_iron,
+                                                         biogenic_silica)
 end
 
 required_biogeochemical_tracers(dp::DissolvedParticulate{N, M, DN, PN}) where {N, M, DN, PN} =
-    (DN..., PN...)
+    (DN..., PN..., content_tracers(dp.particulate_iron)..., content_tracers(dp.biogenic_silica)...)
 
 required_biogeochemical_tracers(dp::DissolvedParticulate{N, M, DN, PN, <:Any, <:Any, <:ImplicitSinking}) where {N, M, DN, PN} =
     (DN...,)
@@ -113,7 +129,9 @@ function DissolvedParticulate(grid::AbstractGrid{FT}, dissolved_names = :DOM, pa
                               implicit_sinking = false,
                               store_flux = false,
                               open_bottom = true,
-                              class_transfers = nothing) where FT
+                              class_transfers = nothing,
+                              particulate_iron = nothing,
+                              biogenic_silica = nothing) where FT
 
     particulate_names = possibly_tuple(particulate_names)
 
@@ -134,7 +152,9 @@ function DissolvedParticulate(grid::AbstractGrid{FT}, dissolved_names = :DOM, pa
                                 sinking,
                                 dissolved_names,
                                 particulate_names,
-                                class_transfers)
+                                class_transfers,
+                                particulate_iron,
+                                biogenic_silica)
 end
 
 possibly_tuple(names) = names
@@ -180,12 +200,16 @@ default_partitioning(::Symbol, FT=Float64) = one(FT)
         return quote
             $(Expr(:meta, :inline))
             @inbounds +(
-                particulate_production(i, j, k, grid, bgc, fields, auxiliary_fields) * detritus.particulate_waste_partitioning[$m]
+                particulate_class_production(i, j, k, grid, bgc.plankton, val_name, detritus.particulate_waste_partitioning[$m], bgc, fields, auxiliary_fields)
               - grazing(i, j, k, grid, val_name, bgc.plankton, bgc, fields, auxiliary_fields)
               - class_remineralisation_rate(i, j, k, grid, detritus, val_name, bgc, fields, auxiliary_fields) * fields[$tracer][i, j, k],
               $(transfers...)
             )
         end
+    elseif !isnothing(content_index(fieldtype(detritus, :particulate_iron), name))
+        return :(particulate_iron_tendency(i, j, k, grid, detritus, val_name, bgc, fields, auxiliary_fields))
+    elseif !isnothing(content_index(fieldtype(detritus, :biogenic_silica), name))
+        return :(biogenic_silica_tendency(i, j, k, grid, detritus, bgc, fields, auxiliary_fields))
     else
         return :(zero($FT))
     end
@@ -208,9 +232,13 @@ Return the rate (1/s) at which each unit of the class `val_name` of `detritus` i
     end
 end
 
-# only the particulate classes sink
+# only the particulate classes, with the iron and biogenic silica they carry, sink
 @inline @generated function component_drift_velocity(detritus::DissolvedParticulate{N, M, DN, PN, <:Any, <:Any, <:ExplicitSinking}, ::Val{name}, fallback) where {N, M, DN, PN, name}
-    m = findfirst(==(name), PN)
+    PI, BS = fieldtype(detritus, :particulate_iron), fieldtype(detritus, :biogenic_silica)
+    iron, silica = content_index(PI, name), content_index(BS, name)
+
+    class = !isnothing(iron) ? content_class(PI, iron) : !isnothing(silica) ? content_class(BS, silica) : name
+    m = findfirst(==(class), PN)
 
     return isnothing(m) ? :fallback : :(detritus.sinking.sinking_speeds[$m])
 end
@@ -220,7 +248,7 @@ end
 
     return quote
         $(Expr(:meta, :inline))
-        particulate_production(i, j, k, grid, bgc, fields, aux) * detritus.particulate_waste_partitioning[$m]
+        particulate_class_production(i, j, k, grid, bgc.plankton, Val($(QuoteNode(name))), detritus.particulate_waste_partitioning[$m], bgc, fields, aux)
     end
 end
 
@@ -229,6 +257,11 @@ end
 @inline particulate_production(i, j, k, grid, bgc, fields, auxiliary_fields) =
     solid_waste(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields) -
     hard_organic_production(i, j, k, grid, bgc.inorganic_carbon, bgc, fields, auxiliary_fields)
+
+# the particulate production of the class `name`, whose share of the solid waste is `fraction` unless the plankton
+# route their solid waste to the classes themselves
+@inline particulate_class_production(i, j, k, grid, plankton, ::Val, fraction, bgc, fields, auxiliary_fields) =
+    particulate_production(i, j, k, grid, bgc, fields, auxiliary_fields) * fraction
 
 @inline @generated function dissolved_remineralisation(i, j, k, grid, detritus::DissolvedParticulate{N, M, DN, PN}, bgc::NPD_DP{FT}, fields, auxiliary_fields) where {N, M, DN, PN, FT}
     combined = Expr(:block)
@@ -331,13 +364,17 @@ function Adapt.adapt_structure(to, detritus::DissolvedParticulate{N, M, DN, PN, 
                                 typeof(sinking),
                                 typeof(dissolved_remineralisation_rate),
                                 typeof(particulate_remineralisation_rate),
-                                typeof(class_transfers)}(dissolved_remineralisation_rate,
-                                                       particulate_remineralisation_rate,
-                                                       detritus.dissolved_waste_partitioning,
-                                                       detritus.particulate_waste_partitioning,
-                                                       detritus.dissolved_fraction_of_remineralisation,
-                                                       sinking,
-                                                       class_transfers)
+                                typeof(class_transfers),
+                                typeof(detritus.particulate_iron),
+                                typeof(detritus.biogenic_silica)}(dissolved_remineralisation_rate,
+                                                                  particulate_remineralisation_rate,
+                                                                  detritus.dissolved_waste_partitioning,
+                                                                  detritus.particulate_waste_partitioning,
+                                                                  detritus.dissolved_fraction_of_remineralisation,
+                                                                  sinking,
+                                                                  class_transfers,
+                                                                  detritus.particulate_iron,
+                                                                  detritus.biogenic_silica)
 end
 
 Base.summary(dp::DissolvedParticulate{N, M}) where {N, M} =
@@ -365,6 +402,11 @@ function Base.show(io::IO, dp::DissolvedParticulate{N, M, ND, NP, <:Any, <:Any, 
 
     if !isnothing(dp.class_transfers)
         msg *= "├── " * replace(sprint(show, dp.class_transfers), "\n" => "\n│   ") * "\n"
+    end
+
+    for (contents, name) in ((dp.particulate_iron, "Particulate iron"), (dp.biogenic_silica, "Biogenic silica"))
+        isnothing(contents) ||
+            (msg *= "├── $name : " * join(map(((class, tracer),) -> "$(tracer_name(tracer)) in $(tracer_name(class))", contents), ", ") * "\n")
     end
 
     msg *= "└── Particle sinking speeds\n"

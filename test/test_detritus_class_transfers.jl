@@ -1,10 +1,11 @@
 include("dependencies_for_runtests.jl")
 
 using Oceananigans.Architectures: on_architecture
-using Oceananigans.Biogeochemistry: biogeochemical_auxiliary_fields
+using Oceananigans.Biogeochemistry: biogeochemical_auxiliary_fields, biogeochemical_drift_velocity
 using Oceananigans.Grids: znode, Center, Face
 using OceanBioME: conserved_tracers
-using OceanBioME.Models.NutrientsPlanktonDetritusModels.DetritusModels: class_transfer_rate, class_remineralisation_rate
+using OceanBioME.Models.NutrientsPlanktonDetritusModels.DetritusModels: class_transfer_rate, class_remineralisation_rate,
+                                                                      particulate_iron_remineralisation
 
 const nemo_aggregation_unit = 1e-6 / day # (mol C/L)⁻¹ day⁻¹ in (mmol C/m³)⁻¹ s⁻¹
 
@@ -206,5 +207,49 @@ class_tendency(model, name, k) =
 
         @test eltype(model.tracers.GOC) == Float32
         @test all(isfinite, on_architecture(CPU(), interior(model.tracers.GOC)))
+    end
+
+    @testset "Particulate iron and biogenic silica" begin
+        grid = RectilinearGrid(architecture; size = (1, 1, 4), extent = (1, 1, 200))
+        fragmentation = 1e-7
+
+        detritus = DissolvedParticulate(grid, :DOC, (:POC, :GOC); particulate_remineralisation_rate = (2e-7, 5e-8),
+                                        class_transfers = ClassTransfers(pisces_aggregation()...,
+                                                                         Fragmentation(source = :GOC, destination = :POC, rate = fragmentation);
+                                                                         shear = mixed_layer_shear),
+                                        particulate_iron = (POC = :sPFe, GOC = :bPFe),
+                                        biogenic_silica = (GOC = :PSi,))
+
+        biogeochemistry = NutrientsPlanktonDetritus(grid; plankton = Abiotic(), detritus,
+                                                          nutrients = Nutrients(; nitrogen = OceanBioME.N, iron = OceanBioME.Fe, silicate = OceanBioME.Si))
+
+        model = NonhydrostaticModel(grid; biogeochemistry, advection = nothing)
+
+        @test (:sPFe, :bPFe, :PSi) ⊆ keys(model.tracers)
+
+        set!(model, DOC = 60, POC = 4, GOC = 1, N = 2, Fe = 1e-3, sPFe = 2e-5, bPFe = 4e-6, PSi = 0.05)
+
+        npd = model.biogeochemistry.underlying_biogeochemistry
+        transfer(source, destination, k) =
+            class_transfer_rate(1, 1, k, grid, npd.detritus, Val(source), Val(destination), npd, model.tracers, model.tracers)
+
+        CUDA.@allowscalar for k in 1:size(grid, 3)
+            # the iron sinks with, remineralises at the rate of and moves between the classes at the rates of the organic matter
+            @test transfer(:GOC, :POC, k) == fragmentation
+            @test class_tendency(model, :sPFe, k) ≈ -2e-7 * 2e-5 + fragmentation * 4e-6 - transfer(:POC, :GOC, k) * 2e-5 rtol = 1e-12
+            @test class_tendency(model, :bPFe, k) ≈ -5e-8 * 4e-6 - fragmentation * 4e-6 + transfer(:POC, :GOC, k) * 2e-5 rtol = 1e-12
+            @test particulate_iron_remineralisation(1, 1, k, grid, npd.detritus, npd, model.tracers, model.tracers) ≈ 2e-7 * 2e-5 + 5e-8 * 4e-6 rtol = 1e-12
+            @test class_tendency(model, :PSi, k) == 0
+        end
+
+        @test (:sPFe, :bPFe) ⊆ keys(conserved_tracers(model.biogeochemistry).iron)
+        @test :PSi in keys(conserved_tracers(model.biogeochemistry).silicate)
+
+        bgc = model.biogeochemistry
+        @test biogeochemical_drift_velocity(bgc, Val(:sPFe)) === biogeochemical_drift_velocity(bgc, Val(:POC))
+        @test biogeochemical_drift_velocity(bgc, Val(:bPFe)) === biogeochemical_drift_velocity(bgc, Val(:GOC))
+        @test biogeochemical_drift_velocity(bgc, Val(:PSi)) === biogeochemical_drift_velocity(bgc, Val(:GOC))
+
+        @test occursin("├── Particulate iron : sPFe in POC, bPFe in GOC\n├── Biogenic silica : PSi in GOC", sprint(show, detritus))
     end
 end
