@@ -666,7 +666,8 @@ end
 """
     burial_diagnostics(model)
 
-Return a `NamedTuple` of the fluxes of `model`'s [`BurialSediment`](@ref) on the floor, positive out of the ocean:
+Return a `NamedTuple` of the fluxes of `model`'s [`BurialSediment`](@ref) or [`MetamodelBurialSediment`](@ref) on the floor,
+positive out of the ocean. With a `BurialSediment`:
 
 - `organic_P_floor_flux` and `organic_P_burial` (mmol P m⁻² s⁻¹)
 - `Fe_burial` (mmol Fe m⁻² s⁻¹), where the model has iron
@@ -681,9 +682,18 @@ With implicitly sinking [`MultiElementRefractoryDissolvedParticulate`](@ref) det
 - `PFe_floor_flux` and `Fe_burial` (mmol Fe m⁻² s⁻¹), where the model has iron
 - `sedimentary_denitrification` (mmol N m⁻² s⁻¹) and `other_remineralisation` (mmol C m⁻² s⁻¹), where the sediment
   has a `sedimentary_denitrification_coefficient`
+
+With a `MetamodelBurialSediment`, in mmol per m² per s:
+
+- `POC_floor_flux` and `POC_burial`, the organic carbon reaching the floor and buried
+- `sedimentary_denitrification`, `oxic_remineralisation` and `returned_organic_carbon`, the organic carbon (not
+  buried) which is denitrified, remineralised with oxygen, and returned as dissolved organic carbon
+- `PFe_floor_flux` and `Fe_burial`, the iron of the particles reaching the floor, all of which is buried
+- `CaCO₃_floor_flux` and `CaCO₃_burial`, and `silica_floor_flux` and `silica_burial`
 """
-function burial_diagnostics(model)
-    sediment = model.biogeochemistry.sediment
+burial_diagnostics(model) = burial_diagnostics(model, model.biogeochemistry.sediment)
+
+function burial_diagnostics(model, sediment::BurialSediment)
     npd = model.biogeochemistry.underlying_biogeochemistry
     tracers = model.tracers
     fields = floor_water_fields(model)

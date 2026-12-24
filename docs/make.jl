@@ -87,7 +87,8 @@ sediments_pages = [
     "Overview" => "model_components/sediments/index.md",
     "Simple Multi-G" => "model_components/sediments/simple_multi_g.md",
     "Instant remineralisation" => "model_components/sediments/instant_remineralisation.md",
-    "Burial" => "model_components/sediments/burial.md"
+    "Burial" => "model_components/sediments/burial.md",
+    "Metamodel burial" => "model_components/sediments/metamodel_burial_sediment.md"
 ]
 
 individuals_pages = [
