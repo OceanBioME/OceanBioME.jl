@@ -100,7 +100,7 @@ pisces_sinking_speeds(grid, case, column) =
     (pisces_namelist_parameter(case, "wsbio") / day, pisces_large_particle_sinking_speed(case, pisces_environment(grid, case, column)))
 
 """
-    pisces_phytoplankton_model(arch, case, column; nitrogen, detritus, light_attenuation, inorganic_carbon, sediment, advection)
+    pisces_phytoplankton_model(arch, case, column; nitrogen, detritus, light_attenuation)
 
 A model of `column` of `case` with a `PISCESPlankton` with NEMO's nanophytoplankton and diatoms, the detritus classes
 `DOC`, `POC` and `GOC` and an `ExplicitCalciumCarbonate` given NEMO's calcite saturation, NEMO's state and light
@@ -108,18 +108,14 @@ A model of `column` of `case` with a `PISCESPlankton` with NEMO's nanophytoplank
 and silicate half saturation NEMO carried into the step. Its detritus carries NEMO's particulate iron and biogenic
 silica, which dissolves by a [`pisces_silica_dissolution`](@ref) with the plankton's mixed layer and euphotic depth. The
 `nitrogen` nutrient, the `detritus` as a function of the grid and the plankton, and the `light_attenuation` as a
-function of the grid, the `inorganic_carbon` as a function of the grid and NEMO's calcite saturation, the `sediment` as
-a function of the grid, and the `advection`, may be given.
+function of the grid may be given.
 """
 function pisces_phytoplankton_model(arch, case, column; nitrogen = NitrateAmmonia(),
                                     detritus = (grid, plankton) -> DissolvedParticulate(grid, :DOC, (:POC, :GOC); sinking_speeds = pisces_sinking_speeds(grid, case, column),
                                                                                         pisces_particle_contents...,
                                                                                         silica_dissolution = pisces_silica_dissolution(grid, case, column; plankton.mixed_layer,
                                                                                                                                                          plankton.euphotic_depth)),
-                                    light_attenuation = grid -> pisces_light(grid, case, column),
-                                    inorganic_carbon = (grid, saturation) -> ExplicitCalciumCarbonate(grid; prescribed_saturation = saturation),
-                                    sediment = grid -> nothing,
-                                    advection = nothing)
+                                    light_attenuation = grid -> pisces_light(grid, case, column))
     grid = pisces_column_grid(arch, case, column)
 
     centre(values) = (field = CenterField(grid); set_from_reference!(field, values, column); field)
@@ -133,12 +129,11 @@ function pisces_phytoplankton_model(arch, case, column; nitrogen = NitrateAmmoni
                                                       nutrients = Nutrients(nitrogen, OceanBioME.PO₄, OceanBioME.Fe, OceanBioME.Si),
                                                       detritus = detritus(grid, plankton),
                                                       light_attenuation = light_attenuation(grid),
-                                                      inorganic_carbon = inorganic_carbon(grid, centre(pisces_variable(case, "F_lys_zomegaca"))),
-                                                      sediment = sediment(grid),
+                                                      inorganic_carbon = ExplicitCalciumCarbonate(grid; prescribed_saturation = centre(pisces_variable(case, "F_lys_zomegaca"))),
                                                       oxygen = pisces_oxygen(case))
 
     model = NonhydrostaticModel(grid; biogeochemistry, auxiliary_fields, tracers = :T,
-                                      buoyancy = nothing, advection, closure = nothing)
+                                      buoyancy = nothing, advection = nothing, closure = nothing)
 
     nemo_names = merge((NO₃ = "NO3", NH₄ = "NH4", PO₄ = "PO4", Fe = "Fer", Si = "Si", DOC = "DOC", POC = "POC", GOC = "GOC",
                         DIC = "DIC", Alk = "Alkalini", CaCO₃ = "CaCO3", O₂ = "O2", sPFe = "SFe", bPFe = "BFe", PSi = "GSi"),
