@@ -63,8 +63,6 @@ end
 
 parameter_pages = ["$name" => "generated/$(name)_parameters.md" for name in model_names]
 
-pisces_pages = ["PISCES" => "model_components/biogeochemical/PISCES/PISCES.md",
-                "Queries" => "model_components/biogeochemical/PISCES/notable_differences.md"]
 
 bgc_pages = [
     "Overview" => "model_components/biogeochemical/index.md",
@@ -80,7 +78,6 @@ bgc_pages = [
     "ManyPhytoZoo" => "model_components/biogeochemical/many_phyto_zoo.md",
     "PISCESPlankton" => "model_components/biogeochemical/pisces_plankton.md",
     "MARBL" => "model_components/biogeochemical/MARBL.md",
-    "PISCES" => pisces_pages
 ]
 
 sediments_pages = [
