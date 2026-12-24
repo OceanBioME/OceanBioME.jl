@@ -64,6 +64,29 @@ step again from ``a_n``. Both are normalised. The production and consumption are
 particulate production of the class and its grazing on it. The rates can be recomputed at an `update_interval`, as
 PISCES does once a day.
 
+## Remineralisation of dissolved matter by bacteria
+
+An [`ImplicitBacterialRemineralisation`](@ref), given as the `dissolved_remineralisation_rate`, remineralises a dissolved class
+by bacteria which are not a tracer, as PISCES (`p4zrem.F90`, NEMO 4.2), at
+
+```math
+\max\left(\rho \, L \, B, r_{\min}\right),
+```
+
+where ``B`` is the bacterial carbon, ``L`` the limitation of the bacteria by nitrogen, phosphate, iron and the dissolved
+organic carbon, ``\rho`` the `rate_per_bacterial_carbon` and ``r_{\min}`` the `minimum_rate`. The bacterial carbon is
+``B = 0.6 Z^{0.6}`` of the zooplankton carbon ``Z`` above the deepest of the mixed layer and euphotic depths ``D`` and
+``B(D) (D / z)^{0.683}`` at depth ``z`` below it, recomputed in the detritus's `update_biogeochemical_state!`. The
+zooplankton carbon is the plankton's `zooplankton_carbon`, zero by default, or given.
+
+## Organic matter of fixed nitrogen
+
+With a `fixed_nitrogen_partitioning`, a `NamedTuple` by class name, the detritus takes those fractions of the nitrogen
+fixed by the nutrients' `nitrogen_fixation` (see [`NitrateAmmonia`](@ref)) into its classes, with the carbon, phosphate
+and iron at the plankton's ratios, from the nutrients and the dissolved inorganic carbon; the rest of the fixed nitrogen
+is ammonium. PISCES puts a third into dissolved, two ninths into small and a ninth into large particulate organic matter
+(`p4zsed.F90:248-257`).
+
 ## PISCES's organic carbon
 
 PISCES (NEMO 4.2) has dissolved organic carbon (`DOC`) and small (`POC`) and large (`GOC`) particulate organic carbon. Its
@@ -101,8 +124,9 @@ The particles remineralise into the `DOC` (`p4zpoc.F90`) at their lability's rat
 when `wsbio2max > wsbio2` (`p4zsink.F90`). The remineralisation rates of the particles come from their lability, with
 the `POC` steady and the `GOC` fresh in the mixed layer and the `GOC`'s shrinking carrying its lability into the `POC`.
 NEMO's production and consumption of the particles by the plankton and the aggregation are those of the plankton and
-the class transfers. With NEMO's default sinking parameters and the `DOC` remineralising at the least rate of
-`p4zrem.F90`:
+the class transfers. The `DOC` is remineralised by bacteria, whose zooplankton are those of the plankton, and
+takes a third of the nitrogen fixed by implicit diazotrophs, the `POC` two ninths and the `GOC` a ninth. With NEMO's
+default sinking parameters:
 
 ```@example pisces
 using OceanBioME.Models.NutrientsPlanktonDetritusModels.DetritusModels: class_remineralisation_rate
@@ -128,17 +152,15 @@ wsbio2, wsbio2max, wsbio2scale = 50, 50, 5000 # m/day, m/day, m
     (wsbio2 + max(0, wsbio2max - wsbio2) * max(0, -znode(i, j, k, grid, Center(), Center(), Face()) - 50) / wsbio2scale) / day
 
 detritus = DissolvedParticulate(grid, :DOC, (:POC, :GOC);
-                                dissolved_remineralisation_rate = 2.74e-4 / day,
+                                dissolved_remineralisation_rate = ImplicitBacterialRemineralisation(grid; mixed_layer_depth = 50, euphotic_depth = 50),
                                 particulate_remineralisation_rate = lability,
                                 dissolved_fraction_of_remineralisation = (1, 1),
                                 sinking_speeds = (2 / day, goc_sinking_speed),
                                 class_transfers = ClassTransfers(aggregation_terms...,
                                                                  Fragmentation(source = :GOC, destination = :POC, rate = shrinking_rate);
-                                                                 shear = xdiss))
+                                                                 shear = xdiss),
+                                fixed_nitrogen_partitioning = (DOC = 1/3, POC = 2/9, GOC = 1/9))
 ```
-
-The remineralisation rate of the `DOC` here is a placeholder: PISCES's depends on a bacterial biomass, the
-temperature, the oxygen and the nutrients (`p4zrem.F90`), and is a function of the same form.
 
 ## Iron and biogenic silica carried by the classes
 
