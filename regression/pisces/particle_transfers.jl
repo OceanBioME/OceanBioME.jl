@@ -1,11 +1,9 @@
 using OceanBioME: OceanBioME, NutrientsPlanktonDetritus, Nutrients, DissolvedParticulate, ClassTransfers, AggregationTerm,
-                  Fragmentation, PrescribedPhotosyntheticallyActiveRadiation, mixed_layer_depth
-using OceanBioME.Light: euphotic_depth
+                  Fragmentation, DepthDependantSinkingSpeed, PrescribedPhotosyntheticallyActiveRadiation
 using OceanBioME.Models.NutrientsPlanktonDetritusModels: Abiotic
 using OceanBioME.Models.NutrientsPlanktonDetritusModels.DetritusModels: class_transfer_rate, class_remineralisation_rate
 using Oceananigans.AbstractOperations: KernelFunctionOperation
 using Oceananigans.Fields: ConstantField
-using Oceananigans.Grids: znode
 using Oceananigans.TimeSteppers: update_state!
 using Oceananigans.Units: day
 
@@ -36,31 +34,12 @@ const pisces_aggregation_terms =
 
 const solgoc = 0.04 / 2.56 / (1 - 50^(-0.04)) # p4zpoc.F90:535
 
-# NEMO's sinking speed of the large particles at the bottom face of cell `k` below the deeper of the mixed layer and
-# the euphotic depth (p4zsink.F90:89-93)
-struct PISCESLargeParticleSinkingSpeed{FT, M, E}
-             speed :: FT # m/s
-     maximum_speed :: FT # m/s
-      length_scale :: FT # m
-       mixed_layer :: M
-    euphotic_depth :: E
-end
-
-OceanBioME.Adapt.@adapt_structure PISCESLargeParticleSinkingSpeed
-
-OceanBioME.update_column_properties!(model, w::PISCESLargeParticleSinkingSpeed) =
-    update_column_properties!(model, (w.mixed_layer, w.euphotic_depth))
-
+# NEMO's sinking speed of the large particles (p4zsink.F90:89-93), with the mixed layer and euphotic depth of `environment`
 pisces_large_particle_sinking_speed(case, environment) =
-    PISCESLargeParticleSinkingSpeed(pisces_namelist_parameter(case, "wsbio2") / day, pisces_namelist_parameter(case, "wsbio2max") / day,
-                                    pisces_namelist_parameter(case, "wsbio2scale"), environment.mixed_layer, environment.euphotic_depth)
-
-@inline function (w::PISCESLargeParticleSinkingSpeed)(i, j, k, grid, bgc, fields, auxiliary_fields)
-    depth = -znode(i, j, k, grid, Center(), Center(), Face())
-    top = max(euphotic_depth(i, j, w.euphotic_depth), mixed_layer_depth(i, j, w.mixed_layer))
-
-    return w.speed + max(0, w.maximum_speed - w.speed) * max(0, depth - top) / w.length_scale
-end
+    DepthDependantSinkingSpeed(; minimum_speed = pisces_namelist_parameter(case, "wsbio2") / day,
+                                 maximum_speed = pisces_namelist_parameter(case, "wsbio2max") / day,
+                                 length_scale = pisces_namelist_parameter(case, "wsbio2scale"),
+                                 environment.mixed_layer, environment.euphotic_depth)
 
 function pisces_detritus_model(grid, case, column; terms, environment, auxiliary_fields = NamedTuple())
     parameter(name) = pisces_namelist_parameter(case, name)

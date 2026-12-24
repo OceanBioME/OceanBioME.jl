@@ -36,7 +36,8 @@ import Oceananigans.Biogeochemistry:
                     open_bottom = true,
                     carbon_chemistry = CarbonChemistry(),
                     prescribed_saturation = nothing,
-                    nitrogen_only_alkalinity = false)
+                    nitrogen_only_alkalinity = false,
+                    pH = nothing)
 
 The inorganic carbon component for the `inorganic_carbon` slot of a
 [`NutrientsPlanktonDetritus`](@ref) model that tracks calcium carbonate (`CaCO₃`) **explicitly** as its own
@@ -164,8 +165,11 @@ Keyword Arguments
   being computed with `carbon_chemistry`
 - `nitrogen_only_alkalinity`: whether the alkalinity changes by exactly one for each nitrate or ammonium transformed,
   as in MARBL, rather than also with the phosphate which the plankton take up and release with nitrogen
+- `pH`: `nothing`, or a field into which the total scale pH of the `DIC` and `Alk` (of the first replicate) is computed
+  with `carbon_chemistry` each time the state is updated, for other components to read (e.g. an
+  [`IronPrecipitation`](@ref))
 """
-struct ExplicitCalciumCarbonate{N, R, CC, SV, SS, D} <: AbstractInorganicCarbon{N}
+struct ExplicitCalciumCarbonate{N, R, CC, SV, SS, D, PH} <: AbstractInorganicCarbon{N}
                         calcium_carbonate_dissolution_rate :: R
                     calcium_carbonate_dissolution_exponent :: R
                    calcium_carbonate_dissolution_threshold :: D
@@ -176,6 +180,7 @@ struct ExplicitCalciumCarbonate{N, R, CC, SV, SS, D} <: AbstractInorganicCarbon{
                                           sinking_velocity :: SV
                               calcium_carbonate_saturation :: SS
                                   nitrogen_only_alkalinity :: Bool
+                                                        pH :: PH
 
     ExplicitCalciumCarbonate{N}(calcium_carbonate_dissolution_rate::R,
                        calcium_carbonate_dissolution_exponent::R,
@@ -186,8 +191,9 @@ struct ExplicitCalciumCarbonate{N, R, CC, SV, SS, D} <: AbstractInorganicCarbon{
                        carbon_chemistry::CC,
                        sinking_velocity::SV,
                        calcium_carbonate_saturation::SS,
-                       nitrogen_only_alkalinity) where {N, R, CC, SV, SS, D} =
-        new{N, R, CC, SV, SS, D}(calcium_carbonate_dissolution_rate,
+                       nitrogen_only_alkalinity,
+                       pH::PH = nothing) where {N, R, CC, SV, SS, D, PH} =
+        new{N, R, CC, SV, SS, D, PH}(calcium_carbonate_dissolution_rate,
                               calcium_carbonate_dissolution_exponent,
                               calcium_carbonate_dissolution_threshold,
                               calcium_carbonate_near_saturation_dissolution_exponent,
@@ -196,7 +202,8 @@ struct ExplicitCalciumCarbonate{N, R, CC, SV, SS, D} <: AbstractInorganicCarbon{
                               carbon_chemistry,
                               sinking_velocity,
                               calcium_carbonate_saturation,
-                              nitrogen_only_alkalinity)
+                              nitrogen_only_alkalinity,
+                              pH)
 end
 
 """
@@ -228,7 +235,8 @@ function ExplicitCalciumCarbonate(grid::AbstractGrid{FT};
                          open_bottom = true,
                          carbon_chemistry = CarbonChemistry(FT),
                          prescribed_saturation = nothing,
-                         nitrogen_only_alkalinity = false) where FT
+                         nitrogen_only_alkalinity = false,
+                         pH = nothing) where FT
 
     isnothing(carbon_chemistry) && isnothing(prescribed_saturation) &&
         throw(ArgumentError("ExplicitCalciumCarbonate needs a carbon_chemistry unless it is given a prescribed_saturation"))
@@ -260,7 +268,8 @@ function ExplicitCalciumCarbonate(grid::AbstractGrid{FT};
                                        isnothing(prescribed_saturation) ? carbon_chemistry : nothing,
                                        sinking_velocity,
                                        calcium_carbonate_saturation,
-                                       nitrogen_only_alkalinity)
+                                       nitrogen_only_alkalinity,
+                                       pH)
 end
 
 const NPD_EC{FT} = NPD{FT, <:Any, <:Any, <:Any, <:ExplicitCalciumCarbonate}
@@ -357,8 +366,12 @@ function update_biogeochemical_state!(model, ic::ExplicitCalciumCarbonate, npd::
         compute_carbonate_system!(calcium_carbonate_saturation, ic.carbon_chemistry, saturation, model, carbonate_names)
     end
 
+    isnothing(ic.pH) || compute_carbonate_system!(total_pH, ic.carbon_chemistry, ic.pH, model, first(carbonate_field_names(ic)))
+
     return nothing
 end
+
+@inline total_pH(carbon_chemistry; kwargs...) = carbon_chemistry(; output = Val(:pHᵗ), kwargs...)
 
 # a prescribed saturation is kept as it is
 update_biogeochemical_state!(model, ::ExplicitCalciumCarbonate{<:Any, <:Any, Nothing}, npd::NPD) = nothing
@@ -448,7 +461,8 @@ Adapt.adapt_structure(to, ic::ExplicitCalciumCarbonate{N}) where N =
                        adapt(to, ic.carbon_chemistry),
                        adapt(to, ic.sinking_velocity),
                        adapt(to, ic.calcium_carbonate_saturation),
-                       ic.nitrogen_only_alkalinity)
+                       ic.nitrogen_only_alkalinity,
+                       adapt(to, ic.pH))
 
 Base.summary(ic::ExplicitCalciumCarbonate{1}) =
     string("ExplicitCalciumCarbonate $(required_biogeochemical_tracers(ic))")
