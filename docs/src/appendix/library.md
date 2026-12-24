@@ -48,48 +48,6 @@ Modules = [OceanBioME.Models.NutrientsPlanktonDetritusModels.InorganicCarbonMode
 Modules = [OceanBioME.Models.NutrientsPlanktonDetritusModels.OxygenModels]
 ```
 
-### Pelagic Interactions Scheme for Carbon and Ecosystem Studies (PISCES)
-
-```@autodocs
-Modules = [OceanBioME.Models.PISCESModel]
-```
-
-```@autodocs
-Modules = [OceanBioME.Models.PISCESModel.DissolvedOrganicMatter]
-```
-
-```@autodocs
-Modules = [OceanBioME.Models.PISCESModel.ParticulateOrganicMatter]
-```
-
-```@autodocs
-Modules = [OceanBioME.Models.PISCESModel.Iron]
-```
-
-```@autodocs
-Modules = [OceanBioME.Models.PISCESModel.InorganicCarbons]
-```
-
-```@autodocs
-Modules = [OceanBioME.Models.PISCESModel.Zooplankton]
-```
-
-```@autodocs
-Modules = [OceanBioME.Models.PISCESModel.Phytoplankton]
-```
-
-```@autodocs
-Modules = [OceanBioME.Models.PISCESModel.Phosphates]
-```
-
-```@autodocs
-Modules = [OceanBioME.Models.PISCESModel.Silicates]
-```
-
-```@autodocs
-Modules = [OceanBioME.Models.PISCESModel.Nitrogen]
-```
-
 ### Sugar kelp (Saccharina latissima)
 
 ```@autodocs

@@ -9,7 +9,7 @@ export Biogeochemistry
 
 
 export NutrientsPlanktonDetritus
-export NPZD, LOBSTER, ImplicitBiology, MITgcmDIC, MARBL, PISCES, DepthDependantSinkingSpeed, PrescribedLatitude, ModelLatitude, PISCESModel
+export NPZD, LOBSTER, ImplicitBiology, MITgcmDIC, MARBL
 
 export Nutrients, NitrateAmmonia, HyperbolicLightInhibition, ImplicitNitrogenFixation, SimpleIron, ParticleScavenging, PrognosticLigand,
        SpeciatedIron, OneLigandEquilibrium, ConcentrationScavenging, ColloidalCoagulation, IronPrecipitation
@@ -23,7 +23,6 @@ export Oxygen
 export SugarKelp, SugarKelpParticles, GiantKelp
 
 export InstantRemineralisationSediment, SimpleMultiGSediment, BurialSediment, MetamodelBurialSediment, TEOS10Conversion, burial_diagnostics
-export DepthDependantSinkingSpeed, PrescribedLatitude, ModelLatitude, PISCESModel
 
 # Macroalgae models
 export BiogeochemicalParticles, SugarKelp, SugarKelpParticles
