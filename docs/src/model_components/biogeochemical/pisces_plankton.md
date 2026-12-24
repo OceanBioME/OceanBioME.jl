@@ -1,12 +1,12 @@
 # [PISCESPlankton](@id pisces_plankton)
 
-[`PISCESPlankton`](@ref) is a plankton component for the `plankton` slot of a [`NutrientsPlanktonDetritus`](@ref npd_framework) model with any number of phytoplankton ([`MixedQuotaAutotroph`](@ref)s), which follows the nanophytoplankton and diatoms of the standard PISCES of NEMO 4.2.3 (`p4zlim.F90`, `p4zprod.F90`). Its unit is carbon, and the nitrogen and phosphorus of the plankton are at fixed ratios to it (16/117 and 1/117 by default). Each phytoplankton has carbon, chlorophyll and iron tracers, and a silicon tracer if it has a [`Silicification`](@ref OceanBioME.Models.NutrientsPlanktonDetritusModels.PlanktonModels.Silicification). The tracers are named after the keys the members are given: `nano` has `nanoC`, `nanoChl` and `nanoFe`, and `diat` also `diatSi`.
+[`PISCESPlankton`](@ref) is a plankton component for the `plankton` slot of a [`NutrientsPlanktonDetritus`](@ref npd_framework) model with any number of phytoplankton ([`MixedQuotaAutotroph`](@ref)s) and zooplankton ([`FoodQualityHeterotroph`](@ref)s), which follows the nanophytoplankton, diatoms, microzooplankton and mesozooplankton of the standard PISCES of NEMO 4.2.3 (`p4zlim.F90`, `p4zprod.F90`, `p4zmort.F90`, `p4zmicro.F90`, `p4zmeso.F90`). Its unit is carbon, and the nitrogen and phosphorus of the plankton are at fixed ratios to it (16/117 and 1/117 by default). Each phytoplankton has carbon, chlorophyll and iron tracers, and a silicon tracer if it has a [`Silicification`](@ref OceanBioME.Models.NutrientsPlanktonDetritusModels.PlanktonModels.Silicification). Each zooplankton has a carbon tracer, with iron at a fixed ratio. The tracers are named after the keys the members are given: `nano` has `nanoC`, `nanoChl` and `nanoFe`, `diat` also `diatSi`, and `microzoo` has `microzooC`.
 
-The defaults are NEMO's nanophytoplankton `nano` and diatoms `diat`, whose parameters are given by `pisces_nanophytoplankton` and `pisces_diatoms`; their keyword arguments override any of them.
+The defaults are NEMO's nanophytoplankton `nano`, diatoms `diat`, microzooplankton `microzoo` and mesozooplankton `mesozoo`, whose parameters are given by `pisces_nanophytoplankton`, `pisces_diatoms`, `pisces_microzooplankton` and `pisces_mesozooplankton`; their keyword arguments override any of them.
 
-The component resolves the growth and the mortality of the phytoplankton; their grazing is not yet included. With a
-[`DissolvedParticulate`](@ref) detritus, the classes the losses go to must be among its particulate classes (`POC` and
-`GOC` for the defaults).
+With a [`DissolvedParticulate`](@ref) detritus, the classes the losses go to and the zooplankton eat must be among its
+particulate classes (`POC` and `GOC` for the defaults), and the mesozooplankton's flux feeding reads their sinking
+speeds.
 
 ## What it needs
 
@@ -113,6 +113,48 @@ where ``T' = \max(0, T + 1.8)``, ``E`` is the total light, ``z_{ml}`` the mixed 
 of its nitrogen limitation and the phosphate and iron limitations with the calcifying fraction's own half saturations.
 The calcium carbonate is taken from the dissolved inorganic carbon (and twice as much alkalinity) and goes to the
 sinking calcium carbonate of an [`ExplicitCalciumCarbonate`](@ref); none of it dissolves where it forms.
+
+### Zooplankton
+
+A zooplankton with carbon ``Z`` eats its prey ``i`` (phytoplankton, zooplankton and particulate detritus classes) in
+proportion to their carbon above a threshold, ``F_i = \max(0, C_i - C_i^t)`` (for prey with a
+[`SizeRefuge`](@ref OceanBioME.Models.NutrientsPlanktonDetritusModels.PlanktonModels.SizeRefuge) only the share of
+small enough cells), weighted by its preferences ``p_i``. With the food ``F = \sum_i p_i F_i`` and
+``F' = \max(0, F - \min(F_t, F/2))`` it grazes
+
+```math
+G = g_{\max} e^{s T} (1 - a) Z \frac{F'}{K + F'},
+```
+
+where ``a`` is the oxygen's anoxic fraction, shared between the prey in proportion to ``p_i F_i^2``, or, for two
+phytoplankton prey with a [`SizeInterference`](@ref OceanBioME.Models.NutrientsPlanktonDetritusModels.PlanktonModels.SizeInterference),
+``p_i F_i (F_i + d F_j)`` with ``d = e^{-(\lambda + \ln s_i - \ln s_j)^2 / \sigma^2}`` of their mean cell sizes, the
+width ``\sigma`` of the feeding window growing as food becomes scarce. The phytoplankton lose their chlorophyll, iron
+and silicon with their grazed carbon at their ratios to it.
+
+A zooplankton with [`FluxFeeding`](@ref OceanBioME.Models.NutrientsPlanktonDetritusModels.PlanktonModels.FluxFeeding)
+also feeds on the small and large sinking particles in proportion to their sinking speeds, carbon and its own carbon;
+the share of flux feeders, the share of the food the particles are, scales this and divides the grazing. The flux
+feeders break large particles into small ones, faster where the large particles carry more biogenic silica, and
+dissolve a share of the calcium carbonate of the large particles they eat.
+
+The zooplankton keeps the fraction ``\epsilon`` of the carbon it eats: its efficiency, lowered when food is plentiful,
+times the quality of the food, the least of one, the nitrogen of the food relative to the carbon (from the nitrogen
+quota of the phytoplankton, which falls where they are nutrient limited and grow fast) and its iron relative to the
+zooplankton's, times a further factor of the quality between one half and one. It egests the `unassimilated_fraction`
+to its particle class, and excretes the rest, the `inorganic_fraction` as nutrients and dissolved inorganic carbon and
+the rest as dissolved organic matter, with the iron it does not keep. It dies linearly, at a rate saturating with its
+carbon and raised where the water is anoxic, and quadratically, the dead carbon going to its particle class or, with
+`predator_closure`, the quadratic mortality being eaten by predators which egest and excrete it at the zooplankton's
+own maximum efficiency. The silicon of the diatoms it eats becomes biogenic silica, and the calcifying fraction of the
+calcifying phytoplankton it eats forms calcium carbonate from the dissolved inorganic carbon, of which
+`undissolved_calcite_fraction` remains.
+
+The zooplankton's grazing on particulate classes is reported to the detritus through `grazing`, and the iron of the
+particles it eats through `particulate_iron_grazing`, which the detritus subtracts from the iron its classes carry.
+The zooplankton read that iron and the biogenic silica through the detritus' `particulate_iron_concentration` and
+`biogenic_silica_concentration`, and give their carbon to the bacteria through `zooplankton_carbon`. The classes the
+zooplankton eat and egest to must carry iron, as those of the phytoplankton's losses.
 
 ## Example
 

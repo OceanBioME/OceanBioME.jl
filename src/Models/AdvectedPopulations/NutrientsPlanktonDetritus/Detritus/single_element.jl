@@ -303,6 +303,10 @@ end
     solid_waste(i, j, k, grid, bgc.plankton, bgc, fields, auxiliary_fields) -
     hard_organic_production(i, j, k, grid, bgc.inorganic_carbon, bgc, fields, auxiliary_fields)
 
+# the sinking speed (m/s) of the particulate class `name` at the bottom face of cell `k`
+@inline particulate_sinking_speed(i, j, k, grid, detritus::DissolvedParticulate{<:Any, <:Any, <:Any, <:Any, <:Any, <:Any, <:ExplicitSinking}, ::Val{name}) where name =
+    @inbounds -getproperty(detritus.sinking.sinking_speeds, name).w[i, j, k]
+
 # the particulate production of the class `name`, whose share of the solid waste is `fraction` unless the plankton
 # route their solid waste to the classes themselves
 @inline particulate_class_production(i, j, k, grid, plankton, ::Val, fraction, bgc, fields, auxiliary_fields) =

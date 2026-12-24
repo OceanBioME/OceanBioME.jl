@@ -56,8 +56,9 @@ salinity and pH) precipitates at `rate` times the oxic fraction, and in anoxic w
 
 The iron each particulate class carries sinks with it, is remineralised to dissolved iron at the class's
 remineralisation rate, moves between the classes at the rates of the detritus' class transfers (the aggregation of
-`POC` into `GOC` and the shrinking of `GOC` into `POC`), and gains what the plankton, the iron and the detritus put into
-that class (their `particulate_iron_production` of the class). The iron the detritus puts into particles is taken
+`POC` into `GOC` and the shrinking of `GOC` into `POC`), gains what the plankton, the iron and the detritus put into that
+class (their `particulate_iron_production` of the class), and loses what the plankton graze of it (their
+`particulate_iron_grazing`, for the zooplankton of a `PISCESPlankton`). The iron the detritus puts into particles is taken
 from the dissolved iron, through its `inorganic_iron_waste` and its `fixed_organic_matter` of `Val(:Fe)`: with a [`ImplicitBacterialIronUptake`](@ref) as the `iron_uptake` of an
 [`ImplicitBacterialRemineralisation`](@ref), the bacteria's iron demand
 

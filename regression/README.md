@@ -17,7 +17,7 @@ julia --project run_regression.jl --model=pisces --case=BATS
 ```
 
 `--model` is `marbl` (the default) or `pisces`. Without `--case` every case of the model runs, and without
-`--check` MARBL runs `carbonate_chemistry` and `light`, and PISCES `calcite_dissolution`, `light`, `environment`, `phytoplankton_growth`, `phytoplankton_losses`, `particle_transfers`, `particle_lability`, `nitrogen_redox`, `bacterial_remineralisation`, `fixed_organic_matter` and `iron_chemistry`. The script prints a
+`--check` MARBL runs `carbonate_chemistry` and `light`, and PISCES `calcite_dissolution`, `light`, `environment`, `phytoplankton_growth`, `phytoplankton_losses`, `zooplankton`, `particle_transfers`, `particle_lability`, `nitrogen_redox`, `bacterial_remineralisation`, `fixed_organic_matter` and `iron_chemistry`. The script prints a
 markdown table of the largest absolute and relative difference for each case and quantity, writes it to `--output`
 (`<model>_regression.md` by default), and exits non-zero if any relative difference exceeds its tolerance.
 
@@ -133,16 +133,27 @@ K₁ and K₂ account for up to 1.7e-3 of the pH, K_B for 6e-4 and K_W for 2e-4.
   plankton hold the `environment` check's mixed layer (from which the band means and the shear come), euphotic depth
   and day length. The relative difference is only measured where NEMO's value exceeds 1e-9 of its largest magnitude in
   the column, and elsewhere the absolute difference is held to that.
-- `phytoplankton_losses`: the same `PISCESPlankton`, in a model with `DOC`, `POC` and `GOC` detritus and an
-  `ExplicitCalciumCarbonate` given NEMO's calcite saturation, with its mortality parameters,
-  against `p4zmort.F90`: the aggregation and linear mortality of each phytoplankton (`R_mort_zrespp`, `R_mort_ztortp`,
-  `R_mort_zrespp2`, `R_mort_ztortp2`), the tendency of each phytoplankton tracer (against the sum of its `T_prod` and
-  `T_mort` terms), the carbon of the losses to `POC` and `GOC` and their iron (against `SFe` and `BFe`) by class, their
-  silicon (against `GSi`), and the calcium carbonate formed with them, with the dissolved inorganic carbon and
-  alkalinity it takes (`T_mort__CaCO3`, `T_mort__DIC`, `T_mort__Alkalini`). The phytoplankton growth and shear come
-  from the same fields as in `phytoplankton_growth`, whose production terms are compared there one by one. In both
+- `phytoplankton_losses`: the same `PISCESPlankton`, in a model with `DOC`, `POC` and `GOC` detritus sinking at NEMO's
+  speeds, an `ExplicitCalciumCarbonate` given NEMO's calcite saturation and NEMO's oxygen, with its mortality
+  parameters, against `p4zmort.F90`: the aggregation and linear mortality of each phytoplankton
+  (`R_mort_zrespp`, `R_mort_ztortp`, `R_mort_zrespp2`, `R_mort_ztortp2`); and what all the plankton make and graze of
+  the detritus and calcium carbonate against the sum of NEMO's terms of `p4zmort.F90`, `p4zmicro.F90` and
+  `p4zmeso.F90`: the carbon of `POC` and `GOC` and their iron (against `SFe` and `BFe`), the biogenic silica (`GSi`),
+  and the calcium carbonate with the dissolved inorganic carbon and alkalinity it takes and gives. The phytoplankton
+  growth and shear come from the same fields as in `phytoplankton_growth`. In the phytoplankton and zooplankton
   checks the detritus carries the particulate iron of `POC` and `GOC` (`sPFe`, `bPFe`) and the biogenic silica of `GOC`
-  (`PSi`), set to NEMO's `SFe`, `BFe` and `GSi`.
+  (`PSi`), set to NEMO's `SFe`, `BFe` and `GSi`, which the zooplankton read.
+- `zooplankton`: the microzooplankton `microzoo` and mesozooplankton `mesozoo` of the same `PISCESPlankton`, with the
+  parameters of the case's namelist, against every process term of `p4zmicro.F90` and `p4zmeso.F90`
+  (`T_micro_*` and `T_meso_*`: the grazing of each prey and its chlorophyll, iron and silicon, the flux feeding and
+  the breaking of large particles, the growth and mortality, the excretion and egestion, the iron, biogenic silica and
+  calcium carbonate), and the tendency of every phytoplankton and zooplankton tracer against NEMO's `Jbio_`. The
+  mesozooplankton's alkalinity term of calcium carbonate (`T_meso_zgrazcal__Alkalini`) is the difference of that of the
+  calcite it dissolves and that it forms, so each part is also compared (against twice `T_meso_zgrazcal__DIC` and
+  `T_meso_zprcaca__DIC`) at the terms' tolerance, and the difference, like the `Jbio_` in which growth, mortality and
+  grazing nearly balance in places, at 1e-9. The mortality is proportional to `max(Z - 1e-9 mol C/L, 0)` of the
+  zooplankton carbon `Z`, which in the low oxygen water of `HOT_O2…` is barely above the threshold, so the relative
+  differences of the mortality terms are divided by `Z / (Z - 1e-9)`, the amplification of the rounding of `Z`.
 - `particle_transfers`: a `DissolvedParticulate` with `DOC`, `POC` and `GOC` and the `ClassTransfers` of PISCES's
   aggregation (the bilinear terms of `p4zagg.F90:79-105`, with 0.3 of the `DOC` able to aggregate, NEMO's coefficients
   in (mol C/L)⁻¹ day⁻¹ converted to (mmol C/m³)⁻¹ s⁻¹) and the shrinking of `GOC` into `POC` at `solgoc` times its
@@ -207,8 +218,8 @@ K₁ and K₂ account for up to 1.7e-3 of the pH, K_B for 6e-4 and K_W for 2e-4.
   colloidal iron `F_fechem_zfecoll`, the solubility `F_fechem_fe3sol` and every process term
   `T_fechem_<term>__<tracer>`; the tendencies of `Fe`, `sPFe` and `bPFe` against NEMO's `Fer`, `SFe` and `BFe` of `Jbio_`
   plus the iron of nitrogen fixation `T_sed_zfact`; and the sinking speeds of the particulate iron against `wsbio3` and
-  `wsbio4`. The iron of the plankton and the detritus comes from a model with NEMO's temperature
-  (`phytoplankton_growth`'s, with `bacterial_remineralisation`'s `ImplicitBacterialRemineralisation` with a
+  `wsbio4`. The iron of the plankton (their uptake, mortality and grazing) and the detritus comes from a model with
+  NEMO's temperature (`phytoplankton_growth`'s, with `bacterial_remineralisation`'s `ImplicitBacterialRemineralisation` with a
   `ImplicitBacterialIronUptake` (`feratb`, `xkferb`), the `ImplicitNitrogenFixation` of `nitrogen_redox` and `fixed_organic_matter`'s
   partition with a `fixed_iron_ratio` of 30e-6), where it is compared: the `PISCESPlankton`'s uptake rate of free iron
   against `consfe3_out`; the bacteria's uptake efficiency against `F_rem_zdepeff` (below the mixed layer and euphotic
@@ -218,8 +229,7 @@ K₁ and K₂ account for up to 1.7e-3 of the pH, K_B for 6e-4 and K_W for 2e-4.
   latter held to `nitrogen_redox`'s 1e-9). The release of the particulate iron at the rates of `particle_lability`'s
   `ReactivityContinuum` is compared with `T_poc_zofer__Fer` and `T_poc_zofer2__Fer`. Prescribed: NEMO's light, the pH
   `-log10(hi_in)`, `consfe3_in`, the remineralisation rates, `CaCO3` and `GSi`, the dust concentration
-  (recovered from `T_bc_zdustdep__Fer` of the second level, `p4zbc.F90:98-105`) and NEMO's grazing iron (`T_micro`,
-  `T_meso`), whose component is not written yet. The iron chemistry is given NEMO's own temperature and salinity,
+  (recovered from `T_bc_zdustdep__Fer` of the second level, `p4zbc.F90:98-105`). The iron chemistry is given NEMO's own temperature and salinity,
   `M_tempis` and `M_salinprac`, as the model's `T` and `S`: `SpeciatedIron` uses the model's `T` and `S`
   directly, where NEMO converts its conservative temperature to an in-situ temperature as if it were potential temperature
   and its absolute salinity to practical salinity (`p4zche.F90:170-186`), so a model with NEMO's `T` and `S` differs from
