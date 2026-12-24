@@ -2,7 +2,7 @@ module NutrientsPlanktonDetritusModels
 
 export NutrientsPlanktonDetritus
 
-export LOBSTER, NPZD, ImplicitBiology, MITgcmDIC, MARBL
+export LOBSTER, NPZD, ImplicitBiology, MITgcmDIC, MARBL, PISCES
 
 export Nutrients, N, PO₄, Si, Fe, NitrateAmmonia, HyperbolicLightInhibition, ImplicitNitrogenFixation, SimpleIron, ParticleScavenging, PrognosticLigand,
        SpeciatedIron, OneLigandEquilibrium, ConcentrationScavenging, ColloidalCoagulation, IronPrecipitation
@@ -63,5 +63,6 @@ include("utils.jl")
 include("teos10_conversions.jl")
 include("burial_sediment.jl")
 include("metamodel_burial_sediment.jl")
+include("pisces.jl")
 
 end # module
