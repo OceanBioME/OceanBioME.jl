@@ -78,6 +78,7 @@ bgc_pages = [
     "ManyPhytoZoo" => "model_components/biogeochemical/many_phyto_zoo.md",
     "PISCESPlankton" => "model_components/biogeochemical/pisces_plankton.md",
     "MARBL" => "model_components/biogeochemical/MARBL.md",
+    "PISCES" => "model_components/biogeochemical/PISCES.md",
 ]
 
 sediments_pages = [
