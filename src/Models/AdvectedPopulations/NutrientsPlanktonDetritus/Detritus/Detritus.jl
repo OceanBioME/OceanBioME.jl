@@ -2,7 +2,7 @@ module DetritusModels
 
 export Detritus, DissolvedParticulate, InstantRemineralisationDetritus, CarbonNitrogenDissolvedParticulate, MultiElementRefractoryDissolvedParticulate
 export ClassTransfers, AggregationTerm, Fragmentation, ReactivityContinuum, ImplicitBacterialRemineralisation, ImplicitBacterialIronUptake,
-       SilicaDissolution
+       SilicaDissolution, DepthDependantSinkingSpeed
 
 using Adapt
 using Oceananigans.Grids: AbstractGrid
@@ -82,6 +82,7 @@ include("particle_contents.jl")
 include("reactivity_continuum.jl")
 include("implicit_bacterial_remineralisation.jl")
 include("silica_dissolution.jl")
+include("depth_dependant_sinking_speed.jl")
 include("carbon_nitrogen.jl")
 include("multi_element.jl")
 
