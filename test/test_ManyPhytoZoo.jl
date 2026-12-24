@@ -199,7 +199,7 @@ tendency(model, name, k = 1) =
 
         @test_throws ArgumentError ManyPhytoZoo(; zooplankton = (; zoo = Heterotroph(grazing = (Grazing(prey = :spp), ))))
 
-        @test_throws ArgumentError NutrientsPlanktonDetritus(grid; nutrients = Nutrients(NitrateAmmonia(), OceanBioME.PO₄, OceanBioME.SimpleIron(), OceanBioME.Si),
+        @test_throws ArgumentError NutrientsPlanktonDetritus(grid; nutrients = Nutrients(NitrateAmmonia(), OceanBioME.PO₄, SimpleIron(), OceanBioME.Si),
                                                              plankton = ManyPhytoZoo())
     end
 

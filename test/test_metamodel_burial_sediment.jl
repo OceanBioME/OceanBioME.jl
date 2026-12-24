@@ -27,7 +27,7 @@ using Oceananigans.Models: fields
 
         biogeochemistry = NutrientsPlanktonDetritus(grid;
                                                     plankton = Abiotic(),
-                                                    nutrients = Nutrients(; nitrogen = OceanBioME.NitrateAmmonia{FT}(; nitrification_rate = 0),
+                                                    nutrients = Nutrients(; nitrogen = NitrateAmmonia{FT}(; nitrification_rate = 0),
                                                                             phosphate = NutrientsModels.PO₄, silicate = NutrientsModels.Si),
                                                     detritus = DissolvedParticulate(grid, :DOC, (:POC, :GOC);
                                                                                     dissolved_remineralisation_rate = 0,
