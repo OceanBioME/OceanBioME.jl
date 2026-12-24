@@ -120,15 +120,18 @@ pisces_member_element(plankton, name) =
     uptake(i, j, k, grid, Val(:NO₃), bgc, fields) - uptake(i, j, k, grid, Val(:NH₄), bgc, fields)
 
 """
-    pisces_phytoplankton_model(arch, case, column)
+    pisces_phytoplankton_model(arch, case, column; nitrogen, detritus, light_attenuation)
 
 A model of `column` of `case` with a `PISCESPlankton` with NEMO's nanophytoplankton and diatoms, the detritus classes
 `DOC`, `POC` and `GOC` and an `ExplicitCalciumCarbonate` given NEMO's calcite saturation, NEMO's state, and what other
 components will provide prescribed from the dump: the light bands and their means over the mixed layer, the mixed layer
 and euphotic depths, the day length, the complexed iron fraction, the shear, and the sizes and silicate half
-saturation NEMO carried into the step.
+saturation NEMO carried into the step. The `nitrogen` nutrient, and the `detritus` and `light_attenuation` as
+functions of the grid, may be given.
 """
-function pisces_phytoplankton_model(arch, case, column)
+function pisces_phytoplankton_model(arch, case, column; nitrogen = NitrateAmmonia(),
+                                    detritus = grid -> DissolvedParticulate(grid, :DOC, (:POC, :GOC); pisces_particle_contents...),
+                                    light_attenuation = grid -> nothing)
     grid = pisces_column_grid(arch, case, column)
 
     centre(values, column = column) = (field = CenterField(grid); set_from_reference!(field, values, column); field)
@@ -150,8 +153,9 @@ function pisces_phytoplankton_model(arch, case, column)
     inorganic_carbon = ExplicitCalciumCarbonate(grid; prescribed_saturation = centre(pisces_variable(case, "F_lys_zomegaca")))
 
     biogeochemistry = NutrientsPlanktonDetritus(grid; plankton = pisces_plankton(grid, case, column),
-                                                      nutrients = Nutrients(NitrateAmmonia(), OceanBioME.PO₄, OceanBioME.Fe, OceanBioME.Si),
-                                                      detritus = DissolvedParticulate(grid, :DOC, (:POC, :GOC); pisces_particle_contents...),
+                                                      nutrients = Nutrients(nitrogen, OceanBioME.PO₄, OceanBioME.Fe, OceanBioME.Si),
+                                                      detritus = detritus(grid),
+                                                      light_attenuation = light_attenuation(grid),
                                                       inorganic_carbon)
 
     model = NonhydrostaticModel(grid; biogeochemistry, auxiliary_fields, tracers = :T,

@@ -170,3 +170,6 @@ class's speed. The iron of a class is remineralised to the nutrients' iron at th
 moves between the classes which carry iron at the rates the class transfers move their organic matter: where the
 transfers move a fraction of `POC` to `GOC`, the same fraction of `sPFe` becomes `bPFe`. The plankton put iron into each
 class (their `particulate_iron_production` of the class) and make the biogenic silica (their `solid_silicon_waste`).
+With a [`SpeciatedIron`](@ref) as the nutrients' iron, each class's iron also gains the scavenged and coagulated iron
+it gives the class, and the iron the detritus takes from the dissolved iron for it: that of the bacteria of an
+[`ImplicitBacterialIronUptake`](@ref) and, with a `fixed_iron_ratio`, of the organic matter of fixed nitrogen.

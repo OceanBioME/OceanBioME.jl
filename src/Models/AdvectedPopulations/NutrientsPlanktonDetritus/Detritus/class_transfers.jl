@@ -1,12 +1,3 @@
-# a parameter which is a number, a field, or a function called as `f(i, j, k, grid, bgc, fields, auxiliary_fields)`
-@inline local_value(x::Number, i, j, k, grid, bgc, fields, auxiliary_fields) = x
-@inline local_value(x::AbstractArray, i, j, k, grid, bgc, fields, auxiliary_fields) = @inbounds x[i, j, k]
-@inline local_value(x, i, j, k, grid, bgc, fields, auxiliary_fields) = x(i, j, k, grid, bgc, fields, auxiliary_fields)
-
-convert_parameter(FT, x::Number) = convert(FT, x)
-convert_parameter(FT, x::Tuple) = map(xₙ -> convert_parameter(FT, xₙ), x)
-convert_parameter(FT, x) = x
-
 # the parameter of the `n`th class, from one for each class or one for all
 @inline class_parameter(x::Tuple, n) = @inbounds x[n]
 @inline class_parameter(x, n) = x
