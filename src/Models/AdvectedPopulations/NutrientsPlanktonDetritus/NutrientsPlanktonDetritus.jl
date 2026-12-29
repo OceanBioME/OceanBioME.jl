@@ -2,7 +2,7 @@ module NutrientsPlanktonDetritusModels
 
 export NutrientsPlanktonDetritus
 
-export LOBSTER, NPZD, ImplicitBiology, MITgcmDIC
+export LOBSTER, NPZD, ImplicitBiology, MITgcmDIC, MARBL
 
 export Nutrients, N, PO₄, Si, Fe, NitrateAmmonia, SimpleIron, ParticleScavenging, PrognosticLigand
 export CarbonateSystem, ExplicitCalciumCarbonate, ImplicitCalciumCarbonate

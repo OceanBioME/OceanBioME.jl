@@ -4,7 +4,7 @@ export InstantRemineralisationSediment, SimpleMultiGSediment, BurialSediment, TE
 
 export NutrientsPlanktonDetritus
 
-export NPZD, LOBSTER, ImplicitBiology, MITgcmDIC, PISCES, DepthDependantSinkingSpeed, PrescribedLatitude, ModelLatitude, PISCESModel
+export NPZD, LOBSTER, ImplicitBiology, MITgcmDIC, MARBL, PISCES, DepthDependantSinkingSpeed, PrescribedLatitude, ModelLatitude, PISCESModel
 
 export N, PO₄, Si, Fe
 export Nutrients, NitrateAmmonia, SimpleIron, ParticleScavenging, PrognosticLigand
