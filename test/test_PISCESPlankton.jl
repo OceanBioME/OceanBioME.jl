@@ -91,7 +91,7 @@ total(model, group) = sum(coefficient * sum(Array(interior(model.tracers[name]))
     end
 
     # the nanophytoplankton calcify with their losses and when they are grazed
-    @test NPDModels.InorganicCarbonModels.biological_calcium_carbonate_precipitation(1, 1, 4, grid, npd.plankton, npd, fields, fields) > 0
+    @test CUDA.@allowscalar(NPDModels.InorganicCarbonModels.biological_calcium_carbonate_precipitation(1, 1, 4, grid, npd.plankton, npd, fields, fields)) > 0
 
     for _ in 1:5
         time_step!(model, 1hour)
@@ -110,7 +110,7 @@ total(model, group) = sum(coefficient * sum(Array(interior(model.tracers[name]))
     F′ = F - min(grazer.food_threshold, F / 2)
     expected = grazer.maximum_grazing_rate * exp(grazer.temperature_sensitivity * 18) * F′ / (grazer.grazing_half_saturation + F′)
     weight = 2 * (1 - 0.1)^2
-    @test feeding(1, 1, 4, grid, npd.plankton.zooplankton.grazer, npd, fields, fields).grazed.POC ≈
+    @test CUDA.@allowscalar(feeding(1, 1, 4, grid, npd.plankton.zooplankton.grazer, npd, fields, fields)).grazed.POC ≈
           expected * 0.2 * weight / (weight + grazer.food_regularisation) rtol = 1e-12
 
     # the carbon fixation is scaled by the open water fraction
@@ -235,16 +235,16 @@ nemo_anoxic_fraction(O₂, oxymin) = min(1, max(0, 0.4 * (6 - O₂) / (oxymin + 
         w = map(class -> -Float64(Array(interior(npd.detritus.sinking.sinking_speeds[class].w))[1, 1, k]), (POC = :POC, GOC = :GOC))
 
         PM = NPDModels.PlanktonModels
-        nitrogen = (nano = PM.prey_nitrogen_quota(1, 1, k, grid, p.phytoplankton.nano, npd, fields, fields),
-                    diat = PM.prey_nitrogen_quota(1, 1, k, grid, p.phytoplankton.diat, npd, fields, fields))
-        calcification = (; nano = PM.prey_calcification(1, 1, k, grid, p.phytoplankton.nano, npd, fields, fields))
+        nitrogen = CUDA.@allowscalar (nano = PM.prey_nitrogen_quota(1, 1, k, grid, p.phytoplankton.nano, npd, fields, fields),
+                                      diat = PM.prey_nitrogen_quota(1, 1, k, grid, p.phytoplankton.diat, npd, fields, fields))
+        calcification = CUDA.@allowscalar (; nano = PM.prey_calcification(1, 1, k, grid, p.phytoplankton.nano, npd, fields, fields))
         ε = p.concentration_regularisation
         iron = (nano = 2e-5 / (1 + ε), diat = 1e-5 / (0.5 + ε), microzoo = p.zooplankton.microzoo.iron_ratio, POC = 5e-6 / (1 + ε), GOC = 3e-6 / (0.5 + ε))
         q = (; nitrogen, iron, calcification)
 
         for (key, Z) in ((:microzoo, 0.4), (:mesozoo, 0.3))
             z = getproperty(p.zooplankton, key)
-            f = feeding(1, 1, k, grid, z, npd, fields, fields)
+            f = CUDA.@allowscalar feeding(1, 1, k, grid, z, npd, fields, fields)
             expected = expected_feeding(z, Z, 18, c, q, w, s, nemo_anoxic_fraction(O₂, oxymin), p.mortality_half_saturation, p.mortality_threshold, ε)
 
             for prey in keys(z.preferences)
