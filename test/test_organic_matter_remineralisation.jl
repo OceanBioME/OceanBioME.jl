@@ -112,8 +112,8 @@ end
 
         # without a partitioning the detritus takes none
         model = organic_matter_model(grid; nutrients, light = 100, dissolved_remineralisation_rate = 0)
-        @test fixed_organic_matter(1, 1, 1, grid, model.biogeochemistry.underlying_biogeochemistry.detritus,
-                                   model.biogeochemistry.underlying_biogeochemistry, Oceananigans.fields(model),
-                                   NamedTuple(), Val(:N)) == 0
+        @test CUDA.@allowscalar(fixed_organic_matter(1, 1, 1, grid, model.biogeochemistry.underlying_biogeochemistry.detritus,
+                                                     model.biogeochemistry.underlying_biogeochemistry, Oceananigans.fields(model),
+                                                     NamedTuple(), Val(:N))) == 0
     end
 end
