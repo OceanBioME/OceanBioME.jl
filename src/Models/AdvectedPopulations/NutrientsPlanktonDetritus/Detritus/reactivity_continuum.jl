@@ -262,8 +262,9 @@ end
 
 @inline mean_class_rate(c, a) = min(c.mean_rate, sum(a .* c.class_rates))
 
-# the production, consumption, concentration and sinking speed of class `n` in cell `k`
-@inline function class_terms(c::ReactivityContinuum{CN}, n, i, j, k, grid, detritus, bgc, fields, auxiliary_fields) where CN
+# the production, consumption, concentration and sinking speed of class `n` in cell `k`; the class is a `Val` so that
+# the parameters of each class, which may differ in type, are known when compiled
+@inline function class_terms(c::ReactivityContinuum{CN}, ::Val{n}, i, j, k, grid, detritus, bgc, fields, auxiliary_fields) where {CN, n}
     name = Val(CN[n])
     C = @inbounds fields[CN[n]][i, j, k]
 
@@ -303,8 +304,8 @@ end
 
 @inline specific(x, C, c) = clamp(x / (C + c.concentration_regularisation), -c.rate_bound, c.rate_bound)
 
-@inline function level_lability(c, n, inflow, previous, inflowing, at_top, mixed, sums, i, j, k, grid, detritus, bgc, fields, auxiliary_fields)
-    P, L, C, w = class_terms(c, n, i, j, k, grid, detritus, bgc, fields, auxiliary_fields)
+@inline function level_lability(c, class::Val{n}, inflow, previous, inflowing, at_top, mixed, sums, i, j, k, grid, detritus, bgc, fields, auxiliary_fields) where n
+    P, L, C, w = class_terms(c, class, i, j, k, grid, detritus, bgc, fields, auxiliary_fields)
     Q = class_inflow(inflow, Val(class_name(c, n)), i, j, k, grid, detritus, bgc, fields, auxiliary_fields)
     τ = temperature_dependence(c.temperature_sensitivity, i, j, k, fields)
 
@@ -325,59 +326,58 @@ end
     i, j = @index(Global, NTuple)
 
     M = length(CN)
+    classes = ntuple(Val, Val(M))
     top_depth = - znode(i, j, Nz, grid, Center(), Center(), Center())
     mixed_layer_bottom = max(getbc(c.mixed_layer_depth, i, j, grid), top_depth)
 
-    sums = ntuple(_ -> (zero(grid), zero(grid), zero(grid)), Val(M))
+    sums = map(_ -> (zero(grid), zero(grid), zero(grid)), classes)
 
     for k in Nz:-1:1
         mixed = - znode(i, j, k, grid, Center(), Center(), Center()) <= mixed_layer_bottom
         Δz = Δzᶜᶜᶜ(i, j, k, grid)
         τ = temperature_dependence(c.temperature_sensitivity, i, j, k, fields)
 
-        sums = ntuple(Val(M)) do n
-            P, L, C, w = class_terms(c, n, i, j, k, grid, detritus, bgc, fields, auxiliary_fields)
-            production, thickness, consumption = sums[n]
+        sums = map(classes, sums) do class, class_sums
+            P, L, C, w = class_terms(c, class, i, j, k, grid, detritus, bgc, fields, auxiliary_fields)
+            production, thickness, consumption = class_sums
             (production + ifelse(mixed, P * Δz, zero(grid)),
              thickness + ifelse(mixed, Δz * τ, zero(grid)),
              consumption + ifelse(mixed, L / (C + c.concentration_regularisation) * Δz, zero(grid)))
         end
     end
 
-    carried = ntuple(_ -> c.fresh_fractions, Val(M))
+    carried = map(_ -> c.fresh_fractions, classes)
 
     for k in Nz:-1:1
         mixed = - znode(i, j, k, grid, Center(), Center(), Center()) <= mixed_layer_bottom
         at_top = k == Nz
 
         # every class without its inflow, which is all there is to those into which no class carries its lability
-        first_pass = ntuple(Val(M)) do n
-            level_lability(c, n, nothing, carried[n], c.fresh_fractions, at_top, mixed, sums[n], i, j, k, grid, detritus, bgc, fields, auxiliary_fields)
+        first_pass = map(classes, carried, sums) do class, previous, class_sums
+            level_lability(c, class, nothing, previous, c.fresh_fractions, at_top, mixed, class_sums, i, j, k, grid, detritus, bgc, fields, auxiliary_fields)
         end
 
-        ntuple(Val(M)) do n
-            @inbounds c.rates[n][i, j, k] = first_pass[n][3]
-            nothing
-        end
+        map((class, result) -> store_rate!(c, class, i, j, k, result[3]), classes, first_pass)
 
         # then those into which one does, from its lability in this cell
-        results = ntuple(Val(M)) do n
-            inflow_lability(c, c.inflows[n], n, first_pass, carried[n], at_top, mixed, sums[n], i, j, k, grid, detritus, bgc, fields, auxiliary_fields)
+        results = map(classes, carried, sums) do class, previous, class_sums
+            inflow_lability(c, class, first_pass, previous, at_top, mixed, class_sums, i, j, k, grid, detritus, bgc, fields, auxiliary_fields)
         end
 
-        ntuple(Val(M)) do n
-            @inbounds c.rates[n][i, j, k] = results[n][3]
-            nothing
-        end
+        map((class, result) -> store_rate!(c, class, i, j, k, result[3]), classes, results)
 
         carried = map(result -> result[2], results)
     end
 end
 
-@inline inflow_lability(c, ::Nothing, n, first_pass, args...) = @inbounds first_pass[n]
+@inline store_rate!(c, ::Val{n}, i, j, k, rate) where n = (@inbounds c.rates[n][i, j, k] = rate; nothing)
 
-@inline inflow_lability(c, inflow::InflowFrom{source, s}, n, first_pass, previous, at_top, mixed, sums, args...) where {source, s} =
-    level_lability(c, n, inflow, previous, @inbounds(first_pass[s][1]), at_top, mixed, sums, args...)
+@inline inflow_lability(c, class::Val{n}, args...) where n = inflow_lability(c, @inbounds(c.inflows[n]), class, args...)
+
+@inline inflow_lability(c, ::Nothing, ::Val{n}, first_pass, args...) where n = @inbounds first_pass[n]
+
+@inline inflow_lability(c, inflow::InflowFrom{source, s}, class, first_pass, previous, at_top, mixed, sums, args...) where {source, s} =
+    level_lability(c, class, inflow, previous, @inbounds(first_pass[s][1]), at_top, mixed, sums, args...)
 
 """
     compute_remineralisation_rates!(model, rate, detritus, bgc)
