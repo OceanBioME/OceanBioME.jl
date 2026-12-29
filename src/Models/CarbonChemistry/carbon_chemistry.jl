@@ -187,6 +187,7 @@ end
 @inline selected_output(::Val{:fCO₂}, fCO₂, CO₂, H, water_pressure, atmospheric_pressure, Tk, S, Is, sulfate, fluoride, p) = fCO₂ # ppm
 @inline selected_output(::Val{:CO₂}, fCO₂, CO₂, H, water_pressure, atmospheric_pressure, Tk, S, Is, sulfate, fluoride, p) = CO₂ # mmol / m³
 @inline selected_output(::Val{:pHᵗ}, fCO₂, CO₂, H, water_pressure, atmospheric_pressure, Tk, S, Is, sulfate, fluoride, p) = -log10(H) #
+@inline selected_output(::Val{(:CO₂, :pHᵗ)}, fCO₂, CO₂, H, water_pressure, atmospheric_pressure, Tk, S, Is, sulfate, fluoride, p) = (CO₂, -log10(H))
 
 @inline function selected_output(::Val{:pCO₂}, fCO₂::FT, CO₂, H, water_pressure, atmospheric_pressure, Tk, S, Is, sulfate, fluoride, p) where FT
     # the total pressure of the gas phase, not the water pressure
