@@ -58,7 +58,7 @@ Keyword Arguments
 - `lability_range`: the range of the bounds between the lability classes, in units of the `mean_rate`
 - `lability_classes`: the share of fresh organic matter in each lability class and the mean rate of each in units of
   the `mean_rate`, as two tuples, computed from the gamma distribution unless given
-- `mixed_layer`: a [`MixedLayerProperties`](@ref), or the mixed layer depth (m)
+- `mixed_layer`: a [`MixedLayerProperties`](@ref OceanBioME.MixedLayerProperties), or the mixed layer depth (m)
 - `temperature_sensitivity`: (1/°C) or `nothing` for no dependence on the temperature `T`
 - `steady_mixed_layer`: the classes in steady state in the mixed layer
 - `inflows`: a `NamedTuple` of the class whose transfer into each class carries its lability

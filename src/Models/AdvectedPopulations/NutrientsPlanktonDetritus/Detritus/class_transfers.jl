@@ -56,7 +56,7 @@ The transfers between the classes of a [`DissolvedParticulate`](@ref) detritus b
 classes is unchanged.
 
 `shear`, which the `AggregationTerm`s are proportional to, is a number, a field, a function called as
-`γ(i, j, k, grid, bgc, fields, auxiliary_fields)`, or a [`MixedLayerProperties`](@ref), whose shear rate it is.
+`γ(i, j, k, grid, bgc, fields, auxiliary_fields)`, or a [`MixedLayerProperties`](@ref OceanBioME.MixedLayerProperties), whose shear rate it is.
 
 Example
 =======

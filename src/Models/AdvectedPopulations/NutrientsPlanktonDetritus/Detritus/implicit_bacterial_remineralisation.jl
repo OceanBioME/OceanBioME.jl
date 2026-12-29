@@ -52,8 +52,8 @@ Keyword Arguments
 - `dissolved_organic_carbon_half_saturation`: (mmol C/m³; PISCES's `xkdoc`)
 - `bacterial_carbon_coefficient`: ((mmol C/m³)^(1 - bacterial_carbon_exponent))
 - `bacterial_carbon_exponent`, `depth_exponent`
-- `mixed_layer`: a [`MixedLayerProperties`](@ref), or the mixed layer depth (m)
-- `euphotic_depth`: an [`EuphoticDepth`](@ref), or the euphotic depth (m)
+- `mixed_layer`: a [`MixedLayerProperties`](@ref OceanBioME.MixedLayerProperties), or the mixed layer depth (m)
+- `euphotic_depth`: an [`EuphoticDepth`](@ref OceanBioME.Light.EuphoticDepth), or the euphotic depth (m)
 - `zooplankton`: the zooplankton carbon (mmol C/m³), a number, a field, or a function called as
   `Z(i, j, k, grid, bgc, fields, auxiliary_fields)`, or `nothing` for the plankton's `zooplankton_carbon`
 - `iron_uptake`: `nothing`, or a [`ImplicitBacterialIronUptake`](@ref)
