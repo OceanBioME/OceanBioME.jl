@@ -100,5 +100,18 @@ end
         @test bgc.nutrients.iron.scavenging.dust.deposition == 1e-11
         @test bgc.nutrients.iron.scavenging.dust.sinking_speed == 2 / day
         @test isnothing(PISCES(grid; latitude = 30).underlying_biogeochemistry.nutrients.iron.scavenging.dust)
+
+        # a two dimensional field of the deposition gives the same dust at every depth as its value
+        deposition = Field{Center, Center, Nothing}(grid)
+        set!(deposition, 1e-11)
+
+        dust(deposition) = pisces_model(grid; dust_deposition = deposition).biogeochemistry.underlying_biogeochemistry.nutrients.iron.scavenging.dust
+
+        @test all(CUDA.@allowscalar(dust(deposition)(1, 1, k, grid, nothing, nothing, nothing)) ≈ dust(1e-11)(1, 1, k, grid, nothing, nothing, nothing)
+                  for k in 1:size(grid, 3))
+
+        model = pisces_model(grid; dust_deposition = deposition)
+        time_step!(model, 600)
+        @test all(isfinite, on_architecture(CPU(), interior(model.tracers.Fe)))
     end
 end

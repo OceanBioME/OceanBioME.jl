@@ -47,7 +47,11 @@ end
 Adapt.adapt_structure(to, dust::DepositedDust) = DepositedDust(adapt(to, dust.deposition), dust.sinking_speed)
 
 @inline (dust::DepositedDust)(i, j, k, grid, bgc, fields, auxiliary_fields) =
-    local_value(dust.deposition, i, j, k, grid, bgc, fields, auxiliary_fields) / dust.sinking_speed
+    surface_deposition(dust.deposition, i, j, k, grid, bgc, fields, auxiliary_fields) / dust.sinking_speed
+
+# a field of the deposition is two dimensional, and read at the surface whatever the depth
+@inline surface_deposition(deposition::AbstractArray, i, j, k, grid, args...) = @inbounds deposition[i, j, 1]
+@inline surface_deposition(deposition, i, j, k, grid, args...) = local_value(deposition, i, j, k, grid, args...)
 
 pisces_dust(FT, ::Nothing) = nothing
 pisces_dust(FT, deposition) = DepositedDust(convert_parameter(FT, deposition), convert(FT, 2 / day)) # m/s (wdust)
