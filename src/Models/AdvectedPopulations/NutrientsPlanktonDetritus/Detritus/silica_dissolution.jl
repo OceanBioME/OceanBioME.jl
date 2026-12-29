@@ -44,8 +44,8 @@ Keyword Arguments
 - `labile_rate`, `refractory_rate`: 1/s (PISCES's `xsiremlab` and `xsirem` per day)
 - `labile_fraction`: above `D` (`xsilab`)
 - `equilibrium_silicate`: mmol Si/m³
-- `mixed_layer`: a [`MixedLayerProperties`](@ref), or the mixed layer depth (m)
-- `euphotic_depth`: an [`EuphoticDepth`](@ref), or the euphotic depth (m)
+- `mixed_layer`: a [`MixedLayerProperties`](@ref OceanBioME.MixedLayerProperties), or the mixed layer depth (m)
+- `euphotic_depth`: an [`EuphoticDepth`](@ref OceanBioME.Light.EuphoticDepth), or the euphotic depth (m)
 - `minimum_undersaturation`: the least undersaturation (PISCES's `rtrn`)
 - `concentration_regularisation`: added to the silicate at saturation which divides (mmol Si/m³; PISCES's `rtrn` mol/L)
 """
