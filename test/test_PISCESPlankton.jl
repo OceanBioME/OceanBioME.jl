@@ -65,7 +65,7 @@ total(model, group) = sum(coefficient * sum(Array(interior(model.tracers[name]))
     # the carbon fixation is scaled by the open water fraction
     open_water = pisces_column(grid)
     half_ice = pisces_column(grid; sea_ice_concentration = 0.5)
-    tendency(model, name) = model.biogeochemistry(1, 1, 4, grid, Val(name), model.clock, merge(model.tracers, model.auxiliary_fields))
+    tendency(model, name) = CUDA.@allowscalar model.biogeochemistry(1, 1, 4, grid, Val(name), model.clock, merge(model.tracers, model.auxiliary_fields))
     @test tendency(half_ice, :nanoC) ≈ tendency(open_water, :nanoC) / 2
 
     # the state updates read the biogeochemistry's auxiliary fields in a `HydrostaticFreeSurfaceModel`, which only has
