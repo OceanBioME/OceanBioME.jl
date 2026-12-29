@@ -6,6 +6,7 @@ using Oceananigans.Fields: AbstractField, CenterField, ConstantField, FunctionFi
 using Oceananigans.TimeSteppers: update_state!
 using Oceananigans.Architectures: on_architecture
 using Oceananigans.AbstractOperations: KernelFunctionOperation
+using Adapt
 
 function test_negative_scaling(arch)
     grid = RectilinearGrid(arch, size = (1, 1, 1), extent = (1, 1, 1))
@@ -314,6 +315,9 @@ struct CountingProperty{C} <: OceanBioME.AbstractColumnProperty
 end
 
 CountingProperty() = CountingProperty(Ref(0), Ref(-1))
+
+# a kernel sees it without its counters, which only the update of the model's state reads
+Adapt.adapt_structure(to, ::CountingProperty) = CountingProperty(nothing, nothing)
 
 Oceananigans.Biogeochemistry.update_biogeochemical_state!(model, property::CountingProperty) = (property.computations[] += 1; nothing)
 
