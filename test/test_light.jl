@@ -1,10 +1,13 @@
 include("dependencies_for_runtests.jl")
 
 using CUDA: @allowscalar
+using NCDatasets: NCDataset
 
 using OceanBioME: TwoBandPhotosyntheticallyActiveRadiation,
                   PrescribedAttenuationPAR,
                   PARFromShortwave,
+                  SingleBandPhotosyntheticallyActiveRadiation,
+                  SubcolumnPAR,
                   LOBSTER, NPZD, ImplicitBiology
 
 using Oceananigans.Architectures: on_architecture
@@ -14,7 +17,7 @@ using Oceananigans.Biogeochemistry: update_biogeochemical_state!,
 using Oceananigans.Fields: ZFaceField
 using Oceananigans.Grids: znode
 
-using OceanBioME.Light: compute_euphotic_depth!
+using OceanBioME.Light: compute_euphotic_depth!, subcolumn_average, subcolumn_light
 
 Pᵢ(x,y,z) = 2.5 + z
 
@@ -268,6 +271,175 @@ end
     @test all(results_PAR .≈ expected_PAR)
 end
 
+@testset "SingleBandPhotosyntheticallyActiveRadiation" begin
+    # MARBL's `compute_PAR` attenuation, with its coefficients converted from 1/cm to 1/m
+    function marbl_attenuation(Chl)
+        χ = max(Chl, 0.02)
+        return ifelse(χ < 0.13224, 0.000919 * 100 * χ ^ 0.3536, 0.001131 * 100 * χ ^ 0.4562)
+    end
+
+    Δz, PAR⁰ = 10, 100
+
+    # the bottom cell is below the minimum chlorophyll, the middle on the low branch and the top on the high branch
+    Chlᵢ(x, y, z) = ifelse(z < -20, 0.01, ifelse(z < -10, 0.05, 1.0))
+
+    for FT in (Float64, Float32), test_interface in (false, true)
+        grid = RectilinearGrid(architecture, FT; size = (1, 1, 3), extent = (1, 1, 3Δz))
+
+        interface_field = test_interface ? ZFaceField(grid) : nothing
+
+        light_attenuation = SingleBandPhotosyntheticallyActiveRadiation(grid, PAR⁰; interface_field)
+
+        biogeochemistry = NPZD(grid; light_attenuation)
+
+        model = HydrostaticFreeSurfaceModel(grid; biogeochemistry, buoyancy = nothing,
+                                            tracers = unique((required_biogeochemical_tracers(biogeochemistry)..., :T, :S)))
+
+        Rᶜₚ = biogeochemistry.underlying_biogeochemistry.plankton.chlorophyll_ratio
+
+        set!(model, P = (x, y, z) -> Chlᵢ(x, y, z) / Rᶜₚ)
+
+        time_step!(model, 1)
+
+        Chl = Rᶜₚ * Array(interior(model.tracers.P))[1, 1, :]
+
+        expected_PAR_interface = zeros(4)
+        expected_PAR_interface[4] = PAR⁰
+
+        for k in 3:-1:1
+            expected_PAR_interface[k] = expected_PAR_interface[k+1] * exp(-marbl_attenuation(Chl[k]) * Δz)
+        end
+
+        expected_PAR = [expected_PAR_interface[k+1] * (1 - exp(-marbl_attenuation(Chl[k]) * Δz)) / (marbl_attenuation(Chl[k]) * Δz) for k in 1:3]
+
+        auxiliary_fields = biogeochemical_auxiliary_fields(light_attenuation)
+
+        @test eltype(auxiliary_fields.PAR) == FT
+        @test Array(interior(auxiliary_fields.PAR))[1, 1, :] ≈ expected_PAR
+
+        if test_interface
+            @test Array(interior(auxiliary_fields.PAR_interface))[1, 1, :] ≈ expected_PAR_interface
+        end
+    end
+end
+
+@inline linear_rate(PAR) = 3 * PAR
+@inline nonlinear_rate(PAR) = PAR / (PAR + 10)
+@inline face_rate(PAR_top, PAR_bottom) = PAR_top * PAR_bottom / (PAR_top + PAR_bottom + 10)
+
+@inline averaged_rate(i, j, k, grid, rate, PAR) = subcolumn_average(rate, subcolumn_light(PAR, i, j, k))
+
+@inline averaged_face_rate(i, j, k, grid, PAR_interface) =
+    subcolumn_average(face_rate, subcolumn_light(PAR_interface, i, j, k + 1), subcolumn_light(PAR_interface, i, j, k))
+
+@inline mean_PAR(i, j, k, grid, PAR) = PAR[i, j, k]
+
+@inline has_grid_float_type(i, j, k, grid, PAR) = subcolumn_average(nonlinear_rate, subcolumn_light(PAR, i, j, k)) isa eltype(grid)
+
+@testset "SubcolumnPAR" begin
+    for FT in (Float64, Float32), weights in (:numbers, :fields)
+        grid = RectilinearGrid(architecture, FT; size = (2, 1, 3), extent = (2, 1, 30))
+
+        # the area weighted shortwave ratios add up to one in each column
+        if weights == :numbers
+            φ = (FT[1/4, 1/4], FT[3/4, 3/4])
+            r = (FT[3.4, 3.4], FT[0.2, 0.2])
+            area_fractions, shortwave_ratios = (0.25, 0.75), (3.4, 0.2)
+        else
+            φ = (FT[1/4, 1/2], FT[3/4, 1/2])
+            r = (FT[3.4, 1.5], FT[0.2, 0.5])
+            weight_field(values) = set!(Field{Center, Center, Nothing}(grid), reshape(values, 2, 1))
+            area_fractions, shortwave_ratios = map(weight_field, φ), map(weight_field, r)
+        end
+
+        subcolumns = SubcolumnPAR(; area_fractions, shortwave_ratios)
+
+        split_light = SingleBandPhotosyntheticallyActiveRadiation(grid, 100; interface_field = ZFaceField(grid), subcolumns)
+        light = SingleBandPhotosyntheticallyActiveRadiation(grid, 100; interface_field = ZFaceField(grid))
+
+        for light_attenuation in (light, split_light)
+            biogeochemistry = NPZD(grid; light_attenuation)
+            model = NonhydrostaticModel(grid; biogeochemistry, buoyancy = nothing, tracers = nothing)
+            set!(model, P = (x, y, z) -> 1 + x)
+            time_step!(model, 1)
+        end
+
+        PAR = biogeochemical_auxiliary_fields(split_light).PAR
+        PAR_interface = biogeochemical_auxiliary_fields(split_light).PAR_interface
+
+        mean = Array(interior(light.field))
+        mean_interface = Array(interior(light.interface_field))
+
+        @test Array(interior(split_light.field)) == mean
+
+        evaluate(func, args...) = Array(interior(compute!(Field(KernelFunctionOperation{Center, Center, Center}(func, grid, args...)))))
+
+        @test evaluate(mean_PAR, PAR) == mean
+
+        expected_nonlinear = [sum(φ[n][i] * nonlinear_rate(r[n][i] * mean[i, j, k]) for n in 1:2)
+                              for i in 1:2, j in 1:1, k in 1:3]
+
+        expected_face = [sum(φ[n][i] * face_rate(r[n][i] * mean_interface[i, j, k + 1], r[n][i] * mean_interface[i, j, k]) for n in 1:2)
+                         for i in 1:2, j in 1:1, k in 1:3]
+
+        @test evaluate(averaged_rate, linear_rate, PAR) ≈ linear_rate.(mean)
+        @test evaluate(averaged_rate, nonlinear_rate, PAR) ≈ expected_nonlinear
+        @test evaluate(averaged_face_rate, PAR_interface) ≈ expected_face
+
+        @test evaluate(averaged_rate, nonlinear_rate, light.field) ≈ nonlinear_rate.(mean)
+        @test all(evaluate(has_grid_float_type, PAR) .== 1)
+    end
+end
+
+@testset "A sub-column with no area is skipped" begin
+    light = SubcolumnPAR{Nothing, Nothing, Nothing}(5.0, (1.0, 0.0), (1.0, 0.0), nothing)
+
+    @test subcolumn_average(I -> 1 / I, light) == 1 / 5
+    @test subcolumn_average(log, light) == log(5)
+end
+
+@testset "SubcolumnPAR auxiliary fields are fields" begin
+    grid = RectilinearGrid(architecture; size = (2, 1, 3), extent = (2, 1, 30))
+    subcolumns = SubcolumnPAR(area_fractions = (0.25, 0.75), shortwave_ratios = (3.4, 0.2))
+
+    for model_type in (NonhydrostaticModel, HydrostaticFreeSurfaceModel)
+        light_attenuation = SingleBandPhotosyntheticallyActiveRadiation(grid, 100; interface_field = ZFaceField(grid), subcolumns)
+        biogeochemistry = NPZD(grid; light_attenuation)
+
+        model = model_type(grid; biogeochemistry, buoyancy = nothing,
+                           tracers = unique((required_biogeochemical_tracers(biogeochemistry)..., :T, :S)))
+
+        set!(model, P = 1)
+
+        PAR = Oceananigans.fields(model).PAR
+        PAR_interface = Oceananigans.fields(model).PAR_interface
+
+        outputs = (; PAR, PAR_interface)
+        schedule = IterationInterval(1)
+        array_type = Array{Float64}
+
+        filename = tempname()
+        simulation = Simulation(model; Δt = 1, stop_iteration = 2)
+        simulation.output_writers[:jld2] = JLD2Writer(model, outputs; filename = filename * ".jld2", schedule, array_type)
+        simulation.output_writers[:netcdf] = NetCDFWriter(model, outputs; filename = filename * ".nc", schedule, array_type)
+        run!(simulation)
+
+        mean = Array(interior(light_attenuation.field))
+        mean_interface = Array(interior(light_attenuation.interface_field))
+
+        @test Array(interior(PAR)) == mean
+        @test Array(interior(PAR, 1, 1, :)) == mean[1, 1, :]
+        @test Array(interior(Field(PAR))) == mean
+        @test FieldTimeSeries(filename * ".jld2", "PAR")[end] == mean
+        @test FieldTimeSeries(filename * ".jld2", "PAR_interface")[end] == mean_interface
+
+        NCDataset(filename * ".nc") do dataset
+            @test dataset["PAR"][:, :, :, end] == mean
+            @test dataset["PAR_interface"][:, :, :, end] == mean_interface
+        end
+    end
+end
+
 @testset "Float32 TwoBandPhotosyntheticallyActiveRadiation" begin
     grid = RectilinearGrid(architecture, Float32; size=(3, 3, 10), extent=(10, 10, 200))
     par = TwoBandPhotosyntheticallyActiveRadiation(grid, 100)
@@ -325,7 +497,8 @@ end
                    grid -> TwoBandPhotosyntheticallyActiveRadiation(grid, 100; interface_field = ZFaceField(grid)),
                    grid -> PrescribedAttenuationPAR(grid, 100; attenuation = 0.1),
                    grid -> PrescribedAttenuationPAR(grid, 100; attenuation = 0.1, interface_field = ZFaceField(grid)),
-                   grid -> MultiBandPhotosyntheticallyActiveRadiation(grid, 100))
+                   grid -> MultiBandPhotosyntheticallyActiveRadiation(grid, 100),
+                   grid -> SingleBandPhotosyntheticallyActiveRadiation(grid, 100; interface_field = ZFaceField(grid)))
 
     for FT in (Float64, Float32), light in build_light
         underlying_grid = RectilinearGrid(architecture, FT; size = (2, 2, Nz), extent = (2, 2, Nz))

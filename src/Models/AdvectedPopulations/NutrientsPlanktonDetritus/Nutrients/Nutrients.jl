@@ -25,13 +25,15 @@ using ..NutrientsPlanktonDetritusModels:
     sinks_implicitly,
     particulate_iron_production,
     gross_iron_uptake,
-    particulate_remineralisation
+    particulate_remineralisation,
+    denitrification
 
 using Oceananigans.Operators: Δzᶜᶜᶜ
 
 using OceanBioME: ImplicitSinking, compute_implicit_sinking!
+using OceanBioME.Light: subcolumn_light, subcolumn_average
 
-import OceanBioME: implicit_sinking_production
+import OceanBioME: implicit_sinking_production, followed_sinking
 
 import ..NutrientsPlanktonDetritusModels: implicit_floor_fluxes
 

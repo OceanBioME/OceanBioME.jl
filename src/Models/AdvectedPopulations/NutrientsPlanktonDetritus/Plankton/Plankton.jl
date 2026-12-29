@@ -1,6 +1,6 @@
 module PlanktonModels
 
-export Abiotic, ImplicitProductivity, IronQuota, GrowthDependentRainRatio, PhytoZoo
+export Abiotic, ImplicitProductivity, IronQuota, GrowthDependentRainRatio, PhytoZoo, ManyPhytoZoo, Autotroph, Heterotroph, Grazing
 
 # plankton models *must* define `inorganic_waste`, `nutrient_uptake`, `dissolved_waste`, and `solid_waste`
 # and may define `carbon_ratio`, `nitrogen_ratio`, `phosphate_ratio`, `iron_ratio`, `silicon_ratio`, and `calcium_carbonate_rain_ratio`
@@ -16,7 +16,10 @@ export Abiotic, ImplicitProductivity, IronQuota, GrowthDependentRainRatio, Phyto
 
 using Adapt
 using Oceananigans.Units
-using Oceananigans.Grids: AbstractGrid
+using Oceananigans.AbstractOperations: KernelFunctionOperation
+using Oceananigans.Grids: AbstractGrid, Center
+using Oceananigans.Fields: CenterField
+using OceanBioME.Models.CarbonChemistryModel: CarbonChemistry
 using OceanBioME: setup_velocity_fields
 
 using ..NutrientsPlanktonDetritusModels:
@@ -31,11 +34,14 @@ using ..NutrientsPlanktonDetritusModels.NutrientsModels:
 
 using OceanBioME: ImplicitSinking
 
+using ..NutrientsPlanktonDetritusModels.InorganicCarbonModels: compute_carbonate_system!
+
 using ..NutrientsPlanktonDetritusModels.DetritusModels:
     Detritus,
     DissolvedParticulate,
     InstantRemineralisationDetritus,
-    CarbonNitrogenDissolvedParticulate
+    CarbonNitrogenDissolvedParticulate,
+    MultiElementRefractoryDissolvedParticulate
 
 import Adapt: adapt_structure
 import Base: show, summary
@@ -43,7 +49,9 @@ import Base: show, summary
 import Oceananigans.Biogeochemistry:
     required_biogeochemical_tracers,
     required_biogeochemical_auxiliary_fields,
-    biogeochemical_drift_velocity
+    biogeochemical_auxiliary_fields,
+    biogeochemical_drift_velocity,
+    update_biogeochemical_state!
 
 import OceanBioME: chlorophyll
 
@@ -56,6 +64,9 @@ import ..NutrientsPlanktonDetritusModels:
     calcium_carbonate_rain_ratio
 
 import ..NutrientsPlanktonDetritusModels:
+    component_tendency,
+    dinitrogen_fixation_carbon,
+    nitrate_photosynthesis,
     inorganic_waste,
     nutrient_uptake,
     particulate_iron_production,
@@ -95,5 +106,6 @@ include("primitives.jl")
 include("abiotic.jl")
 include("implicit.jl")
 include("phyto_zoo.jl")
+include("many_phyto_zoo.jl")
 
 end # module

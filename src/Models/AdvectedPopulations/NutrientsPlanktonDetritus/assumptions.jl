@@ -31,12 +31,31 @@ function nutrient_uptake end
 @inline hard_organic_production(i, j, k, grid, inorganic_carbon, ::NutrientsPlanktonDetritus{FT}, fields, auxiliary_fields) where FT = zero(FT)
 @inline hard_organic_remineralisation(i, j, k, grid, inorganic_carbon, ::NutrientsPlanktonDetritus{FT}, fields, auxiliary_fields) where FT = zero(FT)
 
+# organic carbon carried by the inorganic carbon's particles into the top of cell `k` (mmol C m⁻² s⁻¹)
+@inline hard_organic_carbon_flux_into(i, j, k, grid, inorganic_carbon, ::NutrientsPlanktonDetritus{FT}) where FT = zero(FT)
+
 # the iron the plankton put into sinking particles (mmol Fe m⁻³ s⁻¹)
 @inline particulate_iron_production(i, j, k, grid, plankton, ::NutrientsPlanktonDetritus{FT}, fields, auxiliary_fields) where FT = zero(FT)
 
 # mmol Fe m⁻³ s⁻¹
 @inline gross_iron_uptake(i, j, k, grid, plankton, bgc, fields, auxiliary_fields) =
     nutrient_uptake(i, j, k, grid, Val(:Fe), plankton, bgc, fields, auxiliary_fields)
+
+# the nitrate lost to denitrification (mmol N m⁻³ s⁻¹)
+@inline denitrification(i, j, k, grid, oxygen, bgc, fields, auxiliary_fields) = 0
+
+# the nitrate which denitrification would take were there enough of it (mmol N m⁻³ s⁻¹)
+function denitrification_demand end
+
+# the carbon the plankton fix with nitrogen they take from N₂ (mmol C m⁻³ s⁻¹)
+@inline dinitrogen_fixation_carbon(i, j, k, grid, plankton, bgc, fields, auxiliary_fields) = 0
+
+# the carbon the plankton fix with nitrate, at their nitrogen to carbon ratio (mmol N m⁻³ s⁻¹)
+@inline nitrate_photosynthesis(i, j, k, grid, plankton, bgc, fields, auxiliary_fields) =
+    nutrient_uptake(i, j, k, grid, Val(:NO₃), plankton, bgc, fields, auxiliary_fields)
+
+# the dissolved organic phosphorus the plankton take (mmol P m⁻³ s⁻¹)
+@inline nutrient_uptake(i, j, k, grid, ::Val{:DOP}, plankton, bgc, fields, auxiliary_fields) = zero(grid)
 
 # the remineralisation of the sinking particulate organic matter (the plankton's units per second)
 function particulate_remineralisation end

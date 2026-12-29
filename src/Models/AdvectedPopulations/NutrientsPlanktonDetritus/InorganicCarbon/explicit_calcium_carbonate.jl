@@ -32,7 +32,9 @@ import Oceananigans.Biogeochemistry:
                     calcium_carbonate_precipitation_exponent = 1,
                     calcium_carbonate_sinking_speed = 10 / day,
                     open_bottom = true,
-                    carbon_chemistry = CarbonChemistry())
+                    carbon_chemistry = CarbonChemistry(),
+                    prescribed_saturation = nothing,
+                    nitrogen_only_alkalinity = false)
 
 The inorganic carbon component for the `inorganic_carbon` slot of a
 [`NutrientsPlanktonDetritus`](@ref) model that tracks calcium carbonate (`CaCO₃`) **explicitly** as its own
@@ -48,9 +50,9 @@ and dissolves at a saturation-dependent rate
 
     dissolution = calcium_carbonate_dissolution_rate * max(0, 1 - Ω)^calcium_carbonate_dissolution_exponent * CaCO₃
 
-where `Ω` is the calcium carbonate saturation state (computed each step from `DIC`, `Alk`, `T`, `S` via
-`carbon_chemistry`). This dissolution law, and the default `calcium_carbonate_dissolution_rate` of
-0.197/day, follow PISCES-v2 [Aumont2015](@citet). An optional abiotic precipitation, **off by default**
+where `Ω` is the calcium carbonate saturation state, computed each step from `DIC`, `Alk`, `T`, `S` via
+`carbon_chemistry` unless a `prescribed_saturation` is given. This dissolution law, and the default
+`calcium_carbonate_dissolution_rate` of 0.197/day, follow PISCES-v2 [Aumont2015](@citet). An optional abiotic precipitation, **off by default**
 (`calcium_carbonate_precipitation_rate = 0`), follows a mirror law when the water is supersaturated
 
     precipitation = calcium_carbonate_precipitation_rate * max(0, Ω - 1)^calcium_carbonate_precipitation_exponent * CaCO₃
@@ -141,6 +143,10 @@ Keyword Arguments
 - `calcium_carbonate_sinking_speed`: downward sinking speed of `CaCO₃` (m/s), shared by all replicates
 - `open_bottom`: whether `CaCO₃` can sink out of the bottom of the domain
 - `carbon_chemistry`: the [`CarbonChemistry`](@ref) used to compute the calcium carbonate saturation `Ω`
+- `prescribed_saturation`: a field holding `Ω`, shared by every replicate, which is then used as it is instead of
+  being computed with `carbon_chemistry`
+- `nitrogen_only_alkalinity`: whether the alkalinity changes by exactly one for each nitrate or ammonium transformed,
+  as in MARBL, rather than also with the phosphate which the plankton take up and release with nitrogen
 """
 struct ExplicitCalciumCarbonate{N, R, CC, SV, SS} <: AbstractInorganicCarbon{N}
           calcium_carbonate_dissolution_rate :: R
@@ -150,6 +156,7 @@ struct ExplicitCalciumCarbonate{N, R, CC, SV, SS} <: AbstractInorganicCarbon{N}
                             carbon_chemistry :: CC
                             sinking_velocity :: SV
                 calcium_carbonate_saturation :: SS
+                    nitrogen_only_alkalinity :: Bool
 
     ExplicitCalciumCarbonate{N}(calcium_carbonate_dissolution_rate::R,
                        calcium_carbonate_dissolution_exponent::R,
@@ -157,14 +164,16 @@ struct ExplicitCalciumCarbonate{N, R, CC, SV, SS} <: AbstractInorganicCarbon{N}
                        calcium_carbonate_precipitation_exponent::R,
                        carbon_chemistry::CC,
                        sinking_velocity::SV,
-                       calcium_carbonate_saturation::SS) where {N, R, CC, SV, SS} =
+                       calcium_carbonate_saturation::SS,
+                       nitrogen_only_alkalinity) where {N, R, CC, SV, SS} =
         new{N, R, CC, SV, SS}(calcium_carbonate_dissolution_rate,
                               calcium_carbonate_dissolution_exponent,
                               calcium_carbonate_precipitation_rate,
                               calcium_carbonate_precipitation_exponent,
                               carbon_chemistry,
                               sinking_velocity,
-                              calcium_carbonate_saturation)
+                              calcium_carbonate_saturation,
+                              nitrogen_only_alkalinity)
 end
 
 """
@@ -192,12 +201,17 @@ function ExplicitCalciumCarbonate(grid::AbstractGrid{FT};
                          calcium_carbonate_precipitation_exponent = one(FT),
                          calcium_carbonate_sinking_speed = convert(FT, 10 / day),
                          open_bottom = true,
-                         carbon_chemistry = CarbonChemistry(FT)) where FT
+                         carbon_chemistry = CarbonChemistry(FT),
+                         prescribed_saturation = nothing,
+                         nitrogen_only_alkalinity = false) where FT
+
+    isnothing(carbon_chemistry) && isnothing(prescribed_saturation) &&
+        throw(ArgumentError("ExplicitCalciumCarbonate needs a carbon_chemistry unless it is given a prescribed_saturation"))
 
     sinking_velocity = setup_velocity_fields((; CaCO₃ = calcium_carbonate_sinking_speed), grid, open_bottom; three_D = true).CaCO₃
 
     field_names = saturation_field_names(Val(replicates))
-    calcium_carbonate_saturation = NamedTuple{field_names}(ntuple(_ -> CenterField(grid), replicates))
+    calcium_carbonate_saturation = NamedTuple{field_names}(ntuple(_ -> isnothing(prescribed_saturation) ? CenterField(grid) : prescribed_saturation, replicates))
 
     dissolution_rate = replicate_parameter(calcium_carbonate_dissolution_rate, replicates, FT,
                                           :calcium_carbonate_dissolution_rate)
@@ -212,9 +226,10 @@ function ExplicitCalciumCarbonate(grid::AbstractGrid{FT};
                                        dissolution_exponent,
                                        precipitation_rate,
                                        precipitation_exponent,
-                                       carbon_chemistry,
+                                       isnothing(prescribed_saturation) ? carbon_chemistry : nothing,
                                        sinking_velocity,
-                                       calcium_carbonate_saturation)
+                                       calcium_carbonate_saturation,
+                                       nitrogen_only_alkalinity)
 end
 
 const NPD_EC{FT} = NPD{FT, <:Any, <:Any, <:Any, <:ExplicitCalciumCarbonate}
@@ -295,27 +310,31 @@ biogeochemical_auxiliary_fields(ic::ExplicitCalciumCarbonate) = ic.calcium_carbo
 
 function update_biogeochemical_state!(model, ic::ExplicitCalciumCarbonate, npd::NPD)
     for (saturation, carbonate_names) in zip(values(ic.calcium_carbonate_saturation), carbonate_field_names(ic))
-        compute_calcium_carbonate_saturation!(ic.carbon_chemistry, saturation, model, carbonate_names)
+        compute_carbonate_system!(calcium_carbonate_saturation, ic.carbon_chemistry, saturation, model, carbonate_names)
     end
 
     return nothing
 end
 
-function compute_calcium_carbonate_saturation!(carbon_chemistry, saturation, model, (dic_name, alk_name))
+# a prescribed saturation is kept as it is
+update_biogeochemical_state!(model, ::ExplicitCalciumCarbonate{<:Any, <:Any, Nothing}, npd::NPD) = nothing
+
+# `quantity(carbon_chemistry; DIC, T, S, Alk, water_pressure, phosphate, silicate)` in every cell of `field`
+function compute_carbonate_system!(quantity, carbon_chemistry, field, model, (dic_name, alk_name))
     grid = model.grid
     arch = architecture(grid)
 
-    launch!(arch, grid, :xyz, _compute_calcium_carbonate_saturation!,
-            carbon_chemistry, saturation, grid, fields(model),
+    launch!(arch, grid, :xyz, _compute_carbonate_system!,
+            quantity, carbon_chemistry, field, grid, fields(model),
             Val(dic_name), Val(alk_name), defaults.gravitational_acceleration)
 
-    fill_halo_regions!(saturation, model.grid, model.clock, fields(model))
+    fill_halo_regions!(field, model.grid, model.clock, fields(model))
 
     return nothing
 end
 
-@kernel function _compute_calcium_carbonate_saturation!(carbon_chemistry, saturation, grid, model_fields,
-                                              ::Val{dic_name}, ::Val{alk_name}, g) where {dic_name, alk_name}
+@kernel function _compute_carbonate_system!(quantity, carbon_chemistry, field, grid, model_fields,
+                                            ::Val{dic_name}, ::Val{alk_name}, g) where {dic_name, alk_name}
     i, j, k = @index(Global, NTuple)
 
     T   = @inbounds model_fields.T[i, j, k]
@@ -328,12 +347,12 @@ end
 
     water_pressure = hydrostatic_pressure(model_fields, i, j, k, grid, g) # bar, gauge (surface = 0)
 
-    @inbounds saturation[i, j, k] = calcium_carbonate_saturation(carbon_chemistry; DIC, T, S, Alk, water_pressure, phosphate, silicate)
+    @inbounds field[i, j, k] = quantity(carbon_chemistry; DIC, T, S, Alk, water_pressure, phosphate, silicate)
 end
 
-@inline hydrostatic_pressure(model_fields::NamedTuple{N}, i, j, k, grid, g) where N =
-    @inbounds :pressure in N ? model_fields.pressure[i, j, k] :
-              abs(znode(i, j, k, grid, Center(), Center(), Center())) * g * 1026 / 100000
+# bar, the model's `pressure` field where it has one, otherwise hydrostatic at the height `z` (m)
+@inline hydrostatic_pressure(model_fields::NamedTuple{N}, i, j, k, grid, g, z = znode(i, j, k, grid, Center(), Center(), Center())) where N =
+    @inbounds :pressure in N ? model_fields.pressure[i, j, k] : abs(z) * convert(eltype(grid), g * 1026 / 100000)
 
 # With `replicates > 1` the tracers are `DIC1`, `Alk1`, `CaCO₃1`, `DIC2`, … (with the saturation
 # fields `Ω1`, `Ω2`, …) rather than `DIC`, `Alk` and `CaCO₃`, and each replicate evolves independently
@@ -382,7 +401,8 @@ Adapt.adapt_structure(to, ic::ExplicitCalciumCarbonate{N}) where N =
                        ic.calcium_carbonate_precipitation_exponent,
                        adapt(to, ic.carbon_chemistry),
                        adapt(to, ic.sinking_velocity),
-                       adapt(to, ic.calcium_carbonate_saturation))
+                       adapt(to, ic.calcium_carbonate_saturation),
+                       ic.nitrogen_only_alkalinity)
 
 Base.summary(ic::ExplicitCalciumCarbonate{1}) =
     string("ExplicitCalciumCarbonate $(required_biogeochemical_tracers(ic))")

@@ -9,8 +9,8 @@ The `NutrientsPlanktonDetritus` framework organises the biogeochemistry into fiv
 | Component | Keyword | Available types |
 |------|---------|-----------------|
 | Nutrients | `nutrients` | `Nutrients` (constructed with `NitrateAmmonia`, `N`, `PO₄`, `Fe`, or `Si` sub-components) |
-| Plankton | `plankton` | `Abiotic`, `ImplicitProductivity`, `PhytoZoo` |
-| Detritus | `detritus` | `InstantRemineralisationDetritus`, `Detritus`, `DissolvedParticulate`, `CarbonNitrogenDissolvedParticulate` |
+| Plankton | `plankton` | `Abiotic`, `ImplicitProductivity`, `PhytoZoo`, `ManyPhytoZoo` |
+| Detritus | `detritus` | `InstantRemineralisationDetritus`, `Detritus`, `DissolvedParticulate`, `CarbonNitrogenDissolvedParticulate`, `MultiElementRefractoryDissolvedParticulate` |
 | Inorganic Carbon | `inorganic_carbon` | `nothing` (default), `CarbonateSystem` |
 | Oxygen | `oxygen` | `nothing` (default), `Oxygen` |
 
@@ -25,7 +25,11 @@ Components fall into two categories: **configuration objects** that hold scalar 
 When using positional arguments, the four slots are passed in order: `Nutrients(nitrogen, phosphate, iron, silicate)`. The keyword `nothing` can be used to omit any of the nutrients. For example, `Nutrients(NitrateAmmonia(), PO₄, Fe, nothing)` tracks nitrate, ammonia, phosphate, and iron, but not silicate.
 
 - **`N`** — a single combined nitrogen tracer (`N`).
-- **`NitrateAmmonia`** — separate nitrate and ammonia tracers (`NO₃`, `NH₄`) with nitrification between them.
+- **`NitrateAmmonia`** — separate nitrate and ammonia tracers (`NO₃`, `NH₄`) with nitrification between them, at `nitrification_rate` (1/s; MARBL's `parm_kappa_nitrif` is 0.06 per day). With a `nitrification_light_limit` (W/m²; MARBL's `parm_nitrif_par_lim` is 1) nitrification stops in the light, as in MARBL's `compute_nitrif`: in each cell (and each [sub-column](@ref light)) the fraction of the nitrification which remains is
+  ```math
+  \begin{cases} 0 & PAR_{bottom} \geq PAR_{lim}, \\ 1 & PAR_{top} \leq PAR_{lim}, \\ \ln\left(PAR_{bottom} / PAR_{lim}\right) / \ln\left(PAR_{bottom} / PAR_{top}\right) & \text{otherwise}, \end{cases}
+  ```
+  where ``PAR_{top}`` and ``PAR_{bottom}`` are the light at the top and bottom faces of the cell, so the light attenuation model must record ``PAR`` at the cell faces (an `interface_field`); building the model with one which does not throws an `ArgumentError`.
 - **`PO₄`** — a phosphate tracer.
 - **`Fe`** — an iron tracer.
 - **`Si`** — a silicate tracer.
@@ -46,6 +50,7 @@ There are several options for handling detritus in the NPD constructor. Detritus
 - **`Detritus`** — a single sinking detritus pool (`D`); requires `grid` as an argument to configure sinking speeds.
 - **`DissolvedParticulate`** — configurable dissolved and particulate organic pools (for example, `DOM`, `sPOM`, `bPOM`); requires `grid` to configure particulate sinking speeds.
 - **`CarbonNitrogenDissolvedParticulate`** — variable-Redfield carbon and nitrogen tracked separately in dissolved, small-particulate, and large-particulate pools (`DON`, `DOC`, `sPON`, `sPOC`, `bPON`, `bPOC`); requires `grid`.
+- **`MultiElementRefractoryDissolvedParticulate`** — MARBL's semi-labile and refractory dissolved organic carbon, nitrogen and phosphorus (`DOC`, `DON`, `DOP`, `rDOC`, `rDON`, `rDOP`) and sinking particulate organic carbon and phosphorus (`POC`, `POP`); requires `grid` and a light attenuation model which records `PAR` at the cell faces. See the [multi-element detritus](@ref multi_element_detritus) page.
 
 ### Inorganic carbon
 
@@ -54,12 +59,53 @@ The `Inorganic Carbon` component can be used to enable carbon chemistry. This co
 - **`nothing`** (default) — inorganic carbon is not tracked.
 - **`CarbonateSystem`** — dissolved inorganic carbon and alkalinity (`DIC`, `Alk`), driven by primary production, remineralisation, and implicit calcite production/dissolution.
 
+By default the alkalinity changes with the phosphate which the plankton take up and release alongside nitrogen, at their phosphate to nitrogen ratio ``R_{P:N}``: it rises by ``1 + R_{P:N}`` for each nitrate taken up and falls by ``1 - R_{P:N}`` for each ammonium. With `nitrogen_only_alkalinity = true` (a keyword of `CarbonateSystem`, `ImplicitCalciumCarbonate` and `ExplicitCalciumCarbonate`) there is no phosphate term, as in MARBL, where the alkalinity changes by ``-\partial_t NO_3 + \partial_t NH_4`` and twice the net dissolution of calcium carbonate. Denitrification moves no phosphate, so it raises the alkalinity by one for each nitrate lost in both forms.
+
 ### Oxygen
 
 The `Oxygen` component can be used to track dissolved oxygen.
 
 - **`nothing`** (default) — oxygen is not tracked.
-- **`Oxygen`** — an oxygen tracer (`O₂`) produced by photosynthesis and consumed by remineralisation and nitrification. Oxygen is one-way coupled, meaning that the current implementation of biology does not depend on oxygen.
+- **`Oxygen`** — an oxygen tracer (`O₂`) produced by photosynthesis and consumed by remineralisation and nitrification. Oxygen is one-way coupled, meaning that the current implementation of biology does not depend on oxygen, except through denitrification.
+
+With [`NitrateAmmonia`](@ref) nutrients the oxygen evolves like
+
+```math
+\frac{\partial O_2}{\partial t} = R_P \, PP + R_N U_{NO_3} + (R_{fix} - R_P) \, C_{N_2} - s \left[f R_P \left(C_{plankton} + C_{detritus}\right) + f_N R_N \, nitrification\right],
+```
+
+where ``PP`` is the primary production (in carbon), ``U_{NO_3}`` the nitrate taken up (for a plankton which fixes nitrogen, the nitrogen of the carbon it fixes with nitrate at its nitrogen to carbon ratio), ``C_{N_2}`` the carbon fixed with nitrogen from N₂ (zero unless the plankton fix nitrogen, as [`ManyPhytoZoo`](@ref)'s diazotrophs do), ``R_{fix}`` is `nitrogen_fixation_oxygen_carbon_ratio` (by default ``R_P``), ``C_{plankton}`` and ``C_{detritus}`` the carbon remineralised by the plankton and the detritus, ``R_P`` is `production_oxygen_carbon_ratio` and ``R_N`` is the O₂ taken per nitrogen nitrified: `nitrification_oxygen_nitrogen_ratio`, or when that is not given `nitrification_oxygen_carbon_ratio` times the plankton's carbon to nitrogen ratio. With other nutrients the nitrogen taken up is counted as nitrate and the nitrogen remineralised is nitrified at once. The other terms are options which are off by default:
+
+- `low_oxygen_limit` (``O_{min}``, mmol O₂/m³) and `low_oxygen_width` (``\Delta O``, by default equal to the limit) reduce the consumption where the oxygen is low: ``f = \min(\max((O_2 - O_{min}) / \Delta O, 0), 1)``. The remineralisation itself is not changed. With a width or denitrification and no limit the limit is zero, and with no width ``f`` is one above the limit and zero at and below it.
+- `limit_nitrification_oxygen = true` also reduces the oxygen taken by nitrification, ``f_N = f``; otherwise ``f_N = 1``.
+- `oxygen_consumption_scale_factor` (``s``), a number or a field, multiplies the consumption.
+- `denitrification_carbon_nitrogen_ratio` (``R_{denit}``, mol C / mol N) turns on denitrification, which needs [`NitrateAmmonia`](@ref) nutrients. The part of the detritus' carbon remineralisation which takes no oxygen takes nitrate instead,
+  ```math
+  denitrification = \min\left((1 - f) \frac{C_{detritus}}{R_{denit}}, \frac{\max(NO_3, 0)}{\tau}\right),
+  ```
+  where ``\tau`` is `nitrate_depletion_timescale`. The nitrate is lost from the model (there is no N₂ tracer), so nitrogen is then not conserved.
+
+These are the terms of MARBL's `compute_denitrif` and `compute_local_tendencies` (`marbl_interior_tendency_mod.F90`, tag `cesm2.2-n00`) without its sediment, and MARBL's values are not the defaults:
+
+```@example oxygen
+using OceanBioME
+using Oceananigans.Units
+
+oxygen = Oxygen(; production_oxygen_carbon_ratio = 138 / 117,           # 1 / parm_Remin_D_C_O2
+                  nitrogen_fixation_oxygen_carbon_ratio = 150 / 117,    # 1 / parm_Red_D_C_O2_diaz
+                  nitrification_oxygen_nitrogen_ratio = 2,
+                  low_oxygen_limit = 5,                                 # parm_o2_min
+                  low_oxygen_width = 5,                                 # parm_o2_min_delta
+                  limit_nitrification_oxygen = true,
+                  denitrification_carbon_nitrogen_ratio = 117 / 136,    # denitrif_C_N
+                  nitrate_depletion_timescale = 10days)
+
+nitrogen = NitrateAmmonia(; nitrification_rate = 0.06 / day,           # parm_kappa_nitrif
+                            nitrification_light_limit = 1)              # parm_nitrif_par_lim
+
+inorganic_carbon = CarbonateSystem(; nitrogen_only_alkalinity = true)
+nothing # hide
+```
 
 
 Users can over-ride the default parameters for any component by optionally passing in parameter values. Not all parameters need to be specified.  Any parameters that are not specified will be set to the default value.
@@ -72,6 +118,7 @@ For common configurations, convenience constructors assemble the components usin
 - `LOBSTER(grid)` — medium-complexity model with phytoplankton, zooplankton, nitrate, ammonia, and dissolved/particulate detritus. See the [LOBSTER](@ref LOBSTER) page.
 - `NPZD(grid)` — simple four-compartment nutrient–phytoplankton–zooplankton–detritus model from [Kuhn2015](@citet). See the [NPZD](@ref NPZD) page.
 - `ImplicitBiology(grid)` — nutrient-limited community productivity with no explicit plankton biomass. See the [ImplicitBiology](@ref ImplicitBiology) page.
+- `MARBL(grid)` — the Marine Biogeochemistry Library of CESM2 ([Long2021](@citet)), with several phytoplankton with variable quotas, multi-element dissolved organic matter, mineral ballasted sinking, iron with a ligand, oxygen and burial. See the [MARBL](@ref MARBL) page.
 
 Any of the default parameter values can be over-ridden by passing in parameter values to the NPD components. The following example builds a NPZD model with user-specified phytoplankton and zooplankton growth rates:
 

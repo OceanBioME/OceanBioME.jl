@@ -9,13 +9,13 @@ export Biogeochemistry
 
 
 export NutrientsPlanktonDetritus
-export NPZD, LOBSTER, ImplicitBiology, MITgcmDIC, PISCES, DepthDependantSinkingSpeed, PrescribedLatitude, ModelLatitude, PISCESModel
+export NPZD, LOBSTER, ImplicitBiology, MITgcmDIC, MARBL, PISCES, DepthDependantSinkingSpeed, PrescribedLatitude, ModelLatitude, PISCESModel
 
 export Nutrients, NitrateAmmonia, SimpleIron, ParticleScavenging, PrognosticLigand
 export IronDustDeposition, IronDustDepositionForcing
 export CarbonateSystem, ExplicitCalciumCarbonate, ImplicitCalciumCarbonate
-export Abiotic, ImplicitProductivity, IronQuota, GrowthDependentRainRatio, PhytoZoo
-export Detritus, DissolvedParticulate, InstantRemineralisationDetritus, CarbonNitrogenDissolvedParticulate
+export Abiotic, ImplicitProductivity, IronQuota, GrowthDependentRainRatio, PhytoZoo, ManyPhytoZoo, Autotroph, Heterotroph, Grazing
+export Detritus, DissolvedParticulate, InstantRemineralisationDetritus, CarbonNitrogenDissolvedParticulate, MultiElementRefractoryDissolvedParticulate
 export Oxygen
 
 export SugarKelp, SugarKelpParticles, GiantKelp
@@ -39,7 +39,9 @@ export TwoBandPhotosyntheticallyActiveRadiation,
        PrescribedPhotosyntheticallyActiveRadiation,
        MultiBandPhotosyntheticallyActiveRadiation,
        PrescribedAttenuationPAR,
-       PARFromShortwave
+       PARFromShortwave,
+       SingleBandPhotosyntheticallyActiveRadiation,
+       SubcolumnPAR
 
 # airsea flux
 export GasExchange, CarbonDioxideGasExchangeBoundaryCondition, OxygenGasExchangeBoundaryCondition, GasExchangeBoundaryCondition,
@@ -53,7 +55,7 @@ export Sediments, FlatSediment
 
 # Utilities
 export column_advection_timescale, sinking_advection_timescale, Budget, ExplicitSinking, ImplicitSinking,
-       DepthDependentDissolutionLength
+       DepthDependentDissolutionLength, UndecayedProduction, ProportionalRemineralisation
 
 # Positivity preservation utilities
 export ScaleNegativeTracers, ZeroNegativeTracers

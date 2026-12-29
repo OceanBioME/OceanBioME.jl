@@ -238,10 +238,10 @@ end
 
 @inline temperature_limitation(::Nothing, i, j, k, fields) = one(eltype(fields.P))
 
-@inline function temperature_limitation(Q10::FT, i, j, k, fields) where FT
+@inline function temperature_limitation(Q10::FT, i, j, k, fields, reference_temperature = 0) where FT
     T = @inbounds fields.T[i, j, k]
 
-    return Q10 ^ (T / convert(FT, 10))
+    return Q10 ^ ((T - reference_temperature) / convert(FT, 10))
 end
 
 @inline function nitrogen_limitation(i, j, k, grid, 
@@ -400,6 +400,9 @@ end
     @inbounds fields.sPON[i, j, k]
 
 @inline edible_particulate_organic_matter(i, j, k, grid, ::CarbonNitrogenDissolvedParticulate{<:Any, <:ImplicitSinking}, plankton::PhytoZoo, bgc::NPD{FT}, fields) where FT =
+    zero(FT)
+
+@inline edible_particulate_organic_matter(i, j, k, grid, ::MultiElementRefractoryDissolvedParticulate, plankton::PhytoZoo, bgc::NPD{FT}, fields) where FT =
     zero(FT)
 
 # waste routing

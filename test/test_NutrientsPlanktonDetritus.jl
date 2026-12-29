@@ -167,6 +167,39 @@ oxygen_options = (nothing,
             check_stepped(model)
         end
     end
+
+    # its photodegradation needs the PAR at the cell faces
+    for plankton in (PhytoZoo, ImplicitProductivity),
+        nutrients in nutrients_options[end-3:end],
+        inorganic_carbon in inorganic_carbon_options,
+        oxygen in oxygen_options
+
+        nutrient_half_saturations =
+            NamedTuple(name=>half_sat for
+                        (name, half_sat) in pairs((phosphate = 1, iron = 0.001))
+                        if !isnothing(getproperty(nutrients, name)))
+
+        if nutrients.nitrogen isa NitrateAmmonia
+            nutrient_half_saturations = merge(nutrient_half_saturations, (nitrate = 0.5, ammonia = 0.1))
+        else
+            nutrient_half_saturations = merge(nutrient_half_saturations, (; nitrate = 0.5))
+        end
+
+        biogeochemistry = NutrientsPlanktonDetritus(grid;
+                                                    plankton = plankton(; nutrient_half_saturations),
+                                                    nutrients,
+                                                    detritus = MultiElementRefractoryDissolvedParticulate(grid),
+                                                    inorganic_carbon,
+                                                    oxygen,
+                                                    light_attenuation = SingleBandPhotosyntheticallyActiveRadiation(grid, 100; interface_field = ZFaceField(grid)))
+
+        @info summary(biogeochemistry.underlying_biogeochemistry)
+
+        model = NonhydrostaticModel(grid; advection = nothing, biogeochemistry)
+
+        check_conservations(model)
+        check_stepped(model)
+    end
 end
 
 @testset "Alkalinity sign" begin
@@ -257,6 +290,31 @@ end
 end
 
 using Oceananigans.Biogeochemistry: update_biogeochemical_state!, required_biogeochemical_tracers
+using OceanBioME: DepthOxygenDependentDissolutionLength
+using Adapt
+
+# sinking classes produced at the rates held by the tracers of the same names
+struct TracerProduction{S}
+    sinking :: S
+end
+
+Adapt.adapt_structure(to, component::TracerProduction) = TracerProduction(Adapt.adapt(to, component.sinking))
+
+@inline OceanBioME.implicit_sinking_production(i, j, k, grid, ::TracerProduction, bgc, fields, auxiliary_fields, ::Val{name}) where name =
+    @inbounds fields[name][i, j, k]
+
+# sinking classes with no production which enter the top of the column at the rates given
+struct SurfaceFluxes{S, F}
+    sinking :: S
+    surface_fluxes :: F
+end
+
+Adapt.adapt_structure(to, component::SurfaceFluxes) = SurfaceFluxes(Adapt.adapt(to, component.sinking), component.surface_fluxes)
+
+@inline OceanBioME.implicit_sinking_production(i, j, k, grid, ::SurfaceFluxes, bgc, fields, auxiliary_fields, val_name) = zero(grid)
+
+@inline OceanBioME.implicit_sinking_surface_flux(i, j, grid, component::SurfaceFluxes, bgc, clock, fields, ::Val{name}) where name =
+    component.surface_fluxes[name]
 
 @testset "Implicit particle sinking" begin
     on_cpu(field) = Array(interior(field))
@@ -268,6 +326,10 @@ using Oceananigans.Biogeochemistry: update_biogeochemical_state!, required_bioge
         @test required_biogeochemical_tracers(Detritus(grid; implicit_sinking = true)) == ()
         @test required_biogeochemical_tracers(DissolvedParticulate(grid; implicit_sinking = true)) == (:DOM, )
         @test required_biogeochemical_tracers(CarbonNitrogenDissolvedParticulate(grid; implicit_sinking = true)) == (:DON, :DOC)
+        @test required_biogeochemical_tracers(MultiElementRefractoryDissolvedParticulate(grid; implicit_sinking = true)) ==
+            (:DOC, :DON, :DOP, :rDOC, :rDON, :rDOP)
+
+        @test_throws ArgumentError MultiElementRefractoryDissolvedParticulate(grid; implicit_sinking = false, dust_deposition = 1e-9)
 
         @test :D ∉ keys(NonhydrostaticModel(grid; biogeochemistry = NPZD(grid; implicit_sinking = true)).tracers)
         @test :D ∈ keys(NonhydrostaticModel(grid; biogeochemistry = NPZD(grid)).tracers)
@@ -287,7 +349,14 @@ using Oceananigans.Biogeochemistry: update_biogeochemical_state!, required_bioge
                                                 plankton = PhytoZoo(grid),
                                                 detritus = CarbonNitrogenDissolvedParticulate(grid; implicit_sinking = true, open_bottom = false),
                                                 light_attenuation = TwoBandPhotosyntheticallyActiveRadiation(grid, 100)),
-              (NO₃ = 10, NH₄ = 0.1, P = 1, Z = 0.5, DON = 0.5, DOC = 5), (:NO₃, :NH₄, :P, :Z, :DON)))
+              (NO₃ = 10, NH₄ = 0.1, P = 1, Z = 0.5, DON = 0.5, DOC = 5), (:NO₃, :NH₄, :P, :Z, :DON)),
+             ("MultiElementRefractoryDissolvedParticulate",
+              grid -> NutrientsPlanktonDetritus(grid;
+                                                nutrients = Nutrients(; nitrogen = OceanBioME.N),
+                                                plankton = PhytoZoo(grid),
+                                                detritus = MultiElementRefractoryDissolvedParticulate(grid; implicit_sinking = true, open_bottom = false),
+                                                light_attenuation = SingleBandPhotosyntheticallyActiveRadiation(grid, 100; interface_field = ZFaceField(grid))),
+              (N = 10, P = 1, Z = 0.5, DON = 0.5, rDON = 0.5), (:N, :P, :Z, :DON, :rDON)))
 
         grid = RectilinearGrid(architecture, FT; size=(1, 1, 20), extent=(1, 1, 200))
 
@@ -388,6 +457,136 @@ using Oceananigans.Biogeochemistry: update_biogeochemical_state!, required_bioge
         @test first(on_cpu(sinking.floor_flux.D)) ≈ production rtol = 1e-12
     end
 
+    # the classes of `dissolution_length` sunk down a column with the production rates and other `tracers` given
+    function sink_tracer_production(faces, dissolution_length; tracers...)
+        grid = RectilinearGrid(architecture; size = (1, 1, length(faces) - 1), x = (0, 1), y = (0, 1), z = faces)
+        model = NonhydrostaticModel(grid; tracers = keys(tracers))
+        set!(model; tracers...)
+
+        sinking = ImplicitSinking(grid, dissolution_length; store_flux = true)
+        OceanBioME.compute_implicit_sinking!(model, sinking, TracerProduction(sinking), nothing)
+
+        return sinking
+    end
+
+    # cells 30, 20 and 10 m thick, from the bottom up
+    three_cell_faces = [-60, -30, -10, 0]
+
+    @testset "UndecayedProduction" begin
+        sinking = sink_tracer_production(three_cell_faces, (; hard = UndecayedProduction(40)); hard = (x, y, z) -> z > -10 ? 2 : z > -30 ? 0 : 0.5)
+
+        # what is produced in a cell leaves it whole, and what enters decays over the dissolution length
+        F₃ = 2 * 10
+        F₂ = F₃ * exp(-20 / 40)
+        F₁ = F₂ * exp(-30 / 40) + 0.5 * 30
+
+        @test column(sinking.flux.hard)[1:3] ≈ [F₁, F₂, F₃] rtol = 1e-12
+        @test column(sinking.remineralisation.hard) ≈ [F₂ * (1 - exp(-30 / 40)) / 30, (F₃ - F₂) / 20, 0] atol = 1e-12
+        @test first(on_cpu(sinking.floor_flux.hard)) ≈ F₁ rtol = 1e-12
+    end
+
+    @testset "ProportionalRemineralisation" begin
+        ℓ = 25
+
+        sinking = sink_tracer_production(three_cell_faces, (carbon = ℓ, phosphorus = ProportionalRemineralisation(:carbon));
+                                         carbon = (x, y, z) -> z > -10 ? 1 : z > -30 ? 0 : 4,
+                                         phosphorus = (x, y, z) -> z > -10 ? 0.3 : 0)
+
+        F₃ = 1 * ℓ * (1 - exp(-10 / ℓ))
+        F₂ = F₃ * exp(-20 / ℓ)
+        F₁ = F₂ * exp(-30 / ℓ) + 4 * ℓ * (1 - exp(-30 / ℓ))
+
+        R₃ = 1 - F₃ / 10
+        R₂ = (F₃ - F₂) / 20
+        R₁ = 4 + (F₂ - F₁) / 30
+
+        @test column(sinking.remineralisation.carbon) ≈ [R₁, R₂, R₃] rtol = 1e-12
+
+        # nothing enters the top cell, where the phosphorus remineralises in the ratio of the productions, and below it
+        # in the ratio of the fluxes entering each cell, until that would take more than there is
+        @test 0.3 * R₁ * 30 > 0.3 * F₂
+
+        @test column(sinking.remineralisation.phosphorus) ≈ [0.3 * F₂ / 30, 0.3 * R₂, 0.3 * R₃] rtol = 1e-12
+        @test column(sinking.flux.phosphorus)[1:3] ≈ [0, 0.3 * F₂, 0.3 * F₃] rtol = 1e-12
+        @test first(on_cpu(sinking.floor_flux.phosphorus)) == 0
+
+        # where there is neither a flux nor a production of the class it follows it does not remineralise
+        sinking = sink_tracer_production(three_cell_faces, (carbon = ℓ, phosphorus = ProportionalRemineralisation(:carbon));
+                                         carbon = 0, phosphorus = (x, y, z) -> z > -10 ? 0.3 : 0)
+
+        @test all(column(sinking.remineralisation.phosphorus) .== 0)
+        @test first(on_cpu(sinking.floor_flux.phosphorus)) ≈ 0.3 * 10 rtol = 1e-12
+
+        grid = RectilinearGrid(architecture; size = (1, 1, 3), x = (0, 1), y = (0, 1), z = three_cell_faces)
+        @test_throws ArgumentError ImplicitSinking(grid, (carbon = ℓ, phosphorus = ProportionalRemineralisation(:carbon)))
+
+        # a class followed must come before the class which follows it
+        @test_throws ArgumentError ImplicitSinking(grid, (phosphorus = ProportionalRemineralisation(:carbon), carbon = ℓ); store_flux = true)
+
+        # a flux of the class followed into the top of the column is the flux entering the surface cell
+        model = NonhydrostaticModel(grid)
+        sinking = ImplicitSinking(grid, (carbon = ℓ, phosphorus = ProportionalRemineralisation(:carbon)); store_flux = true)
+        OceanBioME.compute_implicit_sinking!(model, sinking, SurfaceFluxes(sinking, (carbon = 10.0, phosphorus = 1.0)), nothing)
+
+        @test column(sinking.flux.carbon)[4] == 10
+        @test column(sinking.remineralisation.phosphorus) ≈ 0.1 * column(sinking.remineralisation.carbon) rtol = 1e-12
+        @test column(sinking.flux.phosphorus) ≈ 0.1 * column(sinking.flux.carbon) rtol = 1e-12
+
+        # a class following a class of another component does not need to store its flux
+        @test ImplicitSinking(grid, (; PFe = ProportionalRemineralisation(:POC))) isa ImplicitSinking
+
+        @test sprint(show, ProportionalRemineralisation(:POC)) == "ProportionalRemineralisation(:POC)"
+        @test sprint(show, ProportionalRemineralisation(:POC; desorption_rate = 1e-4, reference_ratio = 3e-6)) ==
+              "ProportionalRemineralisation(:POC; desorption_rate = 0.0001, reference_ratio = 3.0e-6)"
+
+        # with a reference ratio the iron remineralises at that ratio to the carbon where no carbon enters, and with a
+        # desorption rate that fraction of the iron entering a cell is also remineralised per metre
+        desorption_rate, reference_ratio = 0.01, 0.2
+
+        sinking = sink_tracer_production(three_cell_faces,
+                                         (carbon = ℓ, iron = ProportionalRemineralisation(:carbon; desorption_rate, reference_ratio));
+                                         carbon = (x, y, z) -> z > -10 ? 1 : z > -30 ? 0 : 4,
+                                         iron = (x, y, z) -> z > -10 ? 0.3 : 0)
+
+        top_iron_flux = (0.3 - reference_ratio * R₃) * 10
+        middle_iron_remineralisation = top_iron_flux / F₃ * R₂ + desorption_rate * top_iron_flux
+        middle_iron_flux = top_iron_flux - middle_iron_remineralisation * 20
+
+        @test (middle_iron_flux / F₂ * R₁ + desorption_rate * middle_iron_flux) * 30 > middle_iron_flux > 0
+
+        @test column(sinking.remineralisation.iron) ≈ [middle_iron_flux / 30, middle_iron_remineralisation, reference_ratio * R₃] rtol = 1e-12
+        @test column(sinking.flux.iron)[1:3] ≈ [0, middle_iron_flux, top_iron_flux] rtol = 1e-12
+    end
+
+    @testset "Depth and oxygen dependent dissolution length ($name)" for (name, oxygen, oxygen_stretch) in
+        (("with oxygen",    (; O₂ = (x, y, z) -> z > -50 ? 300 : z > -100 ? 100 : z > -175 ? 45 : z > -250 ? 25 : z > -750 ? 5 : 0),
+          [2.6, 2.6, 1 + (2.6 - 1) * (45 - 25) / (45 - 5), 1, 1, 1]),
+         ("without oxygen", (;), ones(6)))
+
+        # the lower faces are 2000, 750, 250, 175, 100 and 50 m deep
+        faces = [-2000, -750, -250, -175, -100, -50, 0]
+        Δz = diff(faces)
+
+        # MARBL's `parm_scalelen_vals` (1, 3.6, 4.7, 4.8) at `parm_scalelen_z` (100, 250, 500, 1000 m), interpolated at the
+        # depth of the lower face
+        depth_factor = [4.8, 4.7 + (4.8 - 4.7) * (750 - 500) / (1000 - 500), 3.6, 1 + (3.6 - 1) * (175 - 100) / (250 - 100), 1, 1]
+
+        ℓ = 100 .* oxygen_stretch .* depth_factor
+
+        sinking = sink_tracer_production(faces, (; soft = DepthOxygenDependentDissolutionLength(base_length = 100)); soft = (x, y, z) -> z > -50 ? 1 : 0, oxygen...)
+
+        expected_flux = zeros(6)
+        F = 0.0
+
+        for k in 6:-1:1
+            Π = k == 6 ? 1 : 0
+            F = F * exp(-Δz[k] / ℓ[k]) + Π * ℓ[k] * (1 - exp(-Δz[k] / ℓ[k]))
+            expected_flux[k] = F
+        end
+
+        @test column(sinking.flux.soft)[1:6] ≈ expected_flux rtol = 1e-12
+    end
+
     @testset "A sediment receives the floor flux" begin
         grid = RectilinearGrid(architecture; size=(1, 1, 20), extent=(1, 1, 200))
 
@@ -411,6 +610,374 @@ using Oceananigans.Biogeochemistry: update_biogeochemical_state!, required_bioge
         @test floor_flux > 0
         @test first(on_cpu(sediment.tracked_fields.D)) == floor_flux
         @test total_nitrogen() ≈ initial_nitrogen rtol = 1e-12
+    end
+end
+
+using OceanBioME.Models.NutrientsPlanktonDetritusModels: dissolved_waste, solid_waste
+using Oceananigans: fields
+using Oceananigans.Biogeochemistry: biogeochemical_auxiliary_fields
+using Oceananigans.Fields: ZeroField
+using Oceananigans.Architectures: on_architecture
+
+const NPDModels = OceanBioME.Models.NutrientsPlanktonDetritusModels
+
+# a plankton without biomass which turns the nitrogen it takes up in the light straight into waste, with silicon and
+# calcium carbonate
+struct SiliceousPlankton end
+
+Oceananigans.Biogeochemistry.required_biogeochemical_tracers(::SiliceousPlankton) = ()
+Oceananigans.Biogeochemistry.required_biogeochemical_auxiliary_fields(::SiliceousPlankton) = (:PAR, )
+
+OceanBioME.chlorophyll(::SiliceousPlankton, model) = ZeroField()
+NPDModels.group_element_tracers(::SiliceousPlankton, args...) = NamedTuple()
+
+@inline NPDModels.silicon_ratio(::SiliceousPlankton, ::NPDModels.NutrientsPlanktonDetritus{FT}) where FT = convert(FT, 2)
+@inline NPDModels.calcium_carbonate_rain_ratio(::SiliceousPlankton, ::NPDModels.NutrientsPlanktonDetritus{FT}) where FT = convert(FT, 0.07)
+
+@inline NPDModels.nutrient_uptake(i, j, k, grid, ::SiliceousPlankton, ::NPDModels.NutrientsPlanktonDetritus{FT}, fields, auxiliary_fields) where FT =
+    @inbounds convert(FT, 1e-8) * fields.N[i, j, k] * auxiliary_fields.PAR[i, j, k]
+
+@inline NPDModels.solid_waste(i, j, k, grid, plankton::SiliceousPlankton, bgc, fields, auxiliary_fields) =
+    NPDModels.nutrient_uptake(i, j, k, grid, plankton, bgc, fields, auxiliary_fields) * 3 / 4
+
+@inline NPDModels.dissolved_waste(i, j, k, grid, plankton::SiliceousPlankton, bgc, fields, auxiliary_fields) =
+    NPDModels.nutrient_uptake(i, j, k, grid, plankton, bgc, fields, auxiliary_fields) / 4
+
+@inline NPDModels.inorganic_waste(i, j, k, grid, ::SiliceousPlankton, ::NPDModels.NutrientsPlanktonDetritus{FT}, fields, auxiliary_fields) where FT = zero(FT)
+
+@testset "MultiElementRefractoryDissolvedParticulate" begin
+    year = 365days
+
+    interface_light(grid, surface_PAR) =
+        SingleBandPhotosyntheticallyActiveRadiation(grid, surface_PAR; interface_field = ZFaceField(grid))
+
+    tendency(model, name) = CUDA.@allowscalar model.biogeochemistry(1, 1, 1, model.grid, Val(name), model.clock, fields(model))
+
+    @testset "Dissolved remineralisation (surface PAR $surface_PAR)" for surface_PAR in (100, 0)
+        # one surface cell 2 m deep with no nutrients, so there is no production and the dissolved pools only remineralise
+        biogeochemistry = NutrientsPlanktonDetritus(grid;
+                                                    nutrients = Nutrients(; nitrogen = OceanBioME.N, phosphate = OceanBioME.PO₄),
+                                                    plankton = ImplicitProductivity(; nutrient_half_saturations = (phosphate = 0.5, nitrate = 7.17)),
+                                                    detritus = MultiElementRefractoryDissolvedParticulate(grid),
+                                                    light_attenuation = interface_light(grid, surface_PAR))
+
+        model = NonhydrostaticModel(grid; advection = nothing, biogeochemistry)
+        set!(model, N = 0, PO₄ = 0, DOC = 2, DON = 3, DOP = 5, rDOC = 7, rDON = 11, rDOP = 13)
+
+        lit = surface_PAR > 0
+        photodegradation = lit ? 1 / (18year) * 0.4373 * log(surface_PAR) * 10 / 2 : 0
+
+        semi_labile_rates = lit ? (DOC = 1 / (15year), DON = 1 / (15year), DOP = 1 / (60year)) :
+                                  (DOC = 1 / (6year), DON = 1 / (5.5year), DOP = 1 / (4.5year))
+
+        refractory_rates = (rDOC = 1 / (16000year), rDON = 1 / (9500year), rDOP = 1 / (5500year))
+
+        remineralisation = (; (name => rate * CUDA.@allowscalar(model.tracers[name][1, 1, 1]) for (name, rate) in pairs(semi_labile_rates))...,
+                              (name => (rate + photodegradation) * CUDA.@allowscalar(model.tracers[name][1, 1, 1]) for (name, rate) in pairs(refractory_rates))...)
+
+        for name in keys(remineralisation)
+            @test tendency(model, name) ≈ -remineralisation[name] rtol = 1e-12
+        end
+
+        @test tendency(model, :N) ≈ remineralisation.DON + remineralisation.rDON rtol = 1e-12
+        @test tendency(model, :PO₄) ≈ remineralisation.DOP + remineralisation.rDOP rtol = 1e-12
+    end
+
+    @testset "Photodegradation is in the surface cell only, over its own thickness" begin
+        stretched_grid = RectilinearGrid(architecture; size = (1, 1, 3), x = (0, 1), y = (0, 1), z = [-10, -6, -3, 0])
+
+        biogeochemistry = NutrientsPlanktonDetritus(stretched_grid;
+                                                    nutrients = Nutrients(; nitrogen = OceanBioME.N, phosphate = OceanBioME.PO₄),
+                                                    plankton = ImplicitProductivity(; nutrient_half_saturations = (phosphate = 0.5, nitrate = 7.17)),
+                                                    detritus = MultiElementRefractoryDissolvedParticulate(stretched_grid),
+                                                    light_attenuation = interface_light(stretched_grid, 100))
+
+        model = NonhydrostaticModel(stretched_grid; advection = nothing, biogeochemistry)
+        set!(model, N = 0, PO₄ = 0, rDOC = 7)
+
+        rDOC_tendency(k) = CUDA.@allowscalar model.biogeochemistry(1, 1, k, stretched_grid, Val(:rDOC), model.clock, fields(model))
+
+        photodegradation = 1 / (18year) * 0.4373 * log(100) * 10 / 3
+
+        @test rDOC_tendency(3) ≈ -(1 / (16000year) + photodegradation) * 7 rtol = 1e-12
+        @test rDOC_tendency(2) ≈ -1 / (16000year) * 7 rtol = 1e-12
+        @test rDOC_tendency(1) ≈ -1 / (16000year) * 7 rtol = 1e-12
+    end
+
+    @testset "Unsupported combinations" begin
+        detritus = MultiElementRefractoryDissolvedParticulate(grid)
+        light_attenuation = interface_light(grid, 100)
+        nutrients = Nutrients(; nitrogen = OceanBioME.N, phosphate = OceanBioME.PO₄)
+
+        @test_throws ArgumentError NutrientsPlanktonDetritus(grid; nutrients = Nutrients(; phosphate = OceanBioME.PO₄), detritus,
+                                                             light_attenuation, inorganic_carbon = CarbonateSystem())
+
+        @test_throws ArgumentError NutrientsPlanktonDetritus(grid; nutrients, detritus, light_attenuation,
+                                                             inorganic_carbon = ImplicitCalciumCarbonate(grid),
+                                                             sediment = BurialSediment(grid))
+    end
+
+    @testset "Dissolved remineralisation with sub-columns" begin
+        # no nutrients, so there is no production and the dissolved pools only remineralise
+        function no_production_model(subcolumns)
+            light_attenuation = SingleBandPhotosyntheticallyActiveRadiation(grid, 2; interface_field = ZFaceField(grid), subcolumns)
+
+            biogeochemistry = NutrientsPlanktonDetritus(grid;
+                                                        nutrients = Nutrients(; nitrogen = OceanBioME.N, phosphate = OceanBioME.PO₄),
+                                                        plankton = ImplicitProductivity(; nutrient_half_saturations = (phosphate = 0.5, nitrate = 7.17)),
+                                                        detritus = MultiElementRefractoryDissolvedParticulate(grid),
+                                                        light_attenuation)
+
+            model = NonhydrostaticModel(grid; advection = nothing, biogeochemistry)
+            set!(model, N = 0, PO₄ = 0, DOC = 2, DON = 3, DOP = 5, rDOC = 7, rDON = 11, rDOP = 13)
+
+            return model
+        end
+
+        pools = (:DOC, :DON, :DOP, :rDOC, :rDON, :rDOP)
+
+        # the first sub-column is lit and the second dark, both in the cell and at its top face
+        model = no_production_model(SubcolumnPAR(area_fractions = (0.25, 0.75), shortwave_ratios = (3.4, 0.2)))
+
+        PAR = CUDA.@allowscalar model.biogeochemistry.light_attenuation.field[1, 1, 1]
+        PAR⁰ = 2
+
+        @test 3.4 * PAR > 1 > 0.2 * PAR
+        @test 3.4 * PAR⁰ > 1 > 0.2 * PAR⁰
+
+        semi_labile_rates = (DOC = 0.25 / (15year) + 0.75 / (6year),
+                             DON = 0.25 / (15year) + 0.75 / (5.5year),
+                             DOP = 0.25 / (60year) + 0.75 / (4.5year))
+
+        photodegradation = 0.25 / (18year) * 0.4373 * log(3.4 * PAR⁰) * 10 / 2
+
+        refractory_rates = (rDOC = 1 / (16000year) + photodegradation,
+                            rDON = 1 / (9500year) + photodegradation,
+                            rDOP = 1 / (5500year) + photodegradation)
+
+        for (name, rate) in pairs(merge(semi_labile_rates, refractory_rates))
+            @test tendency(model, name) ≈ -rate * CUDA.@allowscalar(model.tracers[name][1, 1, 1]) rtol = 1e-12
+        end
+
+        # sub-columns which all receive the mean light change nothing
+        split_model = no_production_model(SubcolumnPAR(area_fractions = (0.5, 0.5), shortwave_ratios = (1, 1)))
+        unsplit_model = no_production_model(nothing)
+
+        for name in pools
+            @test tendency(split_model, name) ≈ tendency(unsplit_model, name) rtol = 1e-14
+        end
+    end
+
+    @testset "Production of the dissolved and particulate pools" begin
+        plankton = PhytoZoo(grid)
+
+        biogeochemistry = NutrientsPlanktonDetritus(grid;
+                                                    nutrients = Nutrients(; nitrogen = OceanBioME.N, phosphate = OceanBioME.PO₄),
+                                                    plankton,
+                                                    detritus = MultiElementRefractoryDissolvedParticulate(grid),
+                                                    light_attenuation = interface_light(grid, 100))
+
+        model = NonhydrostaticModel(grid; advection = nothing, biogeochemistry)
+        set!(model, N = 10, PO₄ = 1, P = 1, Z = 0.5)
+
+        npd = biogeochemistry.underlying_biogeochemistry
+
+        dissolved, solid = CUDA.@allowscalar map(waste -> waste(1, 1, 1, grid, plankton, npd, fields(model), biogeochemical_auxiliary_fields(model.biogeochemistry)),
+                                                 (dissolved_waste, solid_waste))
+
+        @test dissolved > 0
+        @test solid > 0
+
+        for (semi_labile, refractory, ratio, refractory_fraction) in ((:DOC, :rDOC, plankton.carbon_ratio, 0.01),
+                                                                      (:DON, :rDON, 1, 0.0115),
+                                                                      (:DOP, :rDOP, plankton.phosphate_ratio, 0.003))
+            @test tendency(model, semi_labile) + tendency(model, refractory) ≈ ratio * dissolved rtol = 1e-12
+            @test tendency(model, refractory) ≈ refractory_fraction * ratio * dissolved rtol = 1e-12
+        end
+
+        @test tendency(model, :POC) ≈ plankton.carbon_ratio * solid rtol = 1e-12
+        @test tendency(model, :POP) ≈ plankton.phosphate_ratio * solid rtol = 1e-12
+    end
+
+    @testset "Elements are conserved in a column with a closed bottom ($name)" for (name, plankton, nutrients, initial_conditions) in
+        (("PhytoZoo", PhytoZoo, Nutrients(; nitrogen = OceanBioME.N, phosphate = OceanBioME.PO₄, iron = OceanBioME.Fe),
+          (N = 10, PO₄ = 1, Fe = 1e-3, P = 1, Z = 0.5, DIC = 2000, Alk = 2300)),
+         ("ImplicitProductivity", ImplicitProductivity, Nutrients(; nitrogen = OceanBioME.N, phosphate = OceanBioME.PO₄, iron = OceanBioME.Fe),
+          (N = 10, PO₄ = 1, Fe = 1e-3, DIC = 2000, Alk = 2300)))
+
+        grid = RectilinearGrid(architecture; size = (1, 1, 20), extent = (1, 1, 200))
+
+        biogeochemistry = NutrientsPlanktonDetritus(grid;
+                                                    nutrients,
+                                                    plankton = plankton == PhytoZoo ? PhytoZoo(grid) : ImplicitProductivity(),
+                                                    detritus = MultiElementRefractoryDissolvedParticulate(grid; implicit_sinking = true, open_bottom = false),
+                                                    inorganic_carbon = CarbonateSystem(),
+                                                    light_attenuation = interface_light(grid, 100))
+
+        model = NonhydrostaticModel(grid; biogeochemistry)
+        set!(model; initial_conditions...)
+
+        initial_values = get_conservation_values(biogeochemistry.underlying_biogeochemistry, model.tracers)
+
+        for _ in 1:10
+            time_step!(model, 600)
+        end
+
+        @test maximum(Array(interior(model.tracers.rDOC))) > 0
+
+        final_values = get_conservation_values(biogeochemistry.underlying_biogeochemistry, model.tracers)
+
+        for name in (:nitrogen, :phosphate, :iron, :carbon)
+            @test final_values[name] ≈ initial_values[name] rtol = 1e-12
+        end
+    end
+
+    siliceous_nutrients = Nutrients(; nitrogen = OceanBioME.N, phosphate = OceanBioME.PO₄, iron = OceanBioME.Fe, silicate = OceanBioME.Si)
+
+    @testset "Elements are conserved with silicon, calcium carbonate and dust ($sinking, $FT)" for FT in (Float64, Float32),
+        (sinking, detritus_kwargs) in (("explicit sinking", (;)), ("implicit sinking", (implicit_sinking = true, dust_deposition = 1e-8)))
+
+        grid = RectilinearGrid(architecture, FT; size = (1, 1, 20), extent = (1, 1, 200))
+
+        biogeochemistry = NutrientsPlanktonDetritus(grid;
+                                                    nutrients = siliceous_nutrients,
+                                                    plankton = SiliceousPlankton(),
+                                                    detritus = MultiElementRefractoryDissolvedParticulate(grid; open_bottom = false, detritus_kwargs...),
+                                                    inorganic_carbon = ImplicitCalciumCarbonate(grid; open_bottom = false, store_flux = true),
+                                                    light_attenuation = interface_light(grid, 100))
+
+        model = NonhydrostaticModel(grid; biogeochemistry)
+        set!(model, N = 10, PO₄ = 1, Fe = 1e-3, Si = 20, DIC = 2000, Alk = 2300)
+
+        initial_values = get_conservation_values(biogeochemistry.underlying_biogeochemistry, model.tracers)
+
+        for _ in 1:10
+            time_step!(model, 600)
+        end
+
+        @test minimum(Array(interior(model.tracers.Si))) < 20
+
+        final_values = get_conservation_values(biogeochemistry.underlying_biogeochemistry, model.tracers)
+
+        for name in (:nitrogen, :phosphate, :iron, :silicate, :carbon)
+            @test final_values[name] ≈ initial_values[name] rtol = (FT == Float64 ? 1e-12 : 1e-5)
+        end
+    end
+
+    # a column of the classes with one length for the soft particulate organic carbon, after one update of the state
+    function ballasted_column(; dust_deposition = nothing, hard_organic_carbon_ratio = 0, detritus_kwargs...)
+        grid = RectilinearGrid(architecture; size = (1, 1, 20), extent = (1, 1, 2000))
+
+        detritus = MultiElementRefractoryDissolvedParticulate(grid; implicit_sinking = true, dust_deposition,
+                                                              dissolution_length = (; POC = 150), detritus_kwargs...)
+
+        biogeochemistry = NutrientsPlanktonDetritus(grid;
+                                                    nutrients = siliceous_nutrients,
+                                                    plankton = SiliceousPlankton(),
+                                                    detritus,
+                                                    inorganic_carbon = ImplicitCalciumCarbonate(grid; store_flux = true, hard_organic_carbon_ratio),
+                                                    light_attenuation = interface_light(grid, 100))
+
+        model = NonhydrostaticModel(grid; biogeochemistry, advection = nothing)
+        set!(model, N = 10, PO₄ = 1, Fe = 1e-3, Si = 20, DIC = 2000, Alk = 2300)
+
+        return model, biogeochemistry.underlying_biogeochemistry
+    end
+
+    cpu_column(field) = vec(on_architecture(CPU(), interior(field)))
+    floor_value(field) = first(on_architecture(CPU(), interior(field)))
+
+    function production(model, bgc, component, name)
+        auxiliary_fields = biogeochemical_auxiliary_fields(model.biogeochemistry)
+
+        return CUDA.@allowscalar [OceanBioME.implicit_sinking_production(1, 1, k, model.grid, component, bgc, fields(model), auxiliary_fields, Val(name))
+                                  for k in 1:size(model.grid, 3)]
+    end
+
+    Δz = 100
+
+    @testset "Each class is remineralised or leaves through the floor" begin
+        dust_deposition = 1e-8
+
+        model, bgc = ballasted_column(; dust_deposition, hard_organic_carbon_ratio = 0.01 * 100.09 / 12.01)
+        sinking = bgc.detritus.sinking
+
+        surface_flux = (soft_dust = 0.02 * dust_deposition, hard_dust = 0.98 * dust_deposition, dust_POC = 0, PSi = 0, POC = 0, POP = 0)
+
+        @test issetequal(keys(sinking.remineralisation), keys(surface_flux))
+
+        for name in keys(surface_flux)
+            produced = sum(production(model, bgc, bgc.detritus, name)) * Δz
+
+            @test floor_value(sinking.floor_flux[name]) > 0
+            @test sum(cpu_column(sinking.remineralisation[name])) * Δz + floor_value(sinking.floor_flux[name]) ≈ surface_flux[name] + produced rtol = 1e-12
+        end
+
+        # the sediments read the flux of all of the particulate organic carbon
+        floor_fluxes = OceanBioME.Sediments.implicit_floor_fluxes(bgc)
+
+        @test floor_value(floor_fluxes.POC) == first(cpu_column(sinking.flux.POC))
+        @test floor_value(floor_fluxes.POC) > 0.01 * 100.09 / 12.01 * sum(floor_value, bgc.inorganic_carbon.sinking.floor_flux)
+    end
+
+    @testset "Hard organic carbon carried by the $mineral" for (mineral, kwargs, carried) in
+        (("calcium carbonate", (hard_organic_carbon_ratio = 0.3, opal_hard_organic_carbon_ratio = 0),
+          (model, bgc, sinking_or_production) -> 0.3 .* sum(name -> sinking_or_production(bgc.inorganic_carbon, name), (:soft_CaCO₃, :hard_CaCO₃))),
+         ("opal", (; opal_hard_organic_carbon_ratio = 0.2),
+          (model, bgc, sinking_or_production) -> 0.2 .* sinking_or_production(bgc.detritus, :PSi)),
+         ("dust", (dust_deposition = 1e-8, dust_hard_organic_carbon_ratio = 500, opal_hard_organic_carbon_ratio = 0),
+          (model, bgc, sinking_or_production) -> sinking_or_production(bgc.detritus, :dust_POC)))
+
+        model, bgc = ballasted_column(; kwargs...)
+
+        Nz = size(model.grid, 3)
+
+        flux(component, name) = cpu_column(component.sinking.flux[name])[1:Nz]
+
+        hard_flux = carried(model, bgc, flux)
+        hard_production = carried(model, bgc, (component, name) -> production(model, bgc, component, name))
+
+        # what the mineral does not carry dissolves over the dissolution length of the particulate organic carbon
+        soft_production = production(model, bgc, bgc.detritus, :POC) .- hard_production
+        soft_flux = 0.0
+
+        for k in Nz:-1:1
+            soft_flux = soft_flux * exp(-Δz / 150) + soft_production[k] * 150 * (1 - exp(-Δz / 150))
+
+            @test hard_flux[k] > 0
+            @test flux(bgc.detritus, :POC)[k] - soft_flux ≈ hard_flux[k] rtol = 1e-10
+        end
+    end
+
+    @testset "Dust protects the organic carbon it meets" begin
+        ratio = 0.01 * 1e6 / 12.01 # mmol C / kg
+
+        # little enough dust that the production in the surface cell fills what it can protect
+        model, bgc = ballasted_column(; dust_deposition = 1e-8)
+        sinking = bgc.detritus.sinking
+
+        Nz = size(model.grid, 3)
+
+        # through the bottom face of every cell
+        dust_flux = cpu_column(sinking.flux.soft_dust)[1:Nz] .+ cpu_column(sinking.flux.hard_dust)[1:Nz]
+
+        @test cpu_column(sinking.flux.dust_POC)[1:Nz] ≈ ratio .* dust_flux rtol = 1e-12
+
+        # and the dust deposited is the flux through the top face of the surface cell
+        @test cpu_column(sinking.flux.soft_dust)[Nz + 1] + cpu_column(sinking.flux.hard_dust)[Nz + 1] ≈ 1e-8
+
+        # so much that it takes all of the production, and none is left to dissolve over the dissolution length of the
+        # particulate organic carbon
+        model, bgc = ballasted_column(; dust_deposition = 1, opal_hard_organic_carbon_ratio = 0)
+        sinking = bgc.detritus.sinking
+
+        Nz = size(model.grid, 3)
+
+        dust_flux = cpu_column(sinking.flux.soft_dust) .+ cpu_column(sinking.flux.hard_dust)
+
+        @test cpu_column(sinking.flux.dust_POC)[Nz] < ratio * dust_flux[Nz]
+        @test cpu_column(sinking.flux.POC)[Nz] ≈ production(model, bgc, bgc.detritus, :POC)[Nz] * Δz rtol = 1e-12
+        @test cpu_column(sinking.flux.POC) ≈ cpu_column(sinking.flux.dust_POC) rtol = 1e-12
     end
 end
 
@@ -471,6 +1038,20 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels: SingleTracerNutrient
     # detritus
     @test npzd.underlying_biogeochemistry.detritus |> ((::Detritus{FT}) where FT) -> FT == Float32
     @test lobster.underlying_biogeochemistry.detritus |> ((::DissolvedParticulate{<:Any, <:Any, <:Any, <:Any, FT}) where FT) -> FT == Float32
+    @test MultiElementRefractoryDissolvedParticulate(grid) |> ((::MultiElementRefractoryDissolvedParticulate{FT}) where FT) -> FT == Float32
+
+    @test_throws ArgumentError NutrientsPlanktonDetritus(grid;
+                                                         nutrients = Nutrients(; nitrogen = OceanBioME.N),
+                                                         plankton = PhytoZoo(grid),
+                                                         detritus = MultiElementRefractoryDissolvedParticulate(grid),
+                                                         light_attenuation = SingleBandPhotosyntheticallyActiveRadiation(grid, 100))
+
+    @test_throws ArgumentError NutrientsPlanktonDetritus(grid;
+                                                         nutrients = Nutrients(; phosphate = OceanBioME.PO₄),
+                                                         plankton = PhytoZoo(grid),
+                                                         detritus = MultiElementRefractoryDissolvedParticulate(grid),
+                                                         oxygen = Oxygen(),
+                                                         light_attenuation = SingleBandPhotosyntheticallyActiveRadiation(grid, 100; interface_field = ZFaceField(grid)))
 
     # oxygen (carbonate system doesn't carry any numbers)
     @test lobster.underlying_biogeochemistry.oxygen |> ((::Oxygen{FT}) where FT) -> FT == Float32
@@ -479,6 +1060,9 @@ end
 using OceanBioME.Models.NutrientsPlanktonDetritusModels.OxygenModels: oxygen_consumption_fraction
 
 @testset "Oxygen's low oxygen limit" begin
+    @test_throws ArgumentError Oxygen(; nitrification_oxygen_carbon_ratio = 31 / 122, nitrification_oxygen_nitrogen_ratio = 2)
+    @test_throws ArgumentError Oxygen(; nitrification_oxygen_carbon_ratio = nothing)
+
     @test oxygen_consumption_fraction(nothing, 1.0) == 1
     @test oxygen_consumption_fraction(5.0, 2.0) == 0
     @test oxygen_consumption_fraction(5.0, 5.0) == 0
@@ -562,6 +1146,222 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels: carbon_ratio, nitrogen_
         carbon_to_nitrogen = carbon_ratio(underlying.plankton, underlying) / nitrogen_ratio(underlying.plankton, underlying)
 
         @test change ≈ -0.3 * carbon_to_nitrogen * nitrogen_nitrified rtol = 1e-3
+    end
+end
+
+@testset "Oxygen and nitrogen redox" begin
+    year = 365days
+
+    tendency(model, name, k = 1) = CUDA.@allowscalar model.biogeochemistry(1, 1, k, model.grid, Val(name), model.clock, fields(model))
+
+    interface_light(grid, surface_PAR; kwargs...) =
+        SingleBandPhotosyntheticallyActiveRadiation(grid, surface_PAR; interface_field = ZFaceField(grid), kwargs...)
+
+    @testset "Oxygen is conserved with MultiElementRefractoryDissolvedParticulate ($plankton, $(nameof(typeof(nitrogen))), $sinking, $FT)" for
+        FT in (Float64, Float32),
+        plankton in (PhytoZoo, ImplicitProductivity),
+        nitrogen in (OceanBioME.N, NitrateAmmonia{FT}()),
+        (sinking, implicit_sinking) in (("explicit sinking", false), ("implicit sinking", true))
+
+        grid = RectilinearGrid(architecture, FT; size = (1, 1, 5), extent = (1, 1, 50))
+
+        nutrient_half_saturations = nitrogen isa NitrateAmmonia ? (nitrate = 0.5, ammonia = 0.1) : (; nitrate = 0.5)
+
+        biogeochemistry = NutrientsPlanktonDetritus(grid;
+                                                    nutrients = Nutrients(; nitrogen),
+                                                    plankton = plankton(FT; nutrient_half_saturations),
+                                                    detritus = MultiElementRefractoryDissolvedParticulate(grid; implicit_sinking, open_bottom = false),
+                                                    oxygen = Oxygen(FT),
+                                                    light_attenuation = interface_light(grid, 100))
+
+        model = NonhydrostaticModel(grid; biogeochemistry)
+
+        nitrogen isa NitrateAmmonia ? set!(model, NO₃ = 10, NH₄ = 1) : set!(model, N = 10)
+        plankton == PhytoZoo && set!(model, P = 1, Z = 0.5)
+        set!(model, O₂ = 200, DOC = 5, DON = 1, rDOC = 5, rDON = 1)
+
+        initial_values = get_conservation_values(biogeochemistry.underlying_biogeochemistry, model.tracers)
+
+        for _ in 1:10
+            time_step!(model, 600)
+        end
+
+        @test maximum(abs, Array(interior(model.tracers.O₂)) .- 200) > 0
+
+        final_values = get_conservation_values(biogeochemistry.underlying_biogeochemistry, model.tracers)
+
+        for name in (:nitrogen, :oxygen)
+            @test final_values[name] ≈ initial_values[name] rtol = (FT == Float64 ? 1e-12 : 1e-5)
+        end
+    end
+
+    # with no plankton in the dark there is only the remineralisation of the detritus and the nitrification
+    function dark_model(grid = grid; oxygen, O₂, NO₃ = 20, inorganic_carbon = CarbonateSystem())
+        biogeochemistry = NutrientsPlanktonDetritus(grid;
+                                                    nutrients = Nutrients(; nitrogen = NitrateAmmonia()),
+                                                    plankton = PhytoZoo(grid),
+                                                    detritus = MultiElementRefractoryDissolvedParticulate(grid),
+                                                    inorganic_carbon,
+                                                    oxygen,
+                                                    light_attenuation = interface_light(grid, 0))
+
+        model = NonhydrostaticModel(grid; biogeochemistry, advection = nothing)
+        set!(model; O₂, NO₃, NH₄ = 1, DOC = 30, DON = 3, rDOC = 40, rDON = 2, POC = 5, DIC = 2000, Alk = 2300)
+
+        return model
+    end
+
+    remineralised_carbon = 30 / (6year) + 40 / (16000year) + (1 - 0.01 * 0.06) * 5.88e-7 * 5
+    nitrification = 5.8e-7 * 1
+
+    @testset "Denitrification (limit $limit, width $width, O₂ $O₂)" for (limit, width, O₂, anoxic_fraction) in
+        ((5, 5, 2, 1), (5, 5, 7.5, 0.5), (4, 8, 10, 0.25), (5, 5, 200, 0))
+
+        oxygen = Oxygen(; low_oxygen_limit = limit, low_oxygen_width = width)
+        denitrifying_oxygen = Oxygen(; low_oxygen_limit = limit, low_oxygen_width = width, denitrification_carbon_nitrogen_ratio = 117 / 136)
+
+        denitrification = anoxic_fraction * remineralised_carbon / (117 / 136)
+
+        reference = dark_model(; oxygen, O₂)
+        model = dark_model(; oxygen = denitrifying_oxygen, O₂)
+
+        @test tendency(reference, :NO₃) ≈ nitrification rtol = 1e-12
+        @test tendency(model, :NO₃) ≈ nitrification - denitrification rtol = 1e-12
+
+        for name in (:NH₄, :DIC, :O₂)
+            @test tendency(model, name) == tendency(reference, name)
+        end
+
+        # the nitrogen denitrified is lost
+        nitrogen = conserved_tracers(model.biogeochemistry.underlying_biogeochemistry).nitrogen
+        @test sum(coefficient * tendency(model, name) for (name, coefficient) in pairs(nitrogen)) ≈ -denitrification atol = 1e-12 * nitrification
+
+        # denitrification moves no phosphate, so the alkalinity rises by one for each nitrate lost
+        for nitrogen_only_alkalinity in (true, false)
+            inorganic_carbon = CarbonateSystem(; nitrogen_only_alkalinity)
+
+            reference = dark_model(; oxygen, O₂, inorganic_carbon)
+            model = dark_model(; oxygen = denitrifying_oxygen, O₂, inorganic_carbon)
+
+            @test tendency(model, :Alk) - tendency(reference, :Alk) ≈ denitrification rtol = 1e-9
+        end
+    end
+
+    @testset "Denitrification takes no more than the nitrate in the depletion timescale" begin
+        oxygen = Oxygen(; low_oxygen_limit = 5, denitrification_carbon_nitrogen_ratio = 117 / 136, nitrate_depletion_timescale = 5days)
+
+        @test tendency(dark_model(; oxygen, O₂ = 2, NO₃ = 1e-3), :NO₃) ≈ nitrification - 1e-3 / 5days rtol = 1e-12
+        @test tendency(dark_model(; oxygen, O₂ = 2, NO₃ = 20), :NO₃) ≈ nitrification - remineralised_carbon / (117 / 136) rtol = 1e-12
+    end
+
+    @testset "Denitrification without a low oxygen limit (O₂ $O₂)" for (O₂, anoxic_fraction) in ((-1, 1), (0, 1), (1, 0))
+        oxygen = Oxygen(; denitrification_carbon_nitrogen_ratio = 117 / 136)
+
+        @test tendency(dark_model(; oxygen, O₂), :NO₃) ≈ nitrification - anoxic_fraction * remineralised_carbon / (117 / 136) rtol = 1e-12
+        @test tendency(dark_model(; oxygen = Oxygen(), O₂), :NO₃) ≈ nitrification rtol = 1e-12
+    end
+
+    @testset "Alkalinity without phosphate" begin
+        model = dark_model(; oxygen = Oxygen(), O₂ = 200, inorganic_carbon = CarbonateSystem(; nitrogen_only_alkalinity = true))
+
+        calcium_carbonate_dissolution = tendency(model, :DIC) - remineralised_carbon
+
+        @test tendency(model, :Alk) ≈ tendency(model, :NH₄) - tendency(model, :NO₃) + 2 * calcium_carbonate_dissolution rtol = 1e-12
+    end
+
+    # mol O₂ per mol C and per mol N of the default `Oxygen`, with the carbon to nitrogen ratio of the default `PhytoZoo` (6.56)
+    rP = 131 / 122
+    rN = 31 / 122 * 6.56
+
+    @testset "Oxygen consumption ($name)" for (name, kwargs, O₂, consumption) in
+        (("defaults", (;), 200, rP * remineralised_carbon + rN * nitrification),
+         ("nitrification per nitrogen", (; nitrification_oxygen_nitrogen_ratio = 2), 200, rP * remineralised_carbon + 2 * nitrification),
+         ("low oxygen", (; low_oxygen_limit = 5), 7.5, rP * remineralised_carbon / 2 + rN * nitrification),
+         ("low oxygen with a width", (low_oxygen_limit = 4, low_oxygen_width = 8), 10, rP * remineralised_carbon * 3 / 4 + rN * nitrification),
+         ("low oxygen width without a limit", (; low_oxygen_width = 8), 2, rP * remineralised_carbon / 4 + rN * nitrification),
+         ("low oxygen limiting nitrification", (low_oxygen_limit = 5, limit_nitrification_oxygen = true), 7.5, (rP * remineralised_carbon + rN * nitrification) / 2),
+         ("scale factor", (; oxygen_consumption_scale_factor = 0.7), 200, 0.7 * (rP * remineralised_carbon + rN * nitrification)))
+
+        @test tendency(dark_model(; oxygen = Oxygen(; kwargs...), O₂), :O₂) ≈ -consumption rtol = 1e-12
+    end
+
+    @testset "Oxygen consumption scale factor field" begin
+        column = RectilinearGrid(architecture; size = (1, 1, 3), extent = (1, 1, 30))
+
+        scale_factor = CenterField(column)
+        set!(scale_factor, (x, y, z) -> -z / 10)
+
+        reference = dark_model(column; oxygen = Oxygen(), O₂ = 200)
+        model = dark_model(column; oxygen = Oxygen(; oxygen_consumption_scale_factor = scale_factor), O₂ = 200)
+
+        scale_factors = Array(interior(scale_factor))[1, 1, :]
+
+        @test length(unique(scale_factors)) == size(column, 3)
+
+        for k in 1:size(column, 3)
+            @test tendency(model, :O₂, k) ≈ scale_factors[k] * tendency(reference, :O₂, k) rtol = 1e-12
+        end
+    end
+
+    @testset "Nitrification light limit ($name)" for (name, subcolumns, area_fractions, shortwave_ratios) in
+        (("one column", nothing, (1, ), (1, )),
+         ("sub-columns", SubcolumnPAR(area_fractions = (0.25, 0.75), shortwave_ratios = (3.4, 0.2)), (0.25, 0.75), (3.4, 0.2)))
+
+        column = RectilinearGrid(architecture; size = (1, 1, 6), extent = (1, 1, 120))
+
+        function nitrifying_model(nitrification_light_limit)
+            biogeochemistry = NutrientsPlanktonDetritus(column;
+                                                        nutrients = Nutrients(; nitrogen = NitrateAmmonia(; nitrification_light_limit)),
+                                                        plankton = PhytoZoo(column),
+                                                        light_attenuation = interface_light(column, 10; subcolumns))
+
+            model = NonhydrostaticModel(column; biogeochemistry, advection = nothing)
+            set!(model, NH₄ = 2)
+
+            return model
+        end
+
+        unlimited = nitrifying_model(nothing)
+
+        light = biogeochemical_auxiliary_fields(unlimited.biogeochemistry).PAR_interface
+        face_light = Array(interior(light))[1, 1, :]
+
+        top, bottom = face_light[2:end], face_light[1:end-1]
+
+        # the limit is between the light at the faces of a cell in some sub-column
+        limit = sqrt(top[3] * bottom[3])
+
+        # MARBL's `compute_nitrif`
+        function light_fraction(top, bottom)
+            bottom < limit || return 0.0
+            top > limit || return 1.0
+
+            return log(bottom / limit) / log(bottom / top)
+        end
+
+        fractions = [sum(φ * light_fraction(r * top[k], r * bottom[k]) for (φ, r) in zip(area_fractions, shortwave_ratios)) for k in 1:size(column, 3)]
+
+        @test any(0 .< fractions .< 1)
+
+        model = nitrifying_model(limit)
+
+        for k in 1:size(column, 3)
+            @test tendency(unlimited, :NO₃, k) ≈ 5.8e-7 * 2 rtol = 1e-12
+            @test tendency(model, :NO₃, k) ≈ 5.8e-7 * 2 * fractions[k] rtol = 1e-12
+            @test tendency(model, :NH₄, k) == -tendency(model, :NO₃, k)
+        end
+    end
+
+    @testset "Unsupported combinations" begin
+        # a nitrification light limit needs the light at the cell faces
+        @test_throws ArgumentError NutrientsPlanktonDetritus(grid;
+                                                             nutrients = Nutrients(; nitrogen = NitrateAmmonia(; nitrification_light_limit = 1)),
+                                                             light_attenuation = SingleBandPhotosyntheticallyActiveRadiation(grid, 100))
+
+        # denitrification needs nitrate
+        @test_throws ArgumentError NutrientsPlanktonDetritus(grid;
+                                                             nutrients = Nutrients(; nitrogen = OceanBioME.N),
+                                                             oxygen = Oxygen(; low_oxygen_limit = 5, denitrification_carbon_nitrogen_ratio = 117 / 136))
     end
 end
 
@@ -842,7 +1642,8 @@ using OceanBioME.Models.NutrientsPlanktonDetritusModels: solid_waste, particulat
     top    = CUDA.@allowscalar bgc(1, 1, 2, grid, Val(:Lig), model.clock, model.tracers, aux)
 
     @test bottom ≈ Lₜ.production_ratio * R_C - Lₜ.scavenging_rate * M * FeL / (365 * 86400) - ramp * Lₜ.degradation_ratio * R_C
-    @test top ≈ Lₜ.production_ratio * R_C - Lₜ.photodegradation_rate * log(PAR) * Lₜ.photodegradation_depth / Δz * Lig -
+    @test top ≈ Lₜ.production_ratio * R_C -
+                Lₜ.photodegradation_rate * log(PAR) * Lₜ.photodegradation_depth / Δz * Lig -
                 ramp * Lₜ.degradation_ratio * R_C
 
     # the uptake and bacterial degradation are not reduced above the low ligand threshold
@@ -1024,6 +1825,219 @@ end
     @test total_phosphorus() ≈ initial_phosphorus rtol = 1e-12
 end
 
+using OceanBioME.Models.NutrientsPlanktonDetritusModels: nutrient_uptake
+
+@testset "MARBL's iron and ligand with MultiElementRefractoryDissolvedParticulate" begin
+    year = 365days
+    Nz, Δz = 20, 100
+    dust_deposition = 1e-8 # kg m⁻² s⁻¹
+
+    # the parameters of MARBL (cesm2.2)
+    marbl_particulate_iron = ProportionalRemineralisation(:POC; desorption_rate = 1e-4, reference_ratio = 3e-6)
+
+    marbl_ligand() = PrognosticLigand(; uptake_ratio = 0.2, photodegradation_rate = 0.4373 * 4 / year,
+                                        low_ligand_threshold = nothing, interface_light = true)
+
+    interface_light(grid, surface_PAR = 100; kwargs...) =
+        SingleBandPhotosyntheticallyActiveRadiation(grid, surface_PAR; interface_field = ZFaceField(grid), kwargs...)
+
+    # a column with silicon, calcium carbonate and dust whose organic matter and minerals cannot leave, after one update
+    # of the state
+    function iron_column(FT = Float64; total_ligand = 1e-3, open_bottom = false, store_flux = false, surface_PAR = 100, subcolumns = nothing,
+                                       particulate_iron = marbl_particulate_iron, initial_conditions...)
+
+        grid = RectilinearGrid(architecture, FT; size = (1, 1, Nz), extent = (1, 1, Nz * Δz))
+
+        iron = SimpleIron{FT}(; scavenging = ParticleScavenging(), ligand_stability = 1e8, total_ligand,
+                                sinking = ImplicitSinking(grid, (; PFe = particulate_iron); open_bottom, store_flux))
+
+        biogeochemistry = NutrientsPlanktonDetritus(grid;
+                                                    nutrients = Nutrients(; nitrogen = OceanBioME.N, phosphate = OceanBioME.PO₄,
+                                                                            iron, silicate = OceanBioME.Si),
+                                                    plankton = SiliceousPlankton(),
+                                                    detritus = MultiElementRefractoryDissolvedParticulate(grid; implicit_sinking = true, dust_deposition,
+                                                                                                          open_bottom = false),
+                                                    inorganic_carbon = ImplicitCalciumCarbonate(grid; store_flux = true, open_bottom = false),
+                                                    light_attenuation = interface_light(grid, surface_PAR; subcolumns))
+
+        model = NonhydrostaticModel(grid; biogeochemistry, advection = nothing)
+        set!(model; N = 10, PO₄ = 1, Fe = 1e-3, Si = 20, DIC = 2000, Alk = 2300, initial_conditions...)
+
+        return model, biogeochemistry.underlying_biogeochemistry
+    end
+
+    cpu_column(field) = vec(on_architecture(CPU(), interior(field)))
+    flux_into(flux) = cpu_column(flux)[2:end]
+
+    column_tendency(model, bgc, name) =
+        CUDA.@allowscalar [bgc(1, 1, k, model.grid, Val(name), model.clock, fields(model), biogeochemical_auxiliary_fields(model.biogeochemistry))
+                           for k in 1:Nz]
+
+    # MARBL's `sinking_mass` in `compute_scavenging` (ng cm⁻² s⁻¹), into the top of each cell
+    function sinking_particle_mass(bgc)
+        detritus_flux = bgc.detritus.sinking.flux
+        calcium_carbonate_flux = bgc.inorganic_carbon.sinking.flux
+
+        dust = flux_into(detritus_flux.soft_dust) .+ flux_into(detritus_flux.hard_dust)
+        dust[Nz] = dust_deposition
+
+        organic_matter = 100 * 3 * 12.01 .* flux_into(detritus_flux.POC)
+        opal = 100 * 60.08 .* flux_into(detritus_flux.PSi)
+        calcium_carbonate = 100 * 100.09 .* (flux_into(calcium_carbonate_flux.soft_CaCO₃) .+ flux_into(calcium_carbonate_flux.hard_CaCO₃))
+
+        # 1 kg m⁻² is 0.1 g cm⁻², which MARBL's `dust_Fe_scavenge_scale` turns into ng cm⁻²
+        return organic_matter, opal, calcium_carbonate, 1e9 * 0.1 .* dust
+    end
+
+    @testset "Sinking particle mass" begin
+        model, bgc = iron_column()
+        auxiliary_fields = biogeochemical_auxiliary_fields(model.biogeochemistry)
+
+        masses = sinking_particle_mass(bgc)
+        Fe′, FeL = free_and_bound_iron(1e-3, 1e-3, 1e8)
+
+        scavenging = CUDA.@allowscalar [OceanBioME.implicit_sinking_production(1, 1, k, model.grid, bgc.nutrients.iron, bgc, fields(model),
+                                                                              auxiliary_fields, Val(:PFe)) for k in 1:Nz]
+
+        # only the dust enters the surface cell, and all four sink into the floor cell
+        @test sum(masses)[Nz] == last(masses)[Nz] > 0
+        @test all(mass -> first(mass) > 0, masses)
+
+        @test all(isapprox.(scavenging, sum(masses) .* (22 * Fe′ + 1.2 * FeL) ./ year, rtol = 1e-10))
+    end
+
+    @testset "The class the particulate iron follows is one the detritus stores the flux of" begin
+        grid = RectilinearGrid(architecture; size = (1, 1, Nz), extent = (1, 1, Nz * Δz))
+        iron = SimpleIron(; sinking = ImplicitSinking(grid, (; PFe = marbl_particulate_iron)))
+
+        @test_throws ArgumentError NutrientsPlanktonDetritus(grid; nutrients = Nutrients(; iron),
+                                                             detritus = Detritus(grid; implicit_sinking = true, store_flux = true))
+
+        @test_throws ArgumentError NutrientsPlanktonDetritus(grid; nutrients = Nutrients(; iron), detritus = Detritus(grid))
+    end
+
+    @testset "A class followed by any component's sinking is one whose flux is stored" begin
+        grid = RectilinearGrid(architecture; size = (1, 1, Nz), extent = (1, 1, Nz * Δz))
+
+        build(; particulate_iron = marbl_particulate_iron, detritus_lengths = NamedTuple(), calcium_carbonate_lengths = (soft_CaCO₃ = 500, hard_CaCO₃ = 40000)) =
+            NutrientsPlanktonDetritus(grid;
+                                      nutrients = Nutrients(; nitrogen = OceanBioME.N, phosphate = OceanBioME.PO₄, silicate = OceanBioME.Si,
+                                                              iron = SimpleIron(; scavenging = ParticleScavenging(), ligand_stability = 1e8,
+                                                                                  sinking = ImplicitSinking(grid, (; PFe = particulate_iron)))),
+                                      plankton = SiliceousPlankton(),
+                                      detritus = MultiElementRefractoryDissolvedParticulate(grid; implicit_sinking = true, dissolution_length = detritus_lengths),
+                                      inorganic_carbon = ImplicitCalciumCarbonate(grid; store_flux = true, dissolution_lengths = calcium_carbonate_lengths),
+                                      light_attenuation = interface_light(grid))
+
+        @test build() isa OceanBioME.DiscreteBiogeochemistry
+
+        @test_throws "`PFe` remineralises with `POCC`" build(particulate_iron = ProportionalRemineralisation(:POCC))
+        @test_throws "`POP` remineralises with `POCC`" build(detritus_lengths = (; POP = ProportionalRemineralisation(:POCC)))
+        @test_throws "`hard_CaCO₃` remineralises with `soft`" build(calcium_carbonate_lengths = (soft_CaCO₃ = 500, hard_CaCO₃ = ProportionalRemineralisation(:soft)))
+    end
+
+    @testset "Particulate iron remineralises with the particulate organic carbon" begin
+        # the plankton here have a fixed Fe:C, so the particulate iron is the scavenged iron alone and has no reference ratio
+        particulate_iron = ProportionalRemineralisation(:POC; desorption_rate = 1e-4, reference_ratio = 0)
+
+        model, bgc = iron_column(; open_bottom = true, store_flux = true, particulate_iron)
+        iron_sinking = bgc.nutrients.iron.sinking
+        detritus_sinking = bgc.detritus.sinking
+
+        iron_flux = flux_into(iron_sinking.flux.PFe)
+        carbon_flux = flux_into(detritus_sinking.flux.POC)
+        carbon_remineralisation = cpu_column(detritus_sinking.remineralisation.POC)
+        iron_remineralisation = cpu_column(iron_sinking.remineralisation.PFe)
+
+        # only the dust (10⁻⁸ kg m⁻² s⁻¹, which is 1 ng cm⁻² s⁻¹) enters the surface cell, and all the iron it scavenges
+        # there sinks out of it
+        Fe′, FeL = free_and_bound_iron(1e-3, 1e-3, 1e8)
+
+        @test iron_remineralisation[Nz] == 0
+        @test cpu_column(iron_sinking.flux.PFe)[Nz] ≈ (22 * Fe′ + 1.2 * FeL) / year * Δz rtol = 1e-10
+
+        # below, 10⁻⁴ m⁻¹ of the flux entering each cell desorbs, and the rest is lost in the proportion that the
+        # particulate organic carbon is
+        proportional = carbon_remineralisation[1:Nz-1] .* iron_flux[1:Nz-1] ./ carbon_flux[1:Nz-1]
+
+        @test all(cpu_column(iron_sinking.flux.PFe)[1:Nz] .> 0)
+        @test all(isapprox.(iron_remineralisation[1:Nz-1], proportional .+ 1e-4 .* iron_flux[1:Nz-1], rtol = 1e-10))
+        @test iron_remineralisation[Nz-1] / iron_flux[Nz-1] > 1e-4
+
+        # the scavenged iron leaves only through the floor
+        floor_flux = first(cpu_column(iron_sinking.floor_flux.PFe))
+
+        @test floor_flux > 0
+        @test sum(column_tendency(model, bgc, :Fe)) * Δz ≈ -floor_flux rtol = 1e-8
+    end
+
+    @testset "Iron is conserved with a closed bottom ($FT)" for FT in (Float64, Float32)
+        model, bgc = iron_column(FT; total_ligand = marbl_ligand(), Lig = 1e-3)
+
+        initial_iron = sum(cpu_column(model.tracers.Fe))
+
+        for _ in 1:10
+            time_step!(model, 600)
+        end
+
+        @test maximum(cpu_column(bgc.nutrients.iron.sinking.remineralisation.PFe)) > 0
+        @test cpu_column(model.tracers.Fe)[Nz] < 1e-3
+        @test sum(cpu_column(model.tracers.Fe)) ≈ initial_iron rtol = (FT == Float64 ? 1e-12 : 1e-5)
+    end
+
+    @testset "Ligand" begin
+        surface_PAR, Lig = 2, 1e-3
+
+        # the first sub-column is lit at the top face of the surface cell and the second dark
+        @test 3.4 * surface_PAR > 1 > 0.2 * surface_PAR
+
+        model, bgc = iron_column(; total_ligand = marbl_ligand(), surface_PAR, Lig,
+                                   subcolumns = SubcolumnPAR(area_fractions = (0.25, 0.75), shortwave_ratios = (3.4, 0.2)))
+
+        auxiliary_fields = biogeochemical_auxiliary_fields(model.biogeochemistry)
+
+        plankton_column(rate) = CUDA.@allowscalar [rate(1, 1, k, model.grid, bgc.plankton, bgc, fields(model), auxiliary_fields) for k in 1:Nz]
+
+        particulate_remineralisation = cpu_column(bgc.detritus.sinking.remineralisation.POC)
+        dissolved_production = carbon_ratio(bgc.plankton, bgc) .* plankton_column(dissolved_waste)
+        iron_uptake = iron_ratio(bgc.plankton, bgc) .* plankton_column(nutrient_uptake)
+
+        M = sum(sinking_particle_mass(bgc))
+        FeL = last(free_and_bound_iron(1e-3, Lig, 1e8))
+
+        production = 1e-4 .* (particulate_remineralisation .+ dissolved_production)
+        scavenging = 0.015 .* M .* FeL ./ year
+        uptake = 0.2 .* iron_uptake
+        degradation = 9.4e-5 .* particulate_remineralisation
+
+        photodegradation = zeros(Nz)
+        photodegradation[Nz] = 0.25 * log(3.4 * surface_PAR) * 0.4373 * (10 / Δz) * (4 / year) * Lig
+
+        @test all(term -> all(term .> 0), (production, scavenging, uptake, degradation))
+
+        @test all(isapprox.(column_tendency(model, bgc, :Lig), production .- scavenging .- uptake .- photodegradation .- degradation, rtol = 1e-8))
+    end
+
+    @testset "Construction" begin
+        grid = RectilinearGrid(architecture; size = (1, 1, Nz), extent = (1, 1, Nz * Δz))
+
+        # the scavenged iron needs a sinking class
+        @test_throws ArgumentError NutrientsPlanktonDetritus(grid;
+                                                             nutrients = Nutrients(; nitrogen = OceanBioME.N, phosphate = OceanBioME.PO₄,
+                                                                                     iron = SimpleIron(; scavenging = ParticleScavenging())),
+                                                             detritus = MultiElementRefractoryDissolvedParticulate(grid; implicit_sinking = true),
+                                                             light_attenuation = interface_light(grid))
+
+        # and the ligand's `interface_light` a light attenuation model which records the light at the cell faces
+        @test_throws ArgumentError NutrientsPlanktonDetritus(grid;
+                                                             nutrients = Nutrients(; phosphate = OceanBioME.PO₄,
+                                                                                     iron = SimpleIron(; scavenging = ParticleScavenging(),
+                                                                                                         total_ligand = marbl_ligand())),
+                                                             detritus = DissolvedParticulate(grid, :DOP, :POP; implicit_sinking = true, store_flux = true),
+                                                             light_attenuation)
+    end
+end
+
 @testset "MITgcmDIC stepping" begin
     grid = RectilinearGrid(architecture; size=(1, 1, 1), extent=(1, 1, 2))
     model = NonhydrostaticModel(grid; advection = nothing, biogeochemistry = MITgcmDIC(grid))
@@ -1123,6 +2137,20 @@ end
         @test tCaCO₃ ≈  expected_precipitation
         @test tDIC   ≈ -expected_precipitation
         @test tAlk   ≈ -2 * expected_precipitation
+    end
+
+    @testset "prescribed Ω" begin
+        k, m = 2e-5, 4.7
+        Ω = CenterField(grid)
+        set!(Ω, 0.7)
+
+        model = explicit_calcium_carbonate_model(grid; prescribed_saturation = Ω,
+            calcium_carbonate_dissolution_rate = k, calcium_carbonate_dissolution_exponent = m)
+
+        # `set!` updates the state, which leaves a prescribed Ω as it is, and computes the tendencies
+        set!(model, DIC = 2000, Alk = 2300, CaCO₃ = 3.0)
+
+        @test first(on_architecture(CPU(), interior(model.timestepper.Gⁿ.CaCO₃))) ≈ -k * 0.3^m * 3.0
     end
 
     @testset "Ω matches a direct carbon-chemistry call" begin

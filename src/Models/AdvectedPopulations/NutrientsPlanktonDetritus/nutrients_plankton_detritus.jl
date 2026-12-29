@@ -64,8 +64,9 @@ biogeochemical_auxiliary_fields(npd::NutrientsPlanktonDetritus) =
 function update_biogeochemical_state!(model, npd::NutrientsPlanktonDetritus)
     update_biogeochemical_state!(model, npd.nutrients, npd)
     update_biogeochemical_state!(model, npd.plankton, npd)
-    update_biogeochemical_state!(model, npd.detritus, npd)
+    # the detritus may read the sinking flux stored by the inorganic carbon
     update_biogeochemical_state!(model, npd.inorganic_carbon, npd)
+    update_biogeochemical_state!(model, npd.detritus, npd)
 
     # the iron's scavenging reads the sinking fluxes stored by the detritus and inorganic carbon above
     update_biogeochemical_state!(model, npd.nutrients.iron, npd)

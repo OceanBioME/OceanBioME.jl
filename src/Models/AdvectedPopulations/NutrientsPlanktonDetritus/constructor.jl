@@ -1,10 +1,15 @@
 using Oceananigans.Units
 
+using OceanBioME: ImplicitSinking, followed_class, dissolution_length, ProportionalRemineralisation, UndecayedProduction,
+                  DepthOxygenDependentDissolutionLength
 using OceanBioME.Light:
     TwoBandPhotosyntheticallyActiveRadiation,
+    SingleBandPhotosyntheticallyActiveRadiation,
     PrescribedAttenuationPAR
 
-using Oceananigans.Fields: ConstantField
+using OceanBioME.Models.CarbonChemistryModel: CarbonChemistry
+
+using Oceananigans.Fields: ConstantField, ZFaceField
 
 using .PlanktonModels: limiting_nutrients
 
@@ -40,7 +45,8 @@ Keyword Arguments
   include [`PhytoZoo`](@ref) and [`ImplicitProductivity`](@ref)
 - `detritus`: the non-living organic component, defaults to [`InstantRemineralisationDetritus`](@ref)
   which returns waste straight to the nutrient pool. Options include [`Detritus`](@ref),
-  [`DissolvedParticulate`](@ref), and [`CarbonNitrogenDissolvedParticulate`](@ref)
+  [`DissolvedParticulate`](@ref), [`CarbonNitrogenDissolvedParticulate`](@ref), and
+  [`MultiElementRefractoryDissolvedParticulate`](@ref)
 - `inorganic_carbon`: optional inorganic carbon component, defaults to `nothing`; can be a
   [`CarbonateSystem`](@ref) which adds dissolved inorganic carbon (`DIC`) and alkalinity (`Alk`)
 - `oxygen`: optional oxygen component, defaults to `nothing`; can be an [`Oxygen`](@ref) which adds
@@ -69,7 +75,24 @@ function NutrientsPlanktonDetritus(grid::AbstractGrid{FT};
 
     NutrientsModels.validate_iron_scavenging(nutrients.iron, detritus, inorganic_carbon)
     validate_particulate_iron_sinking(nutrients.iron, plankton)
+    validate_scavenged_iron_sinking(nutrients.iron, detritus)
+    validate_followed_classes(component_sinking(nutrients.iron), component_sinking(detritus))
+    validate_followed_classes(component_sinking(detritus), component_sinking(detritus))
+    validate_followed_classes(component_sinking(inorganic_carbon), component_sinking(inorganic_carbon))
     validate_rain_ratio(plankton, inorganic_carbon)
+    validate_many_phyto_zoo(plankton, nutrients, detritus)
+    validate_carbon_dioxide(plankton, inorganic_carbon)
+    validate_interface_light(detritus, light_attenuation)
+    validate_multi_element_detritus(detritus, nutrients, inorganic_carbon, oxygen, sediment)
+    validate_interface_light(nutrients.iron, light_attenuation)
+    validate_hard_organic_carbon(detritus, inorganic_carbon)
+    validate_interface_light(nutrients.nitrogen, light_attenuation)
+
+    oxygen isa OxygenModels.DenitrifyingOxygen && !(nutrients.nitrogen isa NitrateAmmonia) &&
+        throw(ArgumentError("The denitrification of `Oxygen` needs nitrate and ammonium nutrients (`NitrateAmmonia`)"))
+
+    oxygen isa Oxygen && detritus isa MultiElementRefractoryDissolvedParticulate && isnothing(nutrients.nitrogen) &&
+        throw(ArgumentError("`Oxygen` with a `MultiElementRefractoryDissolvedParticulate` needs a nitrogen nutrient"))
 
     underlying_biogeochemistry =
         NutrientsPlanktonDetritus{eltype(grid)}(nutrients,
@@ -106,6 +129,35 @@ function validate_particulate_iron_sinking(iron::SimpleIron, ::ImplicitProductiv
     return nothing
 end
 
+# and the iron `ManyPhytoZoo` puts in the particulate iron
+function validate_particulate_iron_sinking(iron::SimpleIron, ::ManyPhytoZoo)
+    isnothing(iron.sinking) &&
+        throw(ArgumentError("`ManyPhytoZoo` needs `SimpleIron` to have a `sinking` for the particulate iron (class `PFe`)"))
+
+    return nothing
+end
+
+validate_scavenged_iron_sinking(iron, detritus) = nothing
+
+validate_scavenged_iron_sinking(::SimpleIron{<:Any, <:ParticleScavenging, Nothing}, ::MultiElementRefractoryDissolvedParticulate) =
+    throw(ArgumentError("`ParticleScavenging` with a `MultiElementRefractoryDissolvedParticulate` needs `SimpleIron` to have a `sinking` for the particulate iron (class `PFe`)"))
+
+# a `ProportionalRemineralisation` class follows a class of the sinking it reads (`followed_sinking`), which stores its flux
+component_sinking(component) = hasproperty(component, :sinking) ? component.sinking : nothing
+
+validate_followed_classes(sinking, followed_sinking) = nothing
+
+function validate_followed_classes(sinking::ImplicitSinking{<:NamedTuple}, followed_sinking)
+    for (name, rule) in pairs(sinking.dissolution_length)
+        followed = followed_class(rule)
+
+        isnothing(followed) || (followed_sinking isa ImplicitSinking && !isnothing(followed_sinking.flux) && followed in keys(followed_sinking.flux)) ||
+            throw(ArgumentError("The class `$name` remineralises with `$followed`, which must be a class of an `ImplicitSinking` which stores its flux"))
+    end
+
+    return nothing
+end
+
 # a `CarbonateSystem`'s calcium carbonate is carried by the detritus at a fixed ratio
 validate_rain_ratio(plankton, inorganic_carbon) = nothing
 
@@ -113,6 +165,73 @@ function validate_rain_ratio(plankton::ImplicitProductivity, ::CarbonateSystem)
     plankton.rain_ratio isa GrowthDependentRainRatio &&
         throw(ArgumentError("A `GrowthDependentRainRatio` needs calcium carbonate which sinks on its own " *
                             "(`ImplicitCalciumCarbonate` or `ExplicitCalciumCarbonate`), not a `CarbonateSystem`"))
+
+    return nothing
+end
+
+# the photodegradation of these reads the `PAR` at the top face of the surface cell
+validate_interface_light(component, light_attenuation) = nothing
+
+function validate_interface_light(component::Union{MultiElementRefractoryDissolvedParticulate,
+                                                   SimpleIron{<:Any, <:Any, <:Any, <:PrognosticLigand{<:Any, <:Any, true}}},
+                                  light_attenuation)
+
+    :PAR_interface in keys(biogeochemical_auxiliary_fields(light_attenuation)) ||
+        throw(ArgumentError("`$(nameof(typeof(component)))` needs a light attenuation model which records `PAR` at the cell faces (an `interface_field`)"))
+
+    return nothing
+end
+
+validate_multi_element_detritus(detritus, nutrients, inorganic_carbon, oxygen, sediment) = nothing
+
+function validate_multi_element_detritus(detritus::MultiElementRefractoryDissolvedParticulate, nutrients, inorganic_carbon, oxygen, sediment)
+    isnothing(nutrients.nitrogen) && !isnothing(inorganic_carbon) &&
+        throw(ArgumentError("`MultiElementRefractoryDissolvedParticulate` with inorganic carbon needs a nitrogen nutrient"))
+
+    sediment isa BurialSediment && !(detritus.sinking isa ImplicitSinking) &&
+        throw(ArgumentError("`BurialSediment` needs a `MultiElementRefractoryDissolvedParticulate` to sink implicitly (`implicit_sinking = true`)"))
+
+    return nothing
+end
+
+function validate_interface_light(::NitrateAmmonia{<:Any, <:Number}, light_attenuation)
+    :PAR_interface in keys(biogeochemical_auxiliary_fields(light_attenuation)) ||
+        throw(ArgumentError("A `NitrateAmmonia` with a `nitrification_light_limit` needs a light attenuation model which records `PAR` at the cell faces (an `interface_field`)"))
+
+    return nothing
+end
+
+# the `POC` of an implicitly sinking `MultiElementRefractoryDissolvedParticulate` includes that carried by the calcium carbonate flux
+validate_hard_organic_carbon(detritus, inorganic_carbon) = nothing
+
+function validate_hard_organic_carbon(::MultiElementRefractoryDissolvedParticulate{<:Any, <:ImplicitSinking}, inorganic_carbon::ImplicitCalciumCarbonate)
+    stores_sinking_flux(inorganic_carbon) ||
+        throw(ArgumentError("An implicitly sinking `MultiElementRefractoryDissolvedParticulate` needs the $(summary(inorganic_carbon)) to store its flux (`store_flux = true`)"))
+
+    return nothing
+end
+
+function validate_rain_ratio(plankton::ManyPhytoZoo, ::CarbonateSystem)
+    any(a -> !isnothing(a.calcification), plankton.autotrophs) &&
+        throw(ArgumentError("A `ManyPhytoZoo` with a calcifying autotroph needs an `inorganic_carbon` with calcium carbonate, not a `CarbonateSystem`"))
+
+    return nothing
+end
+
+# the calcifiers split the calcium carbonate they release between what sinks and what dissolves themselves
+function validate_rain_ratio(plankton::ManyPhytoZoo, ::ImplicitCalciumCarbonate{<:Any, <:Any, <:Any, <:Any, <:Number})
+    any(a -> !isnothing(a.calcification), plankton.autotrophs) &&
+        throw(ArgumentError("A `ManyPhytoZoo` with a calcifying autotroph needs `ImplicitCalciumCarbonate` to have `particulate_fraction = nothing`"))
+
+    return nothing
+end
+
+# the carbon dioxide is solved for from the `DIC` and `Alk`
+validate_carbon_dioxide(plankton, inorganic_carbon) = nothing
+
+function validate_carbon_dioxide(plankton::ManyPhytoZoo, inorganic_carbon)
+    isnothing(plankton.carbon_dioxide) || inorganic_carbon isa InorganicCarbonModels.AbstractInorganicCarbon{1} ||
+        throw(ArgumentError("A `ManyPhytoZoo` with autotrophs which depend on the carbon dioxide needs an `inorganic_carbon` with `DIC` and `Alk` tracers"))
 
     return nothing
 end
@@ -319,3 +438,119 @@ MITgcmDIC(grid::AbstractGrid{FT};
           light_attenuation = PrescribedAttenuationPAR(grid, surface_PAR),
           kwargs...) where FT =
     NutrientsPlanktonDetritus(grid; nutrients, plankton, detritus, inorganic_carbon, oxygen, light_attenuation, kwargs...)
+
+validate_many_phyto_zoo(plankton, nutrients, detritus) = nothing
+
+# its uptake is split between nitrate and ammonia, its silicifiers take up silicate, and it takes up the dissolved
+# organic phosphorus of the multi-element detritus
+function validate_many_phyto_zoo(plankton::ManyPhytoZoo, nutrients, detritus)
+    nutrients.nitrogen isa NitrateAmmonia ||
+        throw(ArgumentError("`ManyPhytoZoo` needs `NitrateAmmonia` as the nitrogen nutrient"))
+
+    any(a -> haskey(a.nutrient_half_saturations, :Si), plankton.autotrophs) && isnothing(nutrients.silicate) &&
+        throw(ArgumentError("A `ManyPhytoZoo` with a silicifying autotroph needs a silicate nutrient"))
+
+    detritus isa MultiElementRefractoryDissolvedParticulate ||
+        throw(ArgumentError("`ManyPhytoZoo` needs `MultiElementRefractoryDissolvedParticulate` as the detritus"))
+
+    return nothing
+end
+
+"""
+    MARBL(grid; coccolithophores = false, dust_deposition = nothing, carbon_chemistry = CarbonChemistry(eltype(grid)),
+                sediment = BurialSediment(grid; ...), open_bottom = !isnothing(sediment), surface_PAR = 100, kwargs...)
+
+Construct a [`NutrientsPlanktonDetritus`](@ref) preset after the Marine Biogeochemistry Library, MARBL
+([Long2021](@citet); tag `cesm2.2-n00`), in its CESM2.1 configuration: small phytoplankton, diatoms, diazotrophs and
+one zooplankton ([`ManyPhytoZoo`](@ref)); nitrate, ammonia, phosphate, silicate, and iron with scavenging and a
+prognostic ligand; semi-labile and refractory dissolved organic matter and particulates which sink implicitly with
+mineral ballast ([`MultiElementRefractoryDissolvedParticulate`](@ref)); `DIC`, `Alk` and implicitly sinking calcium
+carbonate ([`ImplicitCalciumCarbonate`](@ref)); oxygen with denitrification ([`Oxygen`](@ref)); one band of light
+([`SingleBandPhotosyntheticallyActiveRadiation`](@ref)); and burial and sedimentary denitrification at the sea floor
+([`BurialSediment`](@ref)). The parameters are MARBL's.
+
+The carbon chemistry is OceanBioME's default [`CarbonChemistry`](@ref), not MARBL's, which has a seawater density
+of 1026 kg/m³, the fluoride constant of Dickson and Riley (`KF_dickson_riley`) and a bracketed pH solver
+(`DRTSafeSolver`), and a calcium concentration of 0.01028 S / 35 mol/kg where OceanBioME's is 0.0103 S / 35 mol/kg.
+The two differ by about one part in a million. It only acts on the coccolithophores and on the burial of calcium
+carbonate.
+
+The biogeochemistry reads the temperature tracer `T` and, for the sediment and the coccolithophores, the salinity
+tracer `S`. The model must have them, as an ocean model does, and the biogeochemistry does not require them.
+
+The iron MARBL releases from dissolving dust and adds from the sediments is not included, and should be applied as
+Oceananigans `Forcing` on the `Fe` tracer.
+
+Keyword Arguments
+=================
+
+- `grid`: (required) the geometry to build the model on
+- `coccolithophores`: whether to add MARBL's coccolithophores (its `+cocco` configuration, in which the small
+  phytoplankton do not calcify)
+- `dust_deposition`: the dust deposited at the surface (kg/m²/s), passed to the default `detritus`, or `nothing`
+- `carbon_chemistry`: the carbon chemistry of the default `plankton` and `sediment`
+- `sediment`: the sediment; with `nothing` the bottom is closed, and what reaches the sea floor remineralises there.
+- `open_bottom`: whether the particulates sink out of the bottom of the domain, by default only with a `sediment`
+- `surface_PAR`: the surface photosynthetically active radiation passed to the default light model
+- any other keyword argument is forwarded to [`NutrientsPlanktonDetritus`](@ref) (e.g. `nutrients`, `plankton`,
+  `detritus`, `inorganic_carbon`, `oxygen`, `light_attenuation`)
+
+Example
+=======
+
+```jldoctest
+julia> using OceanBioME, Oceananigans
+
+julia> grid = RectilinearGrid(size = (1, 1, 10), extent = (1, 1, 1000));
+
+julia> biogeochemistry = MARBL(grid);
+
+julia> Oceananigans.Biogeochemistry.required_biogeochemical_tracers(biogeochemistry)
+(:NO₃, :NH₄, :PO₄, :Fe, :Lig, :Si, :spC, :spChl, :spP, :spFe, :spCaCO₃, :diatC, :diatChl, :diatP, :diatFe, :diatSi, :diazC, :diazChl, :diazP, :diazFe, :zooC, :DOC, :DON, :DOP, :rDOC, :rDON, :rDOP, :DIC, :Alk, :O₂)
+```
+"""
+function MARBL(grid::AbstractGrid{FT};
+               coccolithophores = false,
+               dust_deposition = nothing, # kg/m²/s
+               carbon_chemistry = CarbonChemistry(FT),
+               sediment = BurialSediment(grid; organic_carbon_burial_coefficient = 2.54,      # (POC_bury_coeff)
+                                               organic_nitrogen_burial_coefficient = 0.5,     # (PON_bury_coeff)
+                                               organic_phosphorus_burial_coefficient = 0.36,  # (POP_bury_coeff)
+                                               silica_burial_coefficient = 1.53,              # (bSi_bury_coeff)
+                                               sedimentary_denitrification_coefficient = 1,   # mol N / mol C (parm_sed_denitrif_coeff)
+                                               carbon_chemistry),
+               open_bottom = !isnothing(sediment),
+               nutrients = Nutrients(NitrateAmmonia{FT}(nitrification_rate = 0.06 / day,      # 1/s (parm_kappa_nitrif)
+                                                        nitrification_light_limit = 1),       # W/m² (parm_nitrif_par_lim)
+                                     PO₄,
+                                     SimpleIron{FT}(; scavenging = ParticleScavenging(),
+                                                      ligand_stability = 1e8,                 # m³/mmol (parm_Lig_stability)
+                                                      total_ligand = PrognosticLigand(FT; uptake_ratio = 0.2,                         # (remin_to_Lig)
+                                                                                          photodegradation_rate = 0.4373 * 4 / (365day), # 1/s
+                                                                                          low_ligand_threshold = nothing,
+                                                                                          interface_light = true),
+                                                      sinking = ImplicitSinking(grid, (; PFe = ProportionalRemineralisation(:POC;
+                                                                                           desorption_rate = 1e-4,       # 1/m (parm_Fe_desorption_rate0)
+                                                                                           reference_ratio = 3e-6));     # mol Fe / mol C (parm_Red_Fe_C)
+                                                                                open_bottom)),
+                                     Si),
+               plankton = ManyPhytoZoo(grid; coccolithophores, carbon_chemistry),
+               detritus = MultiElementRefractoryDissolvedParticulate(grid; implicit_sinking = true, dust_deposition, open_bottom),
+               inorganic_carbon = ImplicitCalciumCarbonate(grid; particulate_fraction = nothing, store_flux = true, open_bottom,
+                                                                 dissolution_lengths = (soft_CaCO₃ = DepthOxygenDependentDissolutionLength(base_length = 500), # m
+                                                                                        hard_CaCO₃ = UndecayedProduction(40000)),                              # m
+                                                                 nitrogen_only_alkalinity = true),
+               oxygen = Oxygen(FT; production_oxygen_carbon_ratio = 138 / 117,        # mol O₂ / mol C
+                                   nitrogen_fixation_oxygen_carbon_ratio = 150 / 117, # mol O₂ / mol C
+                                   nitrification_oxygen_nitrogen_ratio = 2,           # mol O₂ / mol N
+                                   low_oxygen_limit = 5,                              # mmol O₂/m³ (parm_o2_min)
+                                   low_oxygen_width = 5,                              # mmol O₂/m³ (parm_o2_min_delta)
+                                   limit_nitrification_oxygen = true,
+                                   denitrification_carbon_nitrogen_ratio = 117 / 136), # mol C / mol N (denitrif_C_N)
+               surface_PAR = default_surface_PAR,
+               light_attenuation = SingleBandPhotosyntheticallyActiveRadiation(grid, surface_PAR; interface_field = ZFaceField(grid)),
+               kwargs...) where FT
+
+    return NutrientsPlanktonDetritus(grid; nutrients, plankton, detritus, inorganic_carbon, oxygen, light_attenuation, sediment, kwargs...)
+end
+
