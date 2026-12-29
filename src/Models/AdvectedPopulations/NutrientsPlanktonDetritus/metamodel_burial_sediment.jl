@@ -211,7 +211,7 @@ end
 
 # the fraction of the calcium carbonate reaching the floor which dissolves, lines 153-155
 @inline function calcite_dissolution_fraction(sediment, Ω)
-    u = clamp(1 - Ω, -1 // 10, 1 // 5)
+    u = clamp(1 - Ω, -one(Ω) / 10, one(Ω) / 5)
     return sediment.calcite_dissolution_fraction *
            (sediment.minimum_calcite_dissolution + sediment.variable_calcite_dissolution * min(1, (1 // 10 + u) / (1 // 2 - u)))
 end
