@@ -24,7 +24,7 @@ last updated. This is the iron chemistry of NEMO 4.2's PISCES without the ligand
 (`p4zfechem.F90:84-115`, `p4zche.F90:417`, `p4zprod.F90:347`).
 
 The free iron, the complexed fraction of the dissolved iron (the auxiliary field `complexed_iron_fraction`, which a
-[`PISCESPlankton`](@ref) reads) and the plankton's uptake rate of free iron are computed each time the model's state
+[`PISCESPlankton`](@ref OceanBioME.Models.NutrientsPlanktonDetritusModels.PlanktonModels.PISCESPlankton) reads) and the plankton's uptake rate of free iron are computed each time the model's state
 is updated: first the free iron and the complexed fraction, with the uptake rate of the previous update, and then the
 uptake rate, with the new complexed fraction, from the plankton's `specific_free_iron_uptake` (a `PISCESPlankton`
 keeps the previous rate where it is dark, as NEMO does, `p4zprod.F90:326`).
@@ -291,7 +291,7 @@ An iron cycle for the `iron` slot of [`Nutrients`](@ref) with dissolved iron (`F
 standard PISCES. The dissolved iron is split into free and bound iron by the `speciation`. The free iron is scavenged
 onto particles (`scavenging`) and precipitates (`precipitation`), and the colloidal part of the bound iron coagulates
 into particles (`coagulation`). The particulate iron is that which the particulate classes of a
-[`DissolvedParticulate`](@ref) detritus carry (its `particulate_iron`): the iron gives each of them its scavenged and
+[`DissolvedParticulate`](@ref OceanBioME.Models.NutrientsPlanktonDetritusModels.DetritusModels.DissolvedParticulate) detritus carry (its `particulate_iron`): the iron gives each of them its scavenged and
 coagulated iron (its `particulate_iron_production` of the class), and the detritus returns the iron it remineralises. The model's
 detritus must be such a `DissolvedParticulate`.
 
