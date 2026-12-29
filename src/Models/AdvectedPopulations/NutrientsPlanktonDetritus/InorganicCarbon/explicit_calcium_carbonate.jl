@@ -167,7 +167,7 @@ Keyword Arguments
   as in MARBL, rather than also with the phosphate which the plankton take up and release with nitrogen
 - `pH`: `nothing`, or a field into which the total scale pH of the `DIC` and `Alk` (of the first replicate) is computed
   with `carbon_chemistry` each time the state is updated, for other components to read (e.g. an
-  [`IronPrecipitation`](@ref))
+  [`IronPrecipitation`](@ref OceanBioME.Models.NutrientsPlanktonDetritusModels.NutrientsModels.IronPrecipitation))
 """
 struct ExplicitCalciumCarbonate{N, R, CC, SV, SS, D, PH} <: AbstractInorganicCarbon{N}
                         calcium_carbonate_dissolution_rate :: R

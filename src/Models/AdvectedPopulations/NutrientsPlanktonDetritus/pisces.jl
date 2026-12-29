@@ -78,7 +78,7 @@ dissolves by a [`SilicaDissolution`](@ref)), with the dissolved organic carbon r
 are those of NEMO 4.2.3's reference namelist. All concentrations are in mmol/m³ of their element (iron in mmol Fe/m³).
 
 The mixed layer, the euphotic depth (where the light falls to 0.1 W/m²) and the day length ([`DayLength`](@ref) with
-[`PISCESDayLength`](@ref)) are each one object, shared by every component which reads them. The calcite sinks with
+[`PISCESDayLength`](@ref OceanBioME.PISCESDayLength)) are each one object, shared by every component which reads them. The calcite sinks with
 the large particles, and the iron precipitation reads the pH the inorganic carbon computes.
 
 The biogeochemistry reads the temperature tracer `T` and the salinity tracer `S`, which the model must have.

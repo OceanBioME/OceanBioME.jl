@@ -21,8 +21,8 @@ Keyword Arguments
 
 - `minimum_speed`, `maximum_speed`: m/s (NEMO's `wsbio2` and `wsbio2max` per day)
 - `length_scale`: m (NEMO's `wsbio2scale`)
-- `mixed_layer`: a [`MixedLayerProperties`](@ref), or the mixed layer depth (m)
-- `euphotic_depth`: an [`EuphoticDepth`](@ref), or the euphotic depth (m)
+- `mixed_layer`: a [`MixedLayerProperties`](@ref OceanBioME.MixedLayerProperties), or the mixed layer depth (m)
+- `euphotic_depth`: an [`EuphoticDepth`](@ref OceanBioME.Light.EuphoticDepth), or the euphotic depth (m)
 """
 struct DepthDependantSinkingSpeed{FT, M, E}
      minimum_speed :: FT # m/s
