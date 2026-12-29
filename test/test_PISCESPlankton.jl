@@ -65,7 +65,7 @@ total(model, group) = sum(coefficient * sum(Array(interior(model.tracers[name]))
     # the plankton conserve every element in every cell, with the particulate iron and biogenic silica the detritus carries
     fields = merge(model.tracers, model.auxiliary_fields)
     npd = model.biogeochemistry.underlying_biogeochemistry
-    tendency(name, k) = model.biogeochemistry(1, 1, k, grid, Val(name), model.clock, fields)
+    tendency(name, k) = CUDA.@allowscalar model.biogeochemistry(1, 1, k, grid, Val(name), model.clock, fields)
     budget(group, k) = sum(coefficient * tendency(name, k) for (name, coefficient) in pairs(group))
 
     for k in 1:size(grid, 3)
@@ -95,7 +95,7 @@ total(model, group) = sum(coefficient * sum(Array(interior(model.tracers[name]))
     # the carbon fixation is scaled by the open water fraction
     open_water = pisces_column(grid)
     half_ice = pisces_column(grid; sea_ice_concentration = 0.5)
-    fixation(model) = nutrient_uptake(1, 1, 4, grid, model.biogeochemistry.underlying_biogeochemistry.plankton,
+    fixation(model) = CUDA.@allowscalar nutrient_uptake(1, 1, 4, grid, model.biogeochemistry.underlying_biogeochemistry.plankton,
                                       model.biogeochemistry.underlying_biogeochemistry, merge(model.tracers, model.auxiliary_fields),
                                       merge(model.tracers, model.auxiliary_fields))
     @test fixation(half_ice) ≈ fixation(open_water) / 2
